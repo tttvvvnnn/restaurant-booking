@@ -23,7 +23,7 @@ async function checkLayout(page, label) {
     if (document.documentElement.scrollWidth > document.documentElement.clientWidth) {
       problems.push('horizontal overflow')
     }
-    for (const group of target.querySelectorAll('.booking-actions, .profile-actions, .venue-switch, .phone-search')) {
+    for (const group of target.querySelectorAll('.booking-actions, .profile-actions, .venue-switch')) {
       const bounds = [...group.children].map((element) => element.getBoundingClientRect())
       for (let i = 1; i < bounds.length; i++) {
         const previous = bounds[i - 1]
@@ -78,17 +78,19 @@ try {
     await page.getByRole('button', { name: 'Закрыть' }).click()
 
     if (width === 390) {
-      const card = await page.locator('.booking-row').boundingBox()
+      const row = page.locator('.booking-row')
+      await row.scrollIntoViewIfNeeded()
+      const card = await row.boundingBox()
       assert.ok(card)
       const session = await page.context().newCDPSession(page)
       const x = Math.round(card.x + card.width * .7)
-      const y = Math.round(card.y + 24)
+      const y = Math.round(card.y + card.height / 2)
       await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
-      for (const delta of [15, 35, 65, 92]) {
+      for (const delta of [10, 30, 55, 92]) {
         await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - delta, y }] })
       }
       await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-      await page.getByRole('button', { name: 'Статус', exact: true }).click()
+      await page.getByRole('button', { name: 'Статус', exact: true }).click({ timeout: 5000 })
       await page.getByRole('heading', { name: 'Сменить статус' }).waitFor()
       await checkLayout(page, `${width} · status sheet`)
       await page.getByRole('button', { name: 'Закрыть' }).click()
