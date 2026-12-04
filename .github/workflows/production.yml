@@ -11,6 +11,7 @@ on:
 permissions:
   actions: read
   contents: read
+  packages: read
 
 jobs:
   deploy:
@@ -40,6 +41,7 @@ jobs:
           SSH_USER: ${{ secrets.DEPLOY_USER }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           SSH_HOST_KEY: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           umask 077
@@ -50,5 +52,5 @@ jobs:
           target="$SSH_USER@$SSH_HOST"
           ssh "${ssh_options[@]}" "$target" 'mkdir -p "$HOME/rest-bot"'
           scp "${ssh_options[@]}" release.tar "$target:rest-bot/upload-$RELEASE_ID.tar"
-          ssh "${ssh_options[@]}" "$target" \
-            "bash -o pipefail -c 'tar -xOf rest-bot/upload-$RELEASE_ID.tar release.sh | bash -s -- $RELEASE_ID'"
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" "$target" \
+            "bash -c 'script=\$(tar -xOf rest-bot/upload-$RELEASE_ID.tar receive.sh) && bash -c \"\$script\" receive $RELEASE_ID $GITHUB_ACTOR'"
