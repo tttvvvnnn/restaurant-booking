@@ -18,6 +18,10 @@ router = APIRouter(prefix="/api/v1/venues/{venue_id}")
 Status = Literal["new", "confirmed", "arrived", "no_show", "cancelled"]
 ACTIVE = ("new", "confirmed", "arrived")
 REMIND = ("new", "confirmed")
+STATUS_LABELS: dict[Status, str] = {
+    "new": "Новая", "confirmed": "Подтверждена", "arrived": "Гости пришли",
+    "no_show": "Не пришли", "cancelled": "Отменена",
+}
 
 
 class Contact(BaseModel):
@@ -188,6 +192,33 @@ def queue_reminder(session: Session, venue: VenueRecord, booking: Reservation) -
         ))
 
 
+def queue_booking_event(
+    session: Session, venue: VenueRecord, entry: BookingEntry, previous_status: Status | None,
+) -> None:
+    if previous_status is None:
+        kind, title = "created", "Новая бронь"
+    elif previous_status == entry.status:
+        return
+    elif entry.status == "cancelled":
+        kind, title = "cancelled", "Бронь отменена"
+    elif entry.status == "arrived":
+        kind, title = "arrived", "Гости пришли"
+    else:
+        kind, title = "status_changed", "Изменён статус брони"
+    if not venue.chat_id or not venue.booking_notifications.get(kind, False):
+        return
+    message = (
+        f"{title} · {venue.name}\n{entry.date:%d.%m.%Y} · {entry.time:%H:%M}\n"
+        f"{entry.name} · гостей: {entry.count}"
+    )
+    if previous_status is not None:
+        message += f"\n{STATUS_LABELS[previous_status]} → {STATUS_LABELS[entry.status]}"
+    session.add(NotificationJob(
+        key=f"event:{entry.id}:{entry.version}", venue_id=venue.id, reservation_id=entry.id,
+        due_at=datetime.now(UTC), attempts=0, finished=False, event_kind=kind, event_text=message,
+    ))
+
+
 @router.get("/calendar")
 def calendar(venue_id: str, month: Annotated[str, Query(pattern=r"^[0-9]{4}-[0-9]{2}$")],
              actor: Employee) -> list[DayLoad]:
@@ -279,6 +310,7 @@ def create(venue_id: str, data: NewBooking, actor: Employee) -> BookingEntry:
         entry = serialize(venue, booking)
         audit(session, actor, booking, "created", {}, entry.model_dump(mode="json"))
         queue_reminder(session, venue, booking)
+        queue_booking_event(session, venue, entry, None)
         return entry
 
 
@@ -311,6 +343,7 @@ def update_booking(
     audit(session, actor, booking, "updated", before.model_dump(mode="json"),
           result.model_dump(mode="json"))
     queue_reminder(session, venue, booking)
+    queue_booking_event(session, venue, result, before.status)
     return result
 
 

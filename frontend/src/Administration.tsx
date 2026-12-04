@@ -14,6 +14,12 @@ const shortDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const roles: Record<Staff['role'], string> = { admin: 'Администратор', waiter: 'Официант' }
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
 const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
+const bookingEvents = [
+  ['created', 'Новая бронь'],
+  ['status_changed', 'Смена статуса'],
+  ['cancelled', 'Отмена брони'],
+  ['arrived', 'Гости пришли'],
+] as const
 
 export function Administration({ venue, venues, version }: {
   venue: Venue; venues: Venue[]; version?: string
@@ -119,18 +125,31 @@ export function Administration({ venue, venues, version }: {
           onChange={(event) => update('step', Number(event.target.value))} /></label>
       </Disclosure>
       <div className="panel stack"><h2>Уведомления</h2>
-        <label><span id="digest-time-label">Время сводки</span><span className="native-picker time-picker">
+        <label className="notification-field"><span id="digest-time-label">Время сводки</span><span className="native-picker time-picker">
           <span aria-hidden="true">{settings.digest_at || 'Выберите время'}
             <Clock aria-hidden="true" />
           </span>
           <Input type="time" aria-labelledby="digest-time-label" required value={settings.digest_at}
             onChange={(event) => update('digest_at', event.target.value)} />
         </span></label>
-        <label>Напомнить за, мин<Input type="number" min={1} max={1440} required
+        <label className="notification-field">Напомнить за, мин<Input type="number" min={1} max={1440} required
           value={settings.reminder_minutes || ''}
           onChange={(event) => update('reminder_minutes', Number(event.target.value))} /></label>
-        <label>ID чата<Input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
+        <label className="notification-field">ID чата<Input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
           placeholder="-100…" onChange={(event) => update('chat_id', event.target.value || null)} /></label>
+        <fieldset className="booking-event-settings" aria-labelledby="booking-event-heading">
+          <h3 id="booking-event-heading">События с бронью</h3>
+          <p>Сообщения в чат выбранного заведения</p>
+          {bookingEvents.map(([kind, label]) => <label className="booking-event-switch" key={kind}>
+            <span>{label}</span>
+            <input className="sr-only" type="checkbox" role="switch" disabled={pending}
+              checked={settings.booking_notifications?.[kind] ?? false}
+              onChange={(event) => update('booking_notifications', {
+                ...settings.booking_notifications, [kind]: event.target.checked,
+              })} />
+            <span className="switch-track" aria-hidden="true" />
+          </label>)}
+        </fieldset>
       </div>
     </form> : !error && <p role="status">Загружаем настройки…</p>}
     </TabsContent>

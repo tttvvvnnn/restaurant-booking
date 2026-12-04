@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import or_, select, text
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.access import Administrator, Role
@@ -21,12 +21,20 @@ class Hours(BaseModel):
     closes: Clock
 
 
+class BookingNotifications(BaseModel):
+    created: bool = False
+    status_changed: bool = False
+    cancelled: bool = False
+    arrived: bool = False
+
+
 class Settings(BaseModel):
     hours: list[Hours | None] = Field(min_length=7, max_length=7)
     step: int = Field(ge=5, le=120)
     chat_id: str | None = Field(default=None, pattern=r"^-[1-9][0-9]{0,15}$")
     digest_at: Clock
     reminder_minutes: int = Field(ge=1, le=1440)
+    booking_notifications: BookingNotifications | None = None
 
     @field_validator("hours")
     @classmethod
@@ -53,6 +61,7 @@ def settings_view(venue: VenueRecord) -> Settings:
         "chat_id": str(venue.chat_id) if venue.chat_id else None,
         "digest_at": venue.digest_at.strftime("%H:%M"),
         "reminder_minutes": venue.reminder_minutes,
+        "booking_notifications": BookingNotifications.model_validate(venue.booking_notifications),
     })
 
 
@@ -71,10 +80,22 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
         venue.chat_id = int(data.chat_id) if data.chat_id else None
         venue.digest_at = time.fromisoformat(data.digest_at)
         venue.reminder_minutes = data.reminder_minutes
+        if data.booking_notifications is not None:
+            flags = data.booking_notifications.model_dump()
+            disabled = [kind for kind, enabled in flags.items() if not enabled]
+            venue.booking_notifications = flags
+            if disabled:
+                session.execute(update(NotificationJob).where(
+                    NotificationJob.venue_id == venue_id,
+                    NotificationJob.finished.is_(False),
+                    NotificationJob.event_kind.in_(disabled),
+                    NotificationJob.claim_id.is_(None),
+                ).values(finished=True))
         jobs = session.scalars(select(NotificationJob).where(
             NotificationJob.venue_id == venue.id,
             NotificationJob.finished.is_(False),
             NotificationJob.reservation_id.is_not(None),
+            NotificationJob.event_kind.is_(None),
         ))
         for job in jobs:
             booking = session.get(Reservation, job.reservation_id)

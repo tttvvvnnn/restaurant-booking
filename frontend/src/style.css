@@ -204,6 +204,19 @@ textarea { min-height: 4.5rem; resize: vertical; }
 summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650; }
 .settings-form { margin-bottom: var(--gap); }
 .settings-form .disclosure-trigger small { margin-inline-start: .35rem; color: var(--muted); font-weight: 400; }
+.notification-field { grid-template-columns: minmax(0, 1fr) minmax(0, 40%); align-items: center; gap: .5rem; }
+.notification-field > input { min-width: 0; width: 100%; }
+.booking-event-settings { margin: 0; padding: var(--gap) 0 0; min-width: 0; border: 0; border-top: 1px solid var(--soft-line); }
+.booking-event-settings h3 { margin: 0 0 .25rem; font-size: 1rem; }
+.booking-event-settings p { margin-bottom: .35rem; color: var(--muted); font-size: .875rem; }
+.booking-event-switch { grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 48px; cursor: pointer; }
+.booking-event-switch + .booking-event-switch { border-top: 1px solid var(--soft-line); }
+.switch-track { display: flex; align-items: center; width: 46px; height: 26px; padding: 3px; border-radius: 999px; background: var(--soft-line); }
+.switch-track::before { content: ''; width: 20px; height: 20px; border-radius: 50%; background: white; }
+.booking-event-switch input:checked + .switch-track { background: var(--accent); }
+.booking-event-switch input:checked + .switch-track::before { margin-left: auto; }
+.booking-event-switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.booking-event-switch input:disabled + .switch-track { opacity: .6; }
 .venue-switch { margin-bottom: var(--gap); flex-wrap: wrap; }
 .venue-switch > button, .venue-switch > label { flex: 1; }
 .check { display: flex; align-items: center; gap: .65rem; }

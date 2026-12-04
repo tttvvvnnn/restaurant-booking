@@ -8,12 +8,13 @@ from uuid import uuid4
 import pytest
 from aiogram import Bot
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import SESSION_NAME, serializer
 from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.bootstrap import main as bootstrap_owner
-from app.db import engine
+from app.db import Staff, engine
 from app.main import app
 from app.notifications import process
 
@@ -132,3 +133,73 @@ def test_digest_retry_resumes_from_unsent_part(monkeypatch: pytest.MonkeyPatch) 
             {"chat_id": -10001, "message_id": 801},
             {"chat_id": -10001, "message_id": 802},
         ]
+
+
+def test_booking_event_preferences_and_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OWNER_TELEGRAM_ID", "601")
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
+    bootstrap_owner()
+    with Session(engine) as session, session.begin():
+        venue = new_venue(session)
+        venue.hours = [{"opens": "12:00", "closes": "00:00"}] * 7
+        venue_id = venue.id
+        other_venue_id = new_venue(session).id
+        session.add(Staff(telegram_id=602, role="waiter", active=True))
+
+    admin = TestClient(app)
+    admin.cookies.set(SESSION_NAME, serializer().dumps(601))
+    waiter = TestClient(app)
+    waiter.cookies.set(SESSION_NAME, serializer().dumps(602))
+    base = f"/api/v1/venues/{venue_id}"
+    settings = admin.get(base + "/settings").json()
+    defaults = {"created": False, "status_changed": False, "cancelled": False, "arrived": False}
+    assert settings["booking_notifications"] == defaults
+    flags = {**defaults, "created": True, "cancelled": True, "arrived": True}
+    settings["booking_notifications"] = flags
+    assert waiter.patch(base + "/settings", json=settings).status_code == 403
+    assert admin.patch(base + "/settings", json=settings).json()["booking_notifications"] == flags
+    other_settings = admin.get(f"/api/v1/venues/{other_venue_id}/settings").json()
+    assert other_settings["booking_notifications"] == defaults
+
+    booking_id = uuid4()
+    payload = {
+        "id": str(booking_id), "date": "2032-12-03", "time": "18:15",
+        "name": "Тестовый гость", "phone": "+70000000123", "count": 2,
+    }
+    assert waiter.post(base + "/reservations", json=payload).status_code == 201
+    assert waiter.post(base + "/reservations", json=payload).status_code == 201
+    path = f"{base}/reservations/{booking_id}"
+    for version, status in enumerate(["confirmed", "arrived", "no_show", "cancelled"], start=1):
+        assert waiter.patch(path, json={"version": version, "status": status}).status_code == 200
+
+    with Session(engine) as session:
+        events = session.scalars(select(NotificationJob).where(
+            NotificationJob.venue_id == venue_id, NotificationJob.event_kind.is_not(None),
+        ).order_by(NotificationJob.key)).all()
+        assert [event.event_kind for event in events] == ["created", "arrived", "cancelled"]
+        keys = [event.key for event in events]
+
+    telegram = Mock(spec=Bot)
+    telegram.send_message = AsyncMock(return_value=SimpleNamespace(message_id=901))
+    for key in keys:
+        asyncio.run(process(telegram, "booking_test_bot", key, venue_id))
+    assert [call.args[1].split(" · ")[0] for call in telegram.send_message.await_args_list] == [
+        "Новая бронь", "Гости пришли", "Бронь отменена",
+    ]
+
+    settings["booking_notifications"]["status_changed"] = True
+    assert admin.patch(base + "/settings", json=settings).status_code == 200
+    legacy_settings = {
+        key: value for key, value in settings.items() if key != "booking_notifications"
+    }
+    response = admin.patch(base + "/settings", json=legacy_settings).json()
+    assert response["booking_notifications"]["status_changed"] is True
+    assert waiter.patch(path, json={"version": 5, "status": "confirmed"}).status_code == 200
+    event_key = f"event:{booking_id}:6"
+    with Session(engine) as session:
+        event = session.get(NotificationJob, event_key)
+        assert event is not None and not event.finished and event.event_kind == "status_changed"
+    settings["booking_notifications"]["status_changed"] = False
+    assert admin.patch(base + "/settings", json=settings).status_code == 200
+    asyncio.run(process(telegram, "booking_test_bot", event_key, venue_id))
+    assert telegram.send_message.await_count == 3

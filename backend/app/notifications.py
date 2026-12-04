@@ -101,7 +101,12 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
             (job.claim_until is not None and job.claim_until > now)):
             return None
         claim_id = uuid4()
-        if job.digest_date is not None:
+        if job.event_kind is not None:
+            if not job.event_text or not venue.booking_notifications.get(job.event_kind, False):
+                job.finished = True
+                return None
+            delivery = Delivery(claim_id, venue.chat_id, job.event_text)
+        elif job.digest_date is not None:
             today = now.astimezone(ZoneInfo(venue.timezone)).date()
             if job.digest_date != today:
                 job.finished = True

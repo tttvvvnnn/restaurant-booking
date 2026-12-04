@@ -49,8 +49,14 @@ try {
       body: `window.Telegram = { WebApp: { initData: '', platform: 'ios',
         ready() {}, openLink(url) { window.dialLocation = url } } }`,
     }))
+    const savedSettings = new Map()
     await page.route('**/api/v1/**', (route) => {
       const { pathname } = new URL(route.request().url())
+      if (pathname.endsWith('/settings') && route.request().method() === 'PATCH') {
+        const settings = route.request().postDataJSON()
+        savedSettings.set(pathname, settings)
+        return route.fulfill({ json: settings })
+      }
       const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
         : pathname.endsWith('/reservations/search') ? (
           route.request().postDataJSON().phone === '0001' ? [booking] : []
@@ -66,7 +72,7 @@ try {
           { telegram_id: '10001', role: 'admin', display_name: 'Мария Соколова', username: 'maria_sokolova', active: true },
           { telegram_id: '10002', role: 'waiter', display_name: 'Илья Орлов', username: 'ilya_orlov', active: false },
         ]
-        : pathname.endsWith('/settings') ? {
+        : pathname.endsWith('/settings') ? savedSettings.get(pathname) ?? {
           hours: Array(7).fill({ opens: '12:00', closes: '00:00' }),
           digest_at: '10:00', step: 15, reminder_minutes: 30, chat_id: null,
         } : {
@@ -156,6 +162,20 @@ try {
       return field.left >= panel.left && field.right <= panel.right
     })
     assert.ok(digestBounds, `${width} · digest input stays within notification card`)
+    const createdSwitch = page.getByRole('switch', { name: 'Новая бронь', exact: true })
+    assert.equal(await page.getByRole('switch').count(), 4)
+    assert.equal(await createdSwitch.isChecked(), false)
+    await page.getByText('Новая бронь', { exact: true }).click()
+    assert.equal(await createdSwitch.isChecked(), true)
+    await page.getByRole('button', { name: 'Сохранить' }).click()
+    await page.getByText('Настройки сохранены.').waitFor()
+    assert.equal(savedSettings.get('/api/v1/venues/restaurant/settings').booking_notifications.created, true)
+    await inactiveTab.click()
+    await page.getByRole('group', { name: 'События с бронью' }).waitFor()
+    assert.equal(await createdSwitch.isChecked(), false)
+    await page.getByRole('tab', { name: 'Пицца Паста Гриль' }).click()
+    await page.getByRole('group', { name: 'События с бронью' }).waitFor()
+    assert.equal(await createdSwitch.isChecked(), true)
     await page.getByText('График работы', { exact: false }).click()
     const weekday = page.getByRole('button', { name: /^Понедельник,/ })
     assert.equal(await page.locator('.schedule-row').count(), 7)

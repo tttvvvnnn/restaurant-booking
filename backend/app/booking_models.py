@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from uuid import UUID
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -18,6 +18,9 @@ class VenueRecord(Base):
     chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_at: Mapped[time]
     reminder_minutes: Mapped[int]
+    booking_notifications: Mapped[dict[str, bool]] = mapped_column(
+        JSON, server_default=text("'{}'"),
+    )
 
 
 class Reservation(Base):
@@ -75,3 +78,5 @@ class NotificationJob(Base):
     digest_chunks: Mapped[list[str] | None] = mapped_column(JSON)
     digest_chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_offset: Mapped[int | None]
+    event_kind: Mapped[str | None] = mapped_column(String(16))
+    event_text: Mapped[str | None] = mapped_column(Text)
