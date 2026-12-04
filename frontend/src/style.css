@@ -105,11 +105,11 @@ button:disabled { opacity: .65; cursor: wait; }
 .calendar-summary strong { font-size: 1.35rem; }
 .day-count { font-size: .94rem; }
 .phone-search {
-  display: grid;
-  grid-template-columns: minmax(0,1fr) 44px;
-  gap: .5rem;
+  position: relative;
   margin-bottom: var(--gap);
 }
+.phone-search input { padding-inline-start: 2.85rem; }
+.phone-search .icon-button { position: absolute; inset: 0 auto 0 0; border-color: transparent; background: transparent; }
 .swipe-card {
   position: relative;
   overflow: hidden;
