@@ -514,11 +514,11 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
       {error && <p className="error" role="alert">{error}</p>}
     </section>}
     {editing && <form className="stack edit-form" onSubmit={submit}>
-      <label>Дата<span className="native-picker">
+      <label><span id="booking-date-label">Дата</span><span className="native-picker">
         <span aria-hidden="true"><CalendarIcon />{fields.date
           ? dateLabel(fields.date) + ' ' + fields.date.slice(0, 4)
           : 'Выберите дату'}</span>
-        <input type="date" required value={fields.date}
+        <input type="date" aria-labelledby="booking-date-label" required value={fields.date}
           onChange={(event) => update('date', event.target.value)} />
       </span></label>
       <label>Время<select required value={fields.time} onChange={(event) => update('time', event.target.value)}>
