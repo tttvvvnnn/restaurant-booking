@@ -3,9 +3,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.access import SESSION_NAME, serializer
+from app.booking_models import GuestProfile
 from app.bootstrap import main as bootstrap_owner
+from app.db import engine
 from app.main import app
 from app.staff_profiles import record_profile
 
@@ -47,10 +50,22 @@ def test_booking_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
     lookup = client.post(path + "/guests/lookup", json={"phone": payload["phone"]}).json()
     assert lookup["visits"] == 1
     assert lookup["name"] == payload["name"]
-    assert client.delete(path + item + "?version=2").status_code == 204
+    with Session(engine) as session:
+        profile = session.get(GuestProfile, ("restaurant", "+70000000042"))
+        assert profile is not None and profile.name == payload["name"]
+        assert session.get(GuestProfile, ("beer-bar", "+70000000042")) is None
+    fields = {key: value for key, value in payload.items() if key != "id"}
+    fields["phone"] = "+70000000043"
+    assert client.patch(path + item, json={"version": 2, "fields": fields}).status_code == 200
+    with Session(engine) as session:
+        assert session.get(GuestProfile, ("restaurant", "+70000000042")) is None
+        assert session.get(GuestProfile, ("restaurant", "+70000000043")) is not None
+    assert client.delete(path + item + "?version=3").status_code == 204
+    with Session(engine) as session:
+        assert session.get(GuestProfile, ("restaurant", "+70000000043")) is None
     assert client.get(path + item).status_code == 404
     history = client.get(path + item + "/history").json()
-    assert len(history) == 3
+    assert len(history) == 4
     assert history[0]["actor_name"] == "Мария Соколова"
     assert history[0]["actor_username"] == "maria_sokolova"
     assert "actor" not in history[0]

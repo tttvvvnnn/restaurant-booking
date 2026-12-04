@@ -1,7 +1,9 @@
 import asyncio
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
@@ -13,7 +15,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
 )
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.booking import ACTIVE, REMIND, day_entries, local_start
@@ -21,6 +23,16 @@ from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.db import engine
 
 logger = logging.getLogger(__name__)
+CLAIM_DURATION = timedelta(seconds=60)
+
+
+@dataclass(frozen=True)
+class Delivery:
+    claim_id: UUID
+    chat_id: int
+    text: str
+    markup: InlineKeyboardMarkup | None = None
+    more: bool = False
 
 
 def schedule_digests(now: datetime) -> None:
@@ -48,40 +60,26 @@ def candidates(now: datetime) -> list[tuple[str, str]]:
             select(NotificationJob.key, NotificationJob.venue_id)
             .join(VenueRecord, VenueRecord.id == NotificationJob.venue_id)
             .where(NotificationJob.finished.is_(False), NotificationJob.due_at <= now,
+                   or_(NotificationJob.claim_until.is_(None), NotificationJob.claim_until <= now),
                    VenueRecord.chat_id.is_not(None))
             .order_by(NotificationJob.due_at).limit(30)
         )
         return [(key, venue_id) for key, venue_id in rows]
 
 
-async def send_digest(
-    bot: Bot, session: Session, venue: VenueRecord, job: NotificationJob, now: datetime,
-) -> None:
-    assert venue.chat_id is not None
-    today = now.astimezone(ZoneInfo(venue.timezone)).date()
-    if job.digest_date != today:
-        return
-    if now < datetime.combine(today, venue.digest_at, ZoneInfo(venue.timezone)):
-        return
+def digest_chunks(session: Session, venue: VenueRecord, today: date) -> list[str]:
     entries = [b for b in day_entries(session, venue, today) if b.status in ACTIVE]
     title = f"{venue.name} · {today:%d.%m.%Y}"
     if not entries:
-        await bot.send_message(venue.chat_id, title + "\nСегодня броней нет")
-        return
+        return [title + "\nСегодня бронирований нет"]
     rows = [f"{local_start(venue, b):%H:%M} · {b.name} · гостей: {b.count}" for b in entries]
-    header = f"{title}\nБроней: {len(entries)} · гостей: {sum(b.count for b in entries)}"
-    for offset in range(0, len(rows), 16):
-        await bot.send_message(venue.chat_id, "\n".join([header, *rows[offset:offset + 16]]))
+    header = f"{title}\nБронирований: {len(entries)} · гостей: {sum(b.count for b in entries)}"
+    return ["\n".join([header, *rows[offset:offset + 16]]) for offset in range(0, len(rows), 16)]
 
 
-async def send_reminder(
-    bot: Bot, username: str, venue: VenueRecord, job: NotificationJob,
-    booking: Reservation | None, now: datetime,
-) -> None:
-    if (booking is None or booking.deleted or booking.status not in REMIND or
-        booking.schedule_version != job.schedule_version or booking.starts_at <= now):
-        return
-    assert venue.chat_id is not None
+def reminder_markup(
+    username: str, venue: VenueRecord, booking: Reservation,
+) -> InlineKeyboardMarkup:
     buttons = [InlineKeyboardButton(
         text="Открыть бронь", url=f"https://t.me/{username}?startapp={venue.id}_{booking.id}",
     )]
@@ -89,44 +87,107 @@ async def send_reminder(
         buttons.append(InlineKeyboardButton(
             text="Подтвердить", callback_data=f"confirm:{booking.id}:{booking.schedule_version}",
         ))
-    await bot.send_message(
-        venue.chat_id,
-        f"{venue.name} · {local_start(venue, booking):%d.%m %H:%M}\n"
-        f"{booking.name} · гостей: {booking.count}",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[buttons]),
-    )
+    return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
-async def process(bot: Bot, username: str, key: str, venue_id: str) -> None:
+def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
     now = datetime.now(UTC)
     with Session(engine) as session, session.begin():
         venue = session.get(VenueRecord, venue_id, with_for_update=True)
         if not venue or not venue.chat_id:
-            return
+            return None
         job = session.get(NotificationJob, key, with_for_update=True)
-        if not job or job.finished or job.due_at > now:
-            return
-        try:
-            if job.digest_date:
-                due = datetime.combine(job.digest_date, venue.digest_at, ZoneInfo(venue.timezone))
-                if due > now:
-                    job.due_at = due
-                    return
-                await send_digest(bot, session, venue, job, now)
-            elif job.reservation_id:
-                booking = session.get(Reservation, job.reservation_id)
-                await send_reminder(bot, username, venue, job, booking, now)
-        except (TelegramForbiddenError, TelegramBadRequest):
+        if (not job or job.venue_id != venue_id or job.finished or job.due_at > now or
+            (job.claim_until is not None and job.claim_until > now)):
+            return None
+        claim_id = uuid4()
+        if job.digest_date is not None:
+            today = now.astimezone(ZoneInfo(venue.timezone)).date()
+            if job.digest_date != today:
+                job.finished = True
+                job.digest_chunks = None
+                return None
+            due = datetime.combine(today, venue.digest_at, ZoneInfo(venue.timezone))
+            if due > now:
+                job.due_at = due
+                return None
+            if job.digest_chunks is None or job.digest_chat_id != venue.chat_id:
+                job.digest_chunks = digest_chunks(session, venue, today)
+                job.digest_chat_id = venue.chat_id
+                job.digest_offset = 0
+            offset = job.digest_offset or 0
+            chunks = job.digest_chunks
+            delivery = Delivery(
+                claim_id, venue.chat_id, chunks[offset], more=offset + 1 < len(chunks),
+            )
+        else:
+            booking = session.get(Reservation, job.reservation_id) if job.reservation_id else None
+            if (booking is None or booking.deleted or booking.status not in REMIND or
+                booking.schedule_version != job.schedule_version or booking.starts_at <= now):
+                job.finished = True
+                return None
+            delivery = Delivery(
+                claim_id, venue.chat_id,
+                f"{venue.name} · {local_start(venue, booking):%d.%m %H:%M}\n"
+                f"{booking.name} · гостей: {booking.count}",
+                reminder_markup(username, venue, booking),
+            )
+        job.claim_id = claim_id
+        job.claim_until = now + CLAIM_DURATION
+        return delivery
+
+
+def record_delivery(
+    key: str, delivery: Delivery, *, message_id: int | None = None,
+    retry_after: int = 0, rejected: bool = False,
+) -> bool:
+    with Session(engine) as session, session.begin():
+        job = session.get(NotificationJob, key, with_for_update=True)
+        if not job or job.claim_id != delivery.claim_id:
+            return False
+        job.claim_id = None
+        job.claim_until = None
+        if message_id is None:
             job.attempts += 1
-            job.due_at = now + timedelta(minutes=15)
-            logger.warning("Telegram rejected a notification to venue %s", venue.id)
-        except (TelegramAPIError, TimeoutError) as error:
-            job.attempts += 1
-            delay = error.retry_after if isinstance(error, TelegramRetryAfter) else 0
-            job.due_at = now + timedelta(seconds=max(delay, min(300, 10 * job.attempts)))
-            logger.warning("Telegram notification will retry for venue %s", venue.id)
+            delay = 900 if rejected else max(retry_after, min(300, 10 * job.attempts))
+            job.due_at = max(job.due_at, datetime.now(UTC) + timedelta(seconds=delay))
+            return False
+
+        job.sent_messages = [*(job.sent_messages or []), {
+            "chat_id": delivery.chat_id, "message_id": message_id,
+        }]
+        if delivery.more:
+            job.digest_offset = (job.digest_offset or 0) + 1
         else:
             job.finished = True
+            job.digest_chunks = None
+        return delivery.more
+
+
+async def process(bot: Bot, username: str, key: str, venue_id: str) -> None:
+    while True:
+        delivery = await asyncio.to_thread(claim_delivery, username, key, venue_id)
+        if delivery is None:
+            return
+        try:
+            message = await bot.send_message(
+                delivery.chat_id, delivery.text, reply_markup=delivery.markup,
+            )
+        except (TelegramForbiddenError, TelegramBadRequest):
+            await asyncio.to_thread(record_delivery, key, delivery, rejected=True)
+            logger.warning("Telegram rejected a notification to venue %s", venue_id)
+            return
+        except (TelegramAPIError, TimeoutError) as error:
+            delay = error.retry_after if isinstance(error, TelegramRetryAfter) else 0
+            await asyncio.to_thread(record_delivery, key, delivery, retry_after=delay)
+            logger.warning("Telegram notification will retry for venue %s", venue_id)
+            return
+        else:
+            more = await asyncio.to_thread(
+                record_delivery, key, delivery, message_id=message.message_id,
+            )
+            if not more:
+                return
 
 
 async def main() -> None:

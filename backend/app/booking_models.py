@@ -50,6 +50,14 @@ class AuditEvent(Base):
     after: Mapped[dict[str, object]] = mapped_column(JSON)
 
 
+class GuestProfile(Base):
+    __tablename__ = "guests"
+
+    venue_id: Mapped[str] = mapped_column(ForeignKey("venues.id"), primary_key=True)
+    phone: Mapped[str] = mapped_column(String(12), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+
+
 class NotificationJob(Base):
     __tablename__ = "notification_jobs"
 
@@ -61,3 +69,9 @@ class NotificationJob(Base):
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int]
     finished: Mapped[bool]
+    claim_id: Mapped[UUID | None]
+    claim_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_messages: Mapped[list[dict[str, int]] | None] = mapped_column(JSON)
+    digest_chunks: Mapped[list[str] | None] = mapped_column(JSON)
+    digest_chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    digest_offset: Mapped[int | None]

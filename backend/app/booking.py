@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import Employee
-from app.booking_models import AuditEvent, NotificationJob, Reservation, VenueRecord
+from app.booking_models import AuditEvent, GuestProfile, NotificationJob, Reservation, VenueRecord
 from app.db import Staff, engine
 
 router = APIRouter(prefix="/api/v1/venues/{venue_id}")
@@ -117,7 +117,7 @@ def phone_number(value: str) -> str:
     if len(digits) == 11 and digits.startswith("8"):
         digits = "7" + digits[1:]
     if not re.fullmatch(r"7[0-9]{10}", digits):
-        raise HTTPException(422, "Введите номер в формате +7 и десять цифр")
+        raise HTTPException(422, "Введите номер в формате +7")
     return "+" + digits
 
 
@@ -251,9 +251,10 @@ def guest(venue_id: str, query: Contact, actor: Employee) -> GuestHistory:
     with Session(engine) as session:
         venue = venue_in(session, venue_id)
         entries = phone_entries(session, venue, query.phone)
-        visits = [b for b in entries if b.status == "arrived"]
+        profile = session.get(GuestProfile, (venue_id, phone_number(query.phone)))
         return GuestHistory(
-            name=visits[0].name if visits else None, visits=len(visits),
+            name=profile.name if profile else None,
+            visits=sum(b.status == "arrived" for b in entries),
             no_shows=[serialize(venue, b) for b in entries if b.status == "no_show"],
             comments=[serialize(venue, b) for b in entries if b.comment],
         )
