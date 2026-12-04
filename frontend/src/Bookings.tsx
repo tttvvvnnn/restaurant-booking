@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import type { Venue } from './api'
 import { venueApi, type Booking, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
-import { browserDialTarget, dialTarget, displayPhone, revealDistance, swipeOffset, swipeResult } from './bookingActions'
+import { browserDialTarget, dialTarget, displayPhone, loadLevel, revealDistance, swipeOffset, swipeResult } from './bookingActions'
 
 const statuses: Record<Status, string> = {
   new: 'Новая', confirmed: 'Подтверждена', arrived: 'Гости пришли',
@@ -96,7 +96,9 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
       const request = search ? api.search(search) : api.day(day)
       request.then((data) => {
         if (active) { setEntries(data); setLoading(false) }
-      }, (failure: unknown) => { if (active) { setError(message(failure)); setLoading(false) } })
+      }, (failure: unknown) => {
+        if (active) { setEntries([]); setError(message(failure)); setLoading(false) }
+      })
     }
     return () => { active = false }
   }, [api, screen, month, day, search, refresh])
@@ -125,6 +127,15 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
     setSearch(query)
     setRevealedId(undefined)
     reload((value) => value + 1)
+  }
+
+  function clearSearch() {
+    setSearchPhone('')
+    setError('')
+    if (search) {
+      setLoading(true)
+      setSearch('')
+    }
   }
 
   async function saveStatus(status: Status) {
@@ -156,7 +167,7 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
         if (screen === 'calendar') onBack()
         else navigate(screen === 'form' ? 'day' : 'calendar')
       }}>‹</button>
-      <h1>{screen === 'calendar' ? venue.name : screen === 'day' ? `Брони на ${dateLabel(day)}`
+      <h1>{screen === 'calendar' ? venue.name : screen === 'day' ? (search ? 'Поиск броней' : `Брони на ${dateLabel(day)}`)
         : screen === 'settings' ? 'Настройки' : booking ? 'Бронь' : 'Новая бронь'}</h1>
       {admin && screen === 'calendar' && <button className="icon-button" aria-label="Настройки"
         onClick={() => navigate('settings')}>⚙</button>}
@@ -175,13 +186,18 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
         {Array.from({ length: days }, (_, i) => {
           const date = month + '-' + String(i + 1).padStart(2, '0')
           const load = loads.find((item) => item.date === date)
-          return <button key={date} aria-pressed={date === day} aria-current={date === today() ? 'date' : undefined}
+          return <button key={date} data-load={loadLevel(load?.reservations ?? 0)}
+            aria-pressed={date === day} aria-current={date === today() ? 'date' : undefined}
             aria-label={`${dateLabel(date)}, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}`}
             onClick={() => setDay(date)}>{i + 1}
             {load && <small>{load.reservations}/{load.guests}</small>}
           </button>
         })}
       </div>
+      <ul className="calendar-legend" aria-label="Количество броней">
+        <li><span data-load="low" />1–2</li><li><span data-load="medium" />3–5</li>
+        <li><span data-load="high" />6+</li>
+      </ul>
       </div>
       <div className="panel stack calendar-summary"><div><strong>{dateLabel(day)}</strong>
         <small>{loading ? 'Загрузка…' : `Броней: ${currentLoad?.reservations ?? 0} · Гостей: ${currentLoad?.guests ?? 0}`}</small></div>
@@ -191,10 +207,17 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
     {screen === 'day' && <>
       {!loading && !search && <p className="muted day-count">Броней: {active.length} · Гостей: {active.reduce((count, item) => count + item.count, 0)}</p>}
       <form className="phone-search" onSubmit={saveSearch}>
-        <input aria-label="Поиск по телефону" placeholder="Поиск по телефону"
-          type="tel" value={searchPhone} onChange={(event) => setSearchPhone(event.target.value)} />
-        <button className="icon-button" aria-label="Найти"><SearchIcon /></button>
+        <div className="search-field">
+          <SearchIcon />
+          <input aria-label="Поиск по телефону" aria-describedby="phone-search-help" placeholder="Поиск по телефону"
+            type="tel" value={searchPhone} onChange={(event) => setSearchPhone(event.target.value)} />
+          {searchPhone && <button type="button" className="icon-button" aria-label="Очистить поиск"
+            onClick={clearSearch}>×</button>}
+        </div>
+        <button className="primary" type="submit">Найти</button>
+        <small id="phone-search-help" className="muted">Полный номер или последние 4 цифры</small>
       </form>
+      {search && !loading && !error && <p role="status"><strong>Найдено: {entries.length}</strong></p>}
       {loading ? <p role="status">Загружаем брони…</p> : entries.length ? entries.map((entry) =>
         <BookingRow key={entry.id} entry={entry} showDate={Boolean(search)}
           revealed={revealedId === entry.id}
@@ -202,7 +225,7 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
           onOpen={() => { setBooking(entry); navigate('form') }}
           onCall={() => { setRevealedId(undefined); setCallFor(entry.phone) }}
           onStatus={() => { setRevealedId(undefined); setStatusFor(entry) }}
-        />) : <p className="muted">Броней нет</p>}
+        />) : !error && <p className="muted">{search ? 'Совпадений нет' : 'Броней нет'}</p>}
       <div className="bottom-action"><button className="primary" onClick={() => { setBooking(undefined); navigate('form') }}>
         Новая бронь</button></div>
     </>}
@@ -228,6 +251,12 @@ function PhoneIcon() {
 function SearchIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
     <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+  </svg>
+}
+
+function CalendarIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18" />
   </svg>
 }
 
@@ -473,8 +502,13 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
       {error && <p className="error" role="alert">{error}</p>}
     </section>}
     {editing && <form className="stack edit-form" onSubmit={submit}>
-      <label>Дата<input type="date" required value={fields.date}
-        onChange={(event) => update('date', event.target.value)} /></label>
+      <label>Дата<span className="date-control">
+        <span aria-hidden="true"><CalendarIcon />{fields.date
+          ? dateLabel(fields.date) + ' ' + fields.date.slice(0, 4)
+          : 'Выберите дату'}</span>
+        <input type="date" required value={fields.date}
+          onChange={(event) => update('date', event.target.value)} />
+      </span></label>
       <label>Время<select required value={fields.time} onChange={(event) => update('time', event.target.value)}>
         <option value="">Выберите время</option>{times.map((item) => <option key={item}>{item}</option>)}
       </select></label>

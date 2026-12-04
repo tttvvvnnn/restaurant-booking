@@ -4,6 +4,7 @@ import type { Venue } from './api'
 import { staffApi, venueApi, type Settings, type Staff } from './bookingApi'
 
 const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
+const shortDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const roles: Record<Staff['role'], string> = { admin: 'Администратор', waiter: 'Официант' }
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
 const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
@@ -20,6 +21,7 @@ export function Administration({ venue, venues }: {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
+  const [openDay, setOpenDay] = useState<number>()
   const api = useMemo(() => venueApi(selected), [selected])
 
   useEffect(() => {
@@ -43,6 +45,13 @@ export function Administration({ venue, venues }: {
   async function save(event: FormEvent) {
     event.preventDefault()
     if (!settings) return
+    const invalidDay = settings.hours.findIndex((hours) => hours &&
+      (!hours.opens || !hours.closes || hours.opens === hours.closes))
+    if (invalidDay >= 0) {
+      setOpenDay(invalidDay)
+      setError(`${days[invalidDay]}: укажите разное время открытия и закрытия.`)
+      return
+    }
     setError(''); setNotice(''); setPending(true)
     try { setSettings(await api.saveSettings(settings)); setNotice('Настройки сохранены.') }
     catch (failure) { setError(message(failure)) }
@@ -68,22 +77,35 @@ export function Administration({ venue, venues }: {
     <div className="venue-switch">{venues.map((item) => <button key={item.id} disabled={pending}
       aria-pressed={selected === item.id} onClick={() => {
         if (selected === item.id) return
-        setSettings(undefined); setError(''); setNotice(''); selectVenue(item.id)
+        setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(item.id)
       }}>{item.name}</button>)}</div>
     {settings ? <form id="venue-settings" className="stack settings-form" onSubmit={save}>
       <details className="panel"><summary>График работы <small>{settings.step} мин · шаг</small></summary>
-        <div className="stack">{days.map((day, i) => {
+        <div className="schedule-week">{days.map((day, i) => {
           const hours = settings.hours[i]
           function setHours(value: NonNullable<Settings['hours'][number]> | null) {
             update('hours', settings!.hours.map((entry, index) => index === i ? value : entry))
           }
-          return <div key={day} className="stack hours">
-            <label className="check"><input type="checkbox" checked={hours !== null}
-              onChange={(event) => setHours(event.target.checked ? { opens: '12:00', closes: '00:00' } : null)} />{day}</label>
-            {hours && <div className="venue-switch"><label>Открытие<input type="time" required value={hours.opens}
-              onChange={(event) => setHours({ ...hours, opens: event.target.value })} /></label>
-              <label>Закрытие<input type="time" required value={hours.closes}
-                onChange={(event) => setHours({ ...hours, closes: event.target.value })} /></label></div>}
+          return <div key={day} className="schedule-day">
+            <button type="button" className="schedule-row"
+              aria-expanded={openDay === i} aria-controls={`hours-${i}`}
+              aria-label={`${day}, ${hours ? hours.opens + '–' + hours.closes : 'закрыто'}`}
+              onClick={() => setOpenDay(openDay === i ? undefined : i)}>
+              <strong>{shortDays[i]}</strong>
+              <span>{hours ? `${hours.opens}–${hours.closes}` : 'Закрыто'}</span>
+              <span aria-hidden="true">{openDay === i ? '⌃' : '›'}</span>
+            </button>
+            <div className="schedule-editor stack" id={`hours-${i}`} hidden={openDay !== i}>
+              <label className="check"><input type="checkbox" checked={hours !== null}
+                onChange={(event) => setHours(event.target.checked ? { opens: '12:00', closes: '00:00' } : null)} />
+                Заведение работает</label>
+              {hours && <>
+                <label className="schedule-field">Открытие<input type="time" required disabled={openDay !== i} value={hours.opens}
+                  onChange={(event) => setHours({ ...hours, opens: event.target.value })} /></label>
+                <label className="schedule-field">Закрытие<input type="time" required disabled={openDay !== i} value={hours.closes}
+                  onChange={(event) => setHours({ ...hours, closes: event.target.value })} /></label>
+              </>}
+            </div>
           </div>
         })}</div>
         <label className="hours">Шаг времени, мин<input type="number" min={5} max={120} required value={settings.step || ''}

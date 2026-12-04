@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest'
-import { browserDialTarget, dialTarget, revealDistance, swipeOffset, swipeResult } from './bookingActions'
+import { browserDialTarget, dialTarget, loadLevel, revealDistance, swipeOffset, swipeResult } from './bookingActions'
+
+test('calendar booking totals map to the tiers shown in the legend', () => {
+  expect([0, 1, 2, 3, 5, 6, 12].map(loadLevel)).toEqual([
+    'none', 'low', 'low', 'medium', 'medium', 'high', 'high',
+  ])
+})
 
 test('only a left swipe reveals a closed card and a right swipe closes it', () => {
   expect(swipeResult(-32, false)).toBe(true)

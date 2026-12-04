@@ -1,5 +1,12 @@
 export const revealDistance = 84
 
+export function loadLevel(count: number) {
+  if (count >= 6) return 'high'
+  if (count >= 3) return 'medium'
+  if (count > 0) return 'low'
+  return 'none'
+}
+
 export function swipeOffset(dx: number, revealed: boolean) {
   return Math.min(0, Math.max(-revealDistance, dx - (revealed ? revealDistance : 0)))
 }

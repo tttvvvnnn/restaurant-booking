@@ -30,6 +30,12 @@ def test_booking_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
     created = client.post(path + "/reservations", json=payload)
     assert created.status_code == 201, created.text
     assert created.json()["phone"] == "+70000000042"
+    for phone in ("+7 (000) 000-00-42", "8 000 000-00-42", "0000000042", "0042"):
+        result = client.post(path + "/reservations/search", json={"phone": phone})
+        assert result.status_code == 200 and [row["id"] for row in result.json()] == [payload["id"]]
+    assert client.post("/api/v1/venues/beer-bar/reservations/search",
+                       json={"phone": "0042"}).json() == []
+    assert client.post(path + "/reservations/search", json={"phone": "42"}).status_code == 422
     assert client.post(path + "/reservations", json=payload).status_code == 201
     assert client.get(path + "/calendar?month=2032-12").json() == [
         {"date": "2032-12-03", "reservations": 1, "guests": 4},

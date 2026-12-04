@@ -49,6 +49,9 @@ try {
     await page.route('**/api/v1/**', (route) => {
       const { pathname } = new URL(route.request().url())
       const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
+        : pathname.endsWith('/reservations/search') ? (
+          route.request().postDataJSON().phone === '0001' ? [booking] : []
+        )
         : pathname.endsWith('/reservations') ? [booking]
         : pathname.endsWith('/slots') ? ['18:30']
         : pathname.endsWith('/history') ? [{
@@ -72,11 +75,19 @@ try {
     await checkLayout(page, `${width} · venue selection`)
     await restaurant.click()
     await page.getByRole('button', { name: 'Открыть список' }).waitFor()
+    await page.locator('.calendar button[data-load="low"]').waitFor()
+    assert.equal(await page.locator('.calendar button[aria-pressed="true"]').getAttribute('data-load'), 'low')
     await checkLayout(page, `${width} · calendar`)
     await page.getByRole('button', { name: 'Открыть список' }).click()
     const call = page.getByRole('button', { name: 'Позвонить' })
     await call.waitFor()
     await checkLayout(page, `${width} · day list`)
+    await page.getByRole('textbox', { name: 'Поиск по телефону' }).fill('0001')
+    await page.getByRole('button', { name: 'Найти' }).click()
+    await page.getByText('Найдено: 1').waitFor()
+    await checkLayout(page, `${width} · search results`)
+    await page.getByRole('button', { name: 'Очистить поиск' }).click()
+    await call.waitFor()
     await call.click()
     await checkLayout(page, `${width} · call sheet`)
     assert.equal(await page.getByRole('link', { name: 'Позвонить' }).getAttribute('href'), 'tel:+70000000001')
@@ -106,6 +117,8 @@ try {
     await page.getByRole('button', { name: 'Новая бронь' }).click()
     await page.getByRole('button', { name: 'Сохранить' }).waitFor()
     await checkLayout(page, `${width} · booking form`)
+    const dateField = await page.locator('input[type=date]').boundingBox()
+    assert.ok(dateField && dateField.x >= 0 && dateField.x + dateField.width <= width)
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: /Анна Волкова/ }).click()
     await page.getByRole('button', { name: 'Редактировать' }).waitFor()
@@ -117,6 +130,16 @@ try {
     await page.getByRole('button', { name: 'Настройки' }).click()
     await page.getByRole('button', { name: 'Сохранить' }).waitFor()
     await page.getByText('График работы', { exact: false }).click()
+    const weekday = page.getByRole('button', { name: /^Понедельник,/ })
+    assert.equal(await page.locator('.schedule-row').count(), 7)
+    await weekday.click()
+    const open = await page.getByLabel('Открытие', { exact: true }).boundingBox()
+    const close = await page.getByLabel('Закрытие', { exact: true }).boundingBox()
+    assert.ok(open && close && open.y + open.height <= close.y)
+    assert.ok(open.x >= 0 && close.x + close.width <= width)
+    await page.getByRole('button', { name: /^Вторник,/ }).click()
+    assert.equal(await weekday.getAttribute('aria-expanded'), 'false')
+    assert.equal(await page.locator('.schedule-editor:visible').count(), 1)
     await page.getByText('Сотрудники', { exact: true }).click()
     await page.getByRole('textbox', { name: 'Имя или @username' }).fill('@ilya_orlov')
     await page.getByRole('button', { name: /Илья Орлов/ }).click()

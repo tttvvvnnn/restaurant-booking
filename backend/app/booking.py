@@ -233,6 +233,16 @@ def available_slots(venue_id: str, day: Annotated[date, Query(alias="date")],
 def search(venue_id: str, query: Contact, actor: Employee) -> list[BookingEntry]:
     with Session(engine) as session:
         venue = venue_in(session, venue_id)
+        digits = re.sub(r"[^0-9]", "", query.phone)
+        if len(digits) == 4:
+            matches = session.scalars(select(Reservation).where(
+                Reservation.venue_id == venue.id,
+                Reservation.deleted.is_(False),
+                Reservation.phone.endswith(digits),
+            ).order_by(Reservation.starts_at.desc(), Reservation.id))
+            return [serialize(venue, entry) for entry in matches]
+        if len(digits) not in (10, 11):
+            raise HTTPException(422, "Введите полный номер или последние 4 цифры")
         return [serialize(venue, entry) for entry in phone_entries(session, venue, query.phone)]
 
 
