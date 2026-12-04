@@ -260,6 +260,18 @@ function CalendarIcon() {
   </svg>
 }
 
+function EditIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <path d="m4 20 4.5-1 11-11a1.8 1.8 0 0 0 0-2.5L18.5 4a1.8 1.8 0 0 0-2.5 0l-11 11L4 20Zm9.5-13.5L17 10" />
+  </svg>
+}
+
+function CloseIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <path d="m5 5 14 14m0-14L5 19" />
+  </svg>
+}
+
 function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatus }: {
   entry: Booking; showDate: boolean; revealed: boolean; reveal: (value: boolean) => void
   onOpen: () => void; onCall: () => void; onStatus: () => void
@@ -496,13 +508,13 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
         onClick={() => onStatus(initial)}>{statuses[initial.status]}</button>
       <div className="profile-actions">
         <button className="call-button" aria-label="Позвонить" onClick={() => onCall(initial.phone)}><PhoneIcon /></button>
-        <button aria-label="Редактировать" onClick={() => setEditing(true)}>✎</button>
-        <button className="danger" aria-label="Удалить" disabled={pending} onClick={remove}>×</button>
+        <button className="call-button" aria-label="Редактировать" onClick={() => setEditing(true)}><EditIcon /></button>
+        <button className="call-button danger" aria-label="Удалить" disabled={pending} onClick={remove}><CloseIcon /></button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
     </section>}
     {editing && <form className="stack edit-form" onSubmit={submit}>
-      <label>Дата<span className="date-control">
+      <label>Дата<span className="native-picker">
         <span aria-hidden="true"><CalendarIcon />{fields.date
           ? dateLabel(fields.date) + ' ' + fields.date.slice(0, 4)
           : 'Выберите дату'}</span>

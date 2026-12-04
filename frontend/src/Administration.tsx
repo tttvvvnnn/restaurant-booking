@@ -112,8 +112,15 @@ export function Administration({ venue, venues }: {
           onChange={(event) => update('step', Number(event.target.value))} /></label>
       </details>
       <div className="panel stack"><h2>Уведомления</h2>
-        <label>Время сводки<input type="time" required value={settings.digest_at}
-          onChange={(event) => update('digest_at', event.target.value)} /></label>
+        <label>Время сводки<span className="native-picker time-picker">
+          <span aria-hidden="true">{settings.digest_at || 'Выберите время'}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+              <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+            </svg>
+          </span>
+          <input type="time" required value={settings.digest_at}
+            onChange={(event) => update('digest_at', event.target.value)} />
+        </span></label>
         <label>Напомнить за, мин<input type="number" min={1} max={1440} required
           value={settings.reminder_minutes || ''}
           onChange={(event) => update('reminder_minutes', Number(event.target.value))} /></label>

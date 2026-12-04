@@ -172,6 +172,8 @@ button:disabled { opacity: .65; cursor: wait; }
 .booking-actions button { padding-inline: .35rem; font-size: .9rem; overflow-wrap: anywhere; }
 .profile-actions { grid-template-columns: repeat(3,minmax(0,1fr)); padding-top: var(--gap); border-top: 1px solid var(--soft-line); }
 .call-button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; color: var(--accent); border-color: var(--accent); }
+.profile-actions button { min-height: 48px; }
+.profile-actions svg { width: 24px; height: 24px; }
 .status { display: inline-flex; align-items: center; justify-content: center; padding: .45rem .65rem; border: 0; border-radius: .65rem; font-weight: 650; }
 .status.new { background: var(--tint); color: #333d2b; }
 .status.confirmed { background: #d3ddc2; color: #243b2b; }
@@ -198,8 +200,8 @@ input, select, textarea {
 input::placeholder { color: var(--muted); }
 label { display: grid; gap: .3rem; min-width: 0; font-weight: 550; }
 .edit-form { grid-template-columns: minmax(0,1fr); }
-.date-control { position: relative; display: block; min-inline-size: 0; overflow: hidden; border-radius: .7rem; }
-.date-control > span {
+.native-picker { position: relative; display: block; min-inline-size: 0; overflow: hidden; border-radius: .7rem; }
+.native-picker > span {
   display: flex;
   align-items: center;
   gap: .6rem;
@@ -209,10 +211,11 @@ label { display: grid; gap: .3rem; min-width: 0; font-weight: 550; }
   border-radius: .7rem;
   background: var(--surface);
 }
-.date-control svg { flex: 0 0 20px; width: 20px; height: 20px; }
-.date-control > input { position: absolute; inset: 0; height: 100%; max-inline-size: 100%; opacity: 0; }
-.date-control:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .7rem; }
-.date-control input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
+.native-picker svg { flex: 0 0 20px; width: 20px; height: 20px; }
+.native-picker > input { position: absolute; inset: 0; height: 100%; max-inline-size: 100%; opacity: 0; }
+.native-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .7rem; }
+.native-picker input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
+.time-picker > span { justify-content: space-between; }
 textarea { min-height: 4.5rem; resize: vertical; }
 summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650; }
 .settings-form { margin-bottom: var(--gap); }

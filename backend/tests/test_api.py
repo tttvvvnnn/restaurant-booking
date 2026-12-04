@@ -54,3 +54,4 @@ def test_telegram_login_and_venues(monkeypatch: pytest.MonkeyPatch) -> None:
     assert venues.status_code == 200
     assert venues.json()["role"] == "admin"
     assert [v["id"] for v in venues.json()["venues"]] == ["restaurant", "beer-bar"]
+    assert [v["name"] for v in venues.json()["venues"]] == ["Пицца Паста Гриль", "ПивБар"]

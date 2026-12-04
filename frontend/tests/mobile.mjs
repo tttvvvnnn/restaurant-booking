@@ -3,7 +3,7 @@ import { chromium } from 'playwright'
 
 const browser = await chromium.launch()
 const origin = 'http://127.0.0.1:4173'
-const venue = { id: 'restaurant', name: 'Ресторан' }
+const venue = { id: 'restaurant', name: 'Пицца Паста Гриль' }
 const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
 const booking = {
   id: 'sample-booking', date, time: '18:30', phone: '+70000000001',
@@ -66,12 +66,13 @@ try {
         : pathname.endsWith('/settings') ? {
           hours: Array(7).fill({ opens: '12:00', closes: '00:00' }),
           digest_at: '10:00', step: 15, reminder_minutes: 30, chat_id: null,
-        } : { venues: [venue, { id: 'beer-bar', name: 'Пивной бар' }], role: 'admin' }
+        } : { venues: [venue, { id: 'beer-bar', name: 'ПивБар' }], role: 'admin' }
       return route.fulfill({ json: data })
     })
     await page.goto(origin)
-    const restaurant = page.getByRole('button', { name: /Ресторан/ })
+    const restaurant = page.getByRole('button', { name: /Пицца Паста Гриль/ })
     await restaurant.waitFor()
+    await page.getByRole('button', { name: /ПивБар/ }).waitFor()
     await checkLayout(page, `${width} · venue selection`)
     await restaurant.click()
     await page.getByRole('button', { name: 'Открыть список' }).waitFor()
@@ -122,6 +123,9 @@ try {
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: /Анна Волкова/ }).click()
     await page.getByRole('button', { name: 'Редактировать' }).waitFor()
+    const iconSizes = await page.locator('.profile-actions svg').evaluateAll((icons) =>
+      icons.map((icon) => [icon.getBoundingClientRect().width, icon.getBoundingClientRect().height]))
+    assert.deepEqual(iconSizes, [[24, 24], [24, 24], [24, 24]])
     await page.getByText('История изменений', { exact: true }).click()
     await page.getByText('@maria_sokolova', { exact: true }).waitFor()
     await checkLayout(page, `${width} · booking details`)
@@ -129,6 +133,13 @@ try {
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: 'Настройки' }).click()
     await page.getByRole('button', { name: 'Сохранить' }).waitFor()
+    const digest = page.getByLabel('Время сводки', { exact: true })
+    const digestBounds = await digest.evaluate((input) => {
+      const field = input.getBoundingClientRect()
+      const panel = input.closest('.panel').getBoundingClientRect()
+      return field.left >= panel.left && field.right <= panel.right
+    })
+    assert.ok(digestBounds, `${width} · digest input stays within notification card`)
     await page.getByText('График работы', { exact: false }).click()
     const weekday = page.getByRole('button', { name: /^Понедельник,/ })
     assert.equal(await page.locator('.schedule-row').count(), 7)
