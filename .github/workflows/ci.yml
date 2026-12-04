@@ -146,5 +146,5 @@ jobs:
             "bash -c 'script=\$(tar -xOf rest-bot/upload-$release_id.tar receive.sh) && bash -c \"\$script\" receive $release_id $GITHUB_ACTOR'"
       - uses: actions/upload-artifact@v4
         with:
-          name: staging-release
+          name: verified-staging-release
           path: ${{ runner.temp }}/release.tar

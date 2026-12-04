@@ -33,7 +33,7 @@ jobs:
           attempt="$(jq -er .run_attempt <<< "$run")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$attempt/jobs" \
             | jq -e '.jobs[] | select(.name == "staging" and .conclusion == "success")'
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name staging-release
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name verified-staging-release
           printf 'RELEASE_ID=%s-%s-%s\n' "$sha" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
       - name: Deploy production
         env:
