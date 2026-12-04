@@ -70,8 +70,8 @@ services:
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
     ports:
-      - "${HTTP_PORT:-8080}:80"
-      - "${HTTPS_PORT:-8443}:443"
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:80"
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
     volumes:
       - caddy-data:/data
       - caddy-config:/config
