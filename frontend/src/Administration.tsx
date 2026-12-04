@@ -20,6 +20,7 @@ const bookingEvents = [
   ['cancelled', 'Отмена брони'],
   ['arrived', 'Гости пришли'],
 ] as const
+const defaultBookingNotifications = { created: false, status_changed: false, cancelled: false, arrived: false }
 
 export function Administration({ venue, venues, version }: {
   venue: Venue; venues: Venue[]; version?: string
@@ -84,6 +85,7 @@ export function Administration({ venue, venues, version }: {
   const search = query.trim().replace(/^@/, '').toLocaleLowerCase('ru')
   const matches = staff.filter((employee) => !search ||
     [employee.display_name, employee.username].some((value) => value?.toLocaleLowerCase('ru').includes(search)))
+  const bookingNotifications = settings?.booking_notifications ?? defaultBookingNotifications
 
   return <Tabs value={selected} className="flex min-w-0 flex-1 flex-col" onValueChange={(id) => {
     if (selected === id || pending) return
@@ -143,9 +145,9 @@ export function Administration({ venue, venues, version }: {
           {bookingEvents.map(([kind, label]) => <label className="booking-event-switch" key={kind}>
             <span>{label}</span>
             <input className="sr-only" type="checkbox" role="switch" disabled={pending}
-              checked={settings.booking_notifications?.[kind] ?? false}
+              checked={bookingNotifications[kind]}
               onChange={(event) => update('booking_notifications', {
-                ...settings.booking_notifications, [kind]: event.target.checked,
+                ...bookingNotifications, [kind]: event.target.checked,
               })} />
             <span className="switch-track" aria-hidden="true" />
           </label>)}
