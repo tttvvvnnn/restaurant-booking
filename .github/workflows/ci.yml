@@ -3,6 +3,7 @@ name: CI and staging
 on:
   pull_request:
   push:
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
@@ -30,13 +31,6 @@ jobs:
       RUN_POSTGRES_TESTS: "1"
     steps:
       - uses: actions/checkout@v5
-      - name: Validate release version
-        run: |
-          version="$(cat VERSION)"
-          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo 'VERSION must use the x.y.z format.' >&2
-            exit 1
-          fi
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.6"
@@ -80,9 +74,56 @@ jobs:
             backend/openapi.json
             frontend/src/api-schema.d.ts
 
-  publish:
+  release:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: verify
+    runs-on: ubuntu-latest
+    concurrency: release-please
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tagged: ${{ steps.version.outputs.tagged }}
+    steps:
+      - name: Check release credentials
+        id: credentials
+        env:
+          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: |
+          if [[ -n "$RELEASE_PLEASE_TOKEN" ]]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Configure RELEASE_PLEASE_TOKEN to enable GitHub Releases. Staging builds can still deploy.'
+          fi
+      - name: Maintain the release PR and GitHub Release
+        if: steps.credentials.outputs.configured == 'true'
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the build version from Git tags
+        id: version
+        run: |
+          set -euo pipefail
+          tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+          version=0.0.0
+          tagged=false
+          if [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            version="${tag#v}"
+            if [[ "$(git rev-list -n 1 "$tag")" == "$GITHUB_SHA" ]]; then
+              tagged=true
+            fi
+          fi
+          if [[ "$tagged" == false ]]; then
+            version="$version+sha.${GITHUB_SHA:0:7}"
+          fi
+          printf 'version=%s\ntagged=%s\n' "$version" "$tagged" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [verify, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -99,24 +140,25 @@ jobs:
         id: images
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ needs.release.outputs.version }}
+          TAGGED_RELEASE: ${{ needs.release.outputs.tagged }}
         run: |
           set -euo pipefail
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
-          version="$(cat VERSION)"
           export API_IMAGE="$registry/api:$GITHUB_SHA"
           export WEB_IMAGE="$registry/web:$GITHUB_SHA"
           export BOOKING_COMPOSE_PROJECT=restaurant-booking-ci
           image_labels=(
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-            --label "org.opencontainers.image.version=$version"
+            --label "org.opencontainers.image.version=$APP_VERSION"
           )
-          docker build "${image_labels[@]}" --build-arg "APP_VERSION=$version" -t "$API_IMAGE" backend
+          docker build "${image_labels[@]}" --build-arg "APP_VERSION=$APP_VERSION" -t "$API_IMAGE" backend
           docker build "${image_labels[@]}" -t "$WEB_IMAGE" -f frontend/Dockerfile .
           compose() { docker compose --env-file .env.example "$@"; }
           trap 'compose down -v' EXIT
           compose run --rm migrate
           compose up -d --wait --wait-timeout 120
-          test "$(compose exec -T api printenv APP_VERSION)" = "$version"
+          test "$(compose exec -T api printenv APP_VERSION)" = "$APP_VERSION"
           curl --fail --silent --show-error http://localhost:8080/api/health/ready
           curl --fail --silent --show-error http://localhost:8080/ > /dev/null
           compose exec -T db pg_dump -U booking -d booking -Fc > "$RUNNER_TEMP/booking.dump"
@@ -126,6 +168,12 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$API_IMAGE"
           docker push "$WEB_IMAGE"
+          if [[ "$TAGGED_RELEASE" == true ]]; then
+            for component in api web; do
+              docker tag "$registry/$component:$GITHUB_SHA" "$registry/$component:$APP_VERSION"
+              docker push "$registry/$component:$APP_VERSION"
+            done
+          fi
           printf 'api=%s\nweb=%s\n' \
             "$(docker image inspect --format '{{index .RepoDigests 0}}' "$API_IMAGE")" \
             "$(docker image inspect --format '{{index .RepoDigests 0}}' "$WEB_IMAGE")" >> "$GITHUB_OUTPUT"
