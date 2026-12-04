@@ -8,6 +8,9 @@ declare global {
   interface Window {
     Telegram?: { WebApp?: {
       initData: string; initDataUnsafe?: { start_param?: string }; ready: () => void
+      platform?: string; openLink?: (url: string) => void; setHeaderColor?: (color: string) => void
+      setBackgroundColor?: (color: string) => void; setBottomBarColor?: (color: string) => void
+      isVersionAtLeast?: (version: string) => boolean
     } }
   }
 }
@@ -21,6 +24,11 @@ function App() {
 
   useEffect(() => {
     const telegram = window.Telegram?.WebApp
+    if (telegram?.isVersionAtLeast?.('6.9')) {
+      telegram.setHeaderColor?.('#f6f4ed')
+      telegram.setBackgroundColor?.('#f6f4ed')
+    }
+    if (telegram?.isVersionAtLeast?.('7.10')) telegram.setBottomBarColor?.('#f6f4ed')
     telegram?.ready()
     let active = true
     loadVenues(telegram?.initData ?? '').then(
@@ -44,9 +52,8 @@ function App() {
 
   return (
     <main>
-      {!venue && <header>
+      {!data && <header>
         <span>Бронирования</span>
-        {data && <small>{data.role === 'admin' ? 'Администратор' : 'Официант'}</small>}
       </header>}
       {venue && data ? (
         <Bookings key={venue.id} venue={venue} venues={data.venues}

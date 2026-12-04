@@ -59,14 +59,13 @@ export function Administration({ venue, venues }: {
   }
 
   return <>
-    <h1>Настройки</h1>
     <div className="venue-switch">{venues.map((item) => <button key={item.id} disabled={pending}
       aria-pressed={selected === item.id} onClick={() => {
         if (selected === item.id) return
         setSettings(undefined); setError(''); setNotice(''); selectVenue(item.id)
       }}>{item.name}</button>)}</div>
-    {settings ? <form className="stack" onSubmit={save}>
-      <details className="panel"><summary>График работы</summary>
+    {settings ? <form id="venue-settings" className="stack settings-form" onSubmit={save}>
+      <details className="panel"><summary>График работы <small>{settings.step} мин · шаг</small></summary>
         <div className="stack">{days.map((day, i) => {
           const hours = settings.hours[i]
           function setHours(value: NonNullable<Settings['hours'][number]> | null) {
@@ -81,9 +80,9 @@ export function Administration({ venue, venues }: {
                 onChange={(event) => setHours({ ...hours, closes: event.target.value })} /></label></div>}
           </div>
         })}</div>
+        <label className="hours">Шаг времени, мин<input type="number" min={5} max={120} required value={settings.step || ''}
+          onChange={(event) => update('step', Number(event.target.value))} /></label>
       </details>
-      <label>Шаг времени, мин<input type="number" min={5} max={120} required value={settings.step || ''}
-        onChange={(event) => update('step', Number(event.target.value))} /></label>
       <div className="panel stack"><h2>Уведомления</h2>
         <label>Время сводки<input type="time" required value={settings.digest_at}
           onChange={(event) => update('digest_at', event.target.value)} /></label>
@@ -93,7 +92,6 @@ export function Administration({ venue, venues }: {
         <label>ID чата<input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
           placeholder="-100…" onChange={(event) => update('chat_id', event.target.value || null)} /></label>
       </div>
-      <button className="primary" disabled={pending}>Сохранить</button>
     </form> : !error && <p role="status">Загружаем настройки…</p>}
     <details className="panel"><summary>Сотрудники</summary>
       <p className="muted">Доступ действует в обоих заведениях.</p>
@@ -114,5 +112,7 @@ export function Administration({ venue, venues }: {
     </details>
     {error && <p role="alert" className="error">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {settings && <div className="bottom-action"><button type="submit" form="venue-settings"
+      className="primary" disabled={pending}>Сохранить</button></div>}
   </>
 }

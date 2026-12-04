@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, PointerEvent } from 'react'
 import type { Venue } from './api'
 import { venueApi, type Booking, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
+import { dialTarget, displayPhone, revealDistance, swipeOffset, swipeResult } from './bookingActions'
 
 const statuses: Record<Status, string> = {
   new: 'Новая', confirmed: 'Подтверждена', arrived: 'Гости пришли',
@@ -19,20 +20,20 @@ const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/M
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 
 export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venue: Venue) => void }) {
-  const [counts, setCounts] = useState<Record<string, number>>({})
+  const [counts, setCounts] = useState<Record<string, Pick<DayLoad, 'reservations' | 'guests'>>>({})
   useEffect(() => {
     let active = true
     const date = today()
     Promise.all(venues.map(async (venue) => {
       try {
         const month = await venueApi(venue.id).calendar(date.slice(0, 7))
-        return [venue.id, month.find((day) => day.date === date)?.reservations ?? 0] as const
+        return [venue.id, month.find((day) => day.date === date) ?? { reservations: 0, guests: 0 }] as const
       } catch {
         return [venue.id, undefined] as const
       }
     })).then((values) => {
       if (active) {
-        const totals: Record<string, number> = {}
+        const totals: Record<string, Pick<DayLoad, 'reservations' | 'guests'>> = {}
         for (const [venue, count] of values) if (count !== undefined) totals[venue] = count
         setCounts(totals)
       }
@@ -43,8 +44,10 @@ export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venu
   return <><h1>Выберите заведение</h1><div className="venues">
     {venues.map((venue) => <button key={venue.id} className={`venue ${venue.id}`}
       onClick={() => onPick(venue)}>
-      <span>{venue.name}{counts[venue.id] !== undefined &&
-        <small>Броней сегодня · {counts[venue.id]}</small>}</span><span aria-hidden="true">→</span>
+      <span className="venue-photo" aria-hidden="true" />
+      <span className="venue-caption"><span>{venue.name}{counts[venue.id] &&
+        <small>Броней: {counts[venue.id].reservations} · Гостей: {counts[venue.id].guests}</small>}
+      </span><span aria-hidden="true">›</span></span>
     </button>)}
   </div></>
 }
@@ -63,11 +66,12 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
   const [search, setSearch] = useState('')
   const [searchPhone, setSearchPhone] = useState('')
   const [statusFor, setStatusFor] = useState<Booking>()
+  const [callFor, setCallFor] = useState<string>()
+  const [revealedId, setRevealedId] = useState<string>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refresh, reload] = useState(0)
-  const touch = useRef<{ id: string; x: number; y: number } | null>(null)
 
   useEffect(() => {
     if (!initialId) return
@@ -101,6 +105,7 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
     setError('')
     setLoading(target === 'calendar' || target === 'day')
     setScreen(target)
+    setRevealedId(undefined)
   }
 
   function changeMonth(offset: number) {
@@ -118,6 +123,7 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
     setLoading(true)
     setError('')
     setSearch(query)
+    setRevealedId(undefined)
     reload((value) => value + 1)
   }
 
@@ -146,23 +152,24 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
 
   return <>
     <header className="screen-header">
-      <button aria-label="Назад" onClick={() => {
+      <button className="icon-button" aria-label="Назад" onClick={() => {
         if (screen === 'calendar') onBack()
         else navigate(screen === 'form' ? 'day' : 'calendar')
       }}>‹</button>
-      <strong>{venue.name}</strong>
-      {admin && screen !== 'settings' && <button aria-label="Настройки"
+      <h1>{screen === 'calendar' ? venue.name : screen === 'day' ? `Брони на ${dateLabel(day)}`
+        : screen === 'settings' ? 'Настройки' : booking ? 'Бронь' : 'Новая бронь'}</h1>
+      {admin && screen === 'calendar' && <button className="icon-button" aria-label="Настройки"
         onClick={() => navigate('settings')}>⚙</button>}
     </header>
     {error && <p className="error" role="alert">{error}</p>}
     {screen === 'calendar' && <>
-      <h1>Календарь</h1>
-      <div className="month"><button aria-label="Предыдущий месяц" onClick={() => changeMonth(-1)}>‹</button>
+      <div className="calendar-panel panel">
+      <div className="month"><button className="icon-button" aria-label="Предыдущий месяц" onClick={() => changeMonth(-1)}>‹</button>
         <strong>{monthDate.toLocaleDateString('ru-RU', {
           month: 'long', year: 'numeric', timeZone: 'UTC',
         })}</strong>
-        <button aria-label="Следующий месяц" onClick={() => changeMonth(1)}>›</button></div>
-      <div className="calendar panel" aria-busy={loading}>
+        <button className="icon-button" aria-label="Следующий месяц" onClick={() => changeMonth(1)}>›</button></div>
+      <div className="calendar" aria-busy={loading}>
         {weekdays.map((weekday) => <span className="weekday" key={weekday}>{weekday}</span>)}
         {Array.from({ length: blanks }, (_, i) => <span key={`blank-${i}`} />)}
         {Array.from({ length: days }, (_, i) => {
@@ -175,53 +182,151 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
           </button>
         })}
       </div>
-      <p className="muted">Брони / гости</p>
-      <div className="panel summary"><div><strong>{dateLabel(day)}</strong>
-        <small>{loading ? 'Загрузка…' : `Броней · ${currentLoad?.reservations ?? 0} / гостей · ${currentLoad?.guests ?? 0}`}</small></div>
+      </div>
+      <div className="panel stack calendar-summary"><div><strong>{dateLabel(day)}</strong>
+        <small>{loading ? 'Загрузка…' : `Броней: ${currentLoad?.reservations ?? 0} · Гостей: ${currentLoad?.guests ?? 0}`}</small></div>
         <button className="primary" onClick={() => { setSearch(''); setSearchPhone(''); navigate('day') }}>
           Открыть список</button></div>
     </>}
     {screen === 'day' && <>
-      <h1>Брони на {dateLabel(day)}</h1>
-      {!loading && !search && <p>Броней · {active.length} / гостей · {active.reduce((count, item) => count + item.count, 0)}</p>}
+      {!loading && !search && <p className="muted day-count">Броней: {active.length} · Гостей: {active.reduce((count, item) => count + item.count, 0)}</p>}
       <form className="phone-search" onSubmit={saveSearch}>
         <input aria-label="Поиск по телефону" placeholder="Поиск по телефону"
           type="tel" value={searchPhone} onChange={(event) => setSearchPhone(event.target.value)} />
-        <button>Найти</button>
+        <button className="icon-button" aria-label="Найти"><SearchIcon /></button>
       </form>
       {loading ? <p role="status">Загружаем брони…</p> : entries.length ? entries.map((entry) =>
-        <article className="panel booking-row" key={entry.id}
-          onTouchStart={(event) => {
-            if ((event.target as Element).closest('button,a')) return
-            const point = event.touches[0]
-            touch.current = { id: entry.id, x: point.clientX, y: point.clientY }
-          }} onTouchCancel={() => { touch.current = null }}
-          onTouchEnd={(event) => {
-            const start = touch.current
-            touch.current = null
-            const point = event.changedTouches[0]
-            if (start?.id === entry.id && Math.abs(start.x - point.clientX) > 55 &&
-              Math.abs(start.y - point.clientY) < 35) setStatusFor(entry)
-          }}>
-          <div className="summary"><strong>{search && `${dateLabel(entry.date)} · `}{clock(entry.time)}</strong>
-            <button className={`status ${entry.status}`} onClick={() => setStatusFor(entry)}>
-              {statuses[entry.status]}</button></div>
-          <button className="name" onClick={() => { setBooking(entry); navigate('form') }}>{entry.name}</button>
-          <div className="summary"><span>Гостей · {entry.count}</span>
-            <a href={`tel:${entry.phone}`}>Позвонить</a></div>
-        </article>) : <p className="muted">Броней нет</p>}
-      <button className="primary wide" onClick={() => { setBooking(undefined); navigate('form') }}>
-        Новая бронь</button>
+        <BookingRow key={entry.id} entry={entry} showDate={Boolean(search)}
+          revealed={revealedId === entry.id}
+          reveal={(value) => setRevealedId(value ? entry.id : undefined)}
+          onOpen={() => { setBooking(entry); navigate('form') }}
+          onCall={() => { setRevealedId(undefined); setCallFor(entry.phone) }}
+          onStatus={() => { setRevealedId(undefined); setStatusFor(entry) }}
+        />) : <p className="muted">Броней нет</p>}
+      <div className="bottom-action"><button className="primary" onClick={() => { setBooking(undefined); navigate('form') }}>
+        Новая бронь</button></div>
     </>}
     {screen === 'form' && <BookingForm key={booking?.id ?? 'new'} api={api} venue={venue}
       initial={booking} day={day} onBooking={setBooking} onStatus={setStatusFor}
+      onCall={setCallFor}
       done={(date) => {
         setDay(date); setMonth(date.slice(0, 7)); setSearch(''); setSearchPhone(''); navigate('day')
       }} />}
     {screen === 'settings' && admin && <Administration venue={venue} venues={venues} onPick={onPick} />}
     {statusFor && <StatusSheet entry={statusFor} pending={pending}
       onClose={() => setStatusFor(undefined)} onSelect={saveStatus} />}
+    {callFor && <CallSheet key={callFor} phone={callFor} onClose={() => setCallFor(undefined)} />}
   </>
+}
+
+function PhoneIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2c-3-1.4-5.6-4-7-7l2-2-2-5Z" />
+  </svg>
+}
+
+function SearchIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+  </svg>
+}
+
+function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatus }: {
+  entry: Booking; showDate: boolean; revealed: boolean; reveal: (value: boolean) => void
+  onOpen: () => void; onCall: () => void; onStatus: () => void
+}) {
+  const start = useRef<{ id: number; x: number; y: number; dragging: boolean } | null>(null)
+  const suppressClick = useRef(false)
+  const [offset, setOffset] = useState<number>()
+
+  function move(event: PointerEvent<HTMLElement>) {
+    const gesture = start.current
+    if (!gesture || event.pointerId !== gesture.id) return
+    const dx = event.clientX - gesture.x
+    const dy = event.clientY - gesture.y
+    if (!gesture.dragging) {
+      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) { start.current = null; return }
+      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.3) return
+      gesture.dragging = true
+      suppressClick.current = true
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }
+    setOffset(swipeOffset(dx, revealed))
+  }
+
+  function finish(event: PointerEvent<HTMLElement>, cancelled = false) {
+    const gesture = start.current
+    if (!gesture || event.pointerId !== gesture.id) return
+    start.current = null
+    setOffset(undefined)
+    if (gesture.dragging && !cancelled) reveal(swipeResult(event.clientX - gesture.x, revealed))
+  }
+
+  return <div className="swipe-card">
+    <button className="swipe-action" tabIndex={revealed ? 0 : -1} aria-hidden={!revealed}
+      onClick={onStatus}>Статус</button>
+    <article className="booking-row" data-dragging={offset !== undefined}
+      style={{ transform: `translateX(${offset ?? (revealed ? -revealDistance : 0)}px)` }}
+      onPointerDown={(event) => {
+        if (!event.isPrimary) return
+        suppressClick.current = false
+        if (event.pointerType === 'mouse') return
+        start.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false }
+      }} onPointerMove={move} onPointerUp={finish}
+      onPointerCancel={(event) => finish(event, true)}
+      onLostPointerCapture={(event) => finish(event, true)}
+      onClickCapture={(event) => {
+        if (!suppressClick.current || event.detail === 0) return
+        suppressClick.current = false
+        event.preventDefault()
+        event.stopPropagation()
+      }}>
+      {showDate && <small className="muted">{dateLabel(entry.date)}</small>}
+      <button className="booking-details" onClick={onOpen}>
+        <strong className="booking-time">{clock(entry.time)}</strong>
+        <span><strong>{entry.name}</strong><small>Гостей: {entry.count}</small></span>
+      </button>
+      <div className="booking-actions">
+        <button className="call-button" onClick={onCall}><PhoneIcon />Позвонить</button>
+        <button className={`status ${entry.status}`} onClick={onStatus}>{statuses[entry.status]}</button>
+      </div>
+    </article>
+  </div>
+}
+
+function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const number = useRef<HTMLInputElement>(null)
+  const [feedback, setFeedback] = useState('')
+  const telegram = window.Telegram?.WebApp
+  const target = dialTarget(phone, telegram?.platform)
+  useEffect(() => { dialog.current?.showModal() }, [])
+
+  async function copyNumber() {
+    try {
+      await navigator.clipboard.writeText(phone)
+      setFeedback('Номер скопирован')
+    } catch {
+      number.current?.focus()
+      number.current?.select()
+      setFeedback('Номер выделен. Выберите «Скопировать».')
+    }
+  }
+
+  return <dialog ref={dialog} className="sheet call-sheet" onCancel={onClose} aria-labelledby="call-title">
+    <div className="summary"><h2 id="call-title">Позвонить</h2>
+      <button className="icon-button" aria-label="Закрыть" onClick={onClose}>×</button></div>
+    <input ref={number} className="phone-number" aria-label="Телефон гостя" readOnly value={displayPhone(phone)} />
+    {target && <a className="primary dial-link" href={target} onClick={(event) => {
+      if (!target.startsWith('/')) return
+      event.preventDefault()
+      const url = new URL(target, location.origin).href
+      if (telegram?.openLink) telegram.openLink(url)
+      else window.open(url, '_blank', 'noopener,noreferrer')
+    }}>Позвонить</a>}
+    <button className="call-button" onClick={copyNumber}>Скопировать номер</button>
+    {feedback && <small role="status">{feedback}</small>}
+  </dialog>
 }
 
 function StatusSheet({ entry, pending, onClose, onSelect }: {
@@ -241,9 +346,10 @@ function StatusSheet({ entry, pending, onClose, onSelect }: {
   </dialog>
 }
 
-function BookingForm({ api, venue, initial, day, onBooking, onStatus, done }: {
+function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, done }: {
   api: Api; venue: Venue; initial?: Booking; day: string
   onBooking: (booking: Booking) => void; onStatus: (booking: Booking) => void
+  onCall: (phone: string) => void
   done: (date: string) => void
 }) {
   const [fields, setFields] = useState<Fields>(initial
@@ -254,6 +360,7 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, done }: {
   const [history, setHistory] = useState<History[]>([])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [editing, setEditing] = useState(!initial)
   const [requestId] = useState(() => crypto.randomUUID())
   const suggested = useRef('')
   const bookingId = initial?.id
@@ -324,11 +431,21 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, done }: {
 
   const times = [...new Set([...(fields.time ? [fields.time] : []), ...slots])].sort()
   return <>
-    <h1>{initial ? 'Бронь' : 'Новая бронь'}</h1>
-    {initial && <div className="summary"><button className={`status ${initial.status}`}
-      onClick={() => onStatus(initial)}>{statuses[initial.status]}</button>
-      <a href={`tel:${initial.phone}`}>Позвонить</a></div>}
-    <form className="stack" onSubmit={submit}>
+    {initial && !editing && <section className="panel booking-profile stack">
+      <h2>{initial.name}</h2>
+      <p>{dateLabel(initial.date)} · {clock(initial.time)}</p>
+      <p>Гостей: {initial.count}</p>
+      {initial.comment && <p className="muted">{initial.comment}</p>}
+      <button className={`status ${initial.status}`}
+        onClick={() => onStatus(initial)}>{statuses[initial.status]}</button>
+      <div className="profile-actions">
+        <button className="call-button" aria-label="Позвонить" onClick={() => onCall(initial.phone)}><PhoneIcon /></button>
+        <button aria-label="Редактировать" onClick={() => setEditing(true)}>✎</button>
+        <button className="danger" aria-label="Удалить" disabled={pending} onClick={remove}>×</button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>}
+    {editing && <form className="stack edit-form" onSubmit={submit}>
       <label>Дата<input type="date" required value={fields.date}
         onChange={(event) => update('date', event.target.value)} /></label>
       <label>Время<select required value={fields.time} onChange={(event) => update('time', event.target.value)}>
@@ -337,8 +454,9 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, done }: {
       <label>Телефон<input type="tel" required maxLength={32} value={fields.phone}
         onChange={(event) => update('phone', event.target.value)} /></label>
       {guest && (guest.visits > 0 || guest.no_shows.length > 0 || guest.comments.length > 0) &&
-        <div className="panel stack">
-          <strong>Визитов · {guest.visits} / неявок · {guest.no_shows.length}</strong>
+        <div className="panel stack guest-panel">
+          {guest.name && <strong>{guest.name}</strong>}
+          <span>Визитов: {guest.visits} · Неявок: {guest.no_shows.length}</span>
           {guest.no_shows.length >= 2 && <span className="status no_show">Часто не приходит</span>}
           {!!guest.no_shows.length && <details><summary>Когда не пришли</summary>
             <ul>{guest.no_shows.map((item) => <li key={item.id}>
@@ -356,15 +474,15 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, done }: {
       <label>Комментарий<textarea maxLength={2000} value={fields.comment ?? ''}
         onChange={(event) => update('comment', event.target.value)} /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary" disabled={pending}>{pending ? 'Сохраняем…' : 'Сохранить'}</button>
-    </form>
-    {initial && <><details className="panel"><summary>История изменений</summary>
+      <div className="bottom-action"><button className="primary" disabled={pending}>
+        {pending ? 'Сохраняем…' : 'Сохранить'}</button></div>
+    </form>}
+    {initial && <details className="panel"><summary>История изменений</summary>
       <ul>{history.map((event) => <li key={event.occurred_at}>
         {new Date(event.occurred_at).toLocaleString('ru-RU')} · {event.actor} · {
           event.action === 'created' ? 'Бронь создана' :
             event.after.status !== event.before.status ? statuses[event.after.status as Status] : 'Бронь изменена'
         }
-      </li>)}</ul></details>
-      <button className="danger wide" disabled={pending} onClick={remove}>Удалить бронь</button></>}
+      </li>)}</ul></details>}
   </>
 }
