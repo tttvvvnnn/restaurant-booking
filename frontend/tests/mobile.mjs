@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+
+const browser = await chromium.launch()
+const origin = 'http://127.0.0.1:4173'
+const venue = { id: 'restaurant', name: 'Ресторан' }
+const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
+const booking = {
+  id: 'sample-booking', date, time: '18:30', phone: '+70000000001',
+  name: 'Анна Волкова', count: 4, comment: '', status: 'confirmed', version: 1,
+}
+
+async function checkLayout(page, label) {
+  const problems = await page.evaluate(() => {
+    const target = document.querySelector('dialog[open]') ?? document.querySelector('main')
+    if (!target) return ['missing app surface']
+    const buttons = [...target.querySelectorAll('button:not([aria-hidden="true"]), a.dial-link')]
+    const undersized = buttons.filter((button) => {
+      const { height, width } = button.getBoundingClientRect()
+      return width > 0 && height > 0 && height < 44
+    })
+    const problems = undersized.map((button) => button.textContent.trim() || button.ariaLabel)
+    if (document.documentElement.scrollWidth > document.documentElement.clientWidth) {
+      problems.push('horizontal overflow')
+    }
+    for (const group of target.querySelectorAll('.booking-actions, .profile-actions, .venue-switch, .phone-search')) {
+      const bounds = [...group.children].map((element) => element.getBoundingClientRect())
+      for (let i = 1; i < bounds.length; i++) {
+        const previous = bounds[i - 1]
+        const next = bounds[i]
+        if (next.top < previous.bottom && next.left - previous.right < 7.5) {
+          problems.push(`insufficient action separation in ${group.className}`)
+        }
+      }
+    }
+    return problems
+  })
+  assert.deepEqual(problems, [], label)
+}
+
+try {
+  for (const width of [320, 375, 390, 430]) {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true })
+    await page.route('https://telegram.org/js/telegram-web-app.js', (route) => route.fulfill({
+      contentType: 'application/javascript',
+      body: `window.Telegram = { WebApp: { initData: '', platform: 'ios',
+        ready() {}, openLink(url) { window.dialLocation = url } } }`,
+    }))
+    await page.route('**/api/v1/**', (route) => {
+      const { pathname } = new URL(route.request().url())
+      const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
+        : pathname.endsWith('/reservations') ? [booking]
+        : pathname.endsWith('/slots') ? ['18:30']
+        : pathname.endsWith('/history') ? []
+        : pathname.endsWith('/lookup') ? { name: null, visits: 0, no_shows: [], comments: [] }
+        : pathname.endsWith('/staff') ? [{ telegram_id: '10001', role: 'admin' }]
+        : pathname.endsWith('/settings') ? {
+          hours: Array(7).fill({ opens: '12:00', closes: '00:00' }),
+          digest_at: '10:00', step: 15, reminder_minutes: 30, chat_id: null,
+        } : { venues: [venue, { id: 'beer-bar', name: 'Пивной бар' }], role: 'admin' }
+      return route.fulfill({ json: data })
+    })
+    await page.goto(origin)
+    const restaurant = page.getByRole('button', { name: /Ресторан/ })
+    await restaurant.waitFor()
+    await checkLayout(page, `${width} · venue selection`)
+    await restaurant.click()
+    await page.getByRole('button', { name: 'Открыть список' }).waitFor()
+    await checkLayout(page, `${width} · calendar`)
+    await page.getByRole('button', { name: 'Открыть список' }).click()
+    const call = page.getByRole('button', { name: 'Позвонить' })
+    await call.waitFor()
+    await checkLayout(page, `${width} · day list`)
+    await call.click()
+    await checkLayout(page, `${width} · call sheet`)
+    await page.getByRole('link', { name: 'Позвонить' }).click()
+    assert.equal(await page.evaluate(() => window.dialLocation), origin + '/call.html#%2B70000000001')
+    await page.getByRole('button', { name: 'Закрыть' }).click()
+
+    if (width === 390) {
+      const card = await page.locator('.booking-row').boundingBox()
+      assert.ok(card)
+      const session = await page.context().newCDPSession(page)
+      const x = Math.round(card.x + card.width * .7)
+      const y = Math.round(card.y + 24)
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      for (const delta of [15, 35, 65, 92]) {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - delta, y }] })
+      }
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await page.getByRole('button', { name: 'Статус', exact: true }).click()
+      await page.getByRole('heading', { name: 'Сменить статус' }).waitFor()
+      await checkLayout(page, `${width} · status sheet`)
+      await page.getByRole('button', { name: 'Закрыть' }).click()
+    }
+
+    await page.getByRole('button', { name: 'Новая бронь' }).click()
+    await page.getByRole('button', { name: 'Сохранить' }).waitFor()
+    await checkLayout(page, `${width} · booking form`)
+    await page.getByRole('button', { name: 'Назад' }).click()
+    await page.getByRole('button', { name: /Анна Волкова/ }).click()
+    await page.getByRole('button', { name: 'Редактировать' }).waitFor()
+    await checkLayout(page, `${width} · booking details`)
+    await page.getByRole('button', { name: 'Назад' }).click()
+    await page.getByRole('button', { name: 'Назад' }).click()
+    await page.getByRole('button', { name: 'Настройки' }).click()
+    await page.getByRole('button', { name: 'Сохранить' }).waitFor()
+    await page.getByText('График работы', { exact: false }).click()
+    await page.getByText('Сотрудники', { exact: true }).click()
+    await checkLayout(page, `${width} · admin settings`)
+    await page.close()
+  }
+  console.log('Mobile layout and actions passed at 320, 375, 390 and 430 pixels.')
+} finally {
+  await browser.close()
+}
