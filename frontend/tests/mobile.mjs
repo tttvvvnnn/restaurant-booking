@@ -69,7 +69,10 @@ try {
         : pathname.endsWith('/settings') ? {
           hours: Array(7).fill({ opens: '12:00', closes: '00:00' }),
           digest_at: '10:00', step: 15, reminder_minutes: 30, chat_id: null,
-        } : { venues: [venue, { id: 'beer-bar', name: 'ПивБар' }], role: 'admin' }
+        } : {
+          venues: [venue, { id: 'beer-bar', name: 'ПивБар' }], role: 'admin',
+          version: width === 320 ? undefined : '0.1.0',
+        }
       return route.fulfill({ json: data })
     })
     await page.goto(origin)
@@ -138,6 +141,14 @@ try {
     await page.getByRole('button', { name: 'Настройки' }).click()
     assert.equal(await page.getByRole('tab', { name: 'Пицца Паста Гриль' }).getAttribute('aria-selected'), 'true')
     await page.getByRole('button', { name: 'Сохранить' }).waitFor()
+    const inactiveTab = page.getByRole('tab', { name: 'ПивБар' })
+    assert.equal(await inactiveTab.getAttribute('aria-selected'), 'false')
+    const inactiveColors = await inactiveTab.evaluate((tab) => {
+      const { color, backgroundColor } = getComputedStyle(tab)
+      return { color, backgroundColor }
+    })
+    assert.deepEqual(inactiveColors, { color: 'rgb(33, 74, 59)', backgroundColor: 'rgb(246, 244, 237)' })
+    assert.equal(await page.getByText('Версия 0.1.0', { exact: true }).isVisible(), width !== 320)
     const digest = page.getByLabel('Время сводки', { exact: true })
     const digestBounds = await digest.evaluate((input) => {
       const field = input.getBoundingClientRect()

@@ -1,6 +1,7 @@
 name: ${BOOKING_COMPOSE_PROJECT:-restaurant-booking}
 
 x-backend-environment: &backend-environment
+  BOOKING_DEPLOY_ENV: ${BOOKING_COMPOSE_PROJECT:-restaurant-booking}
   POSTGRES_HOST: db
   POSTGRES_USER: booking
   POSTGRES_DB: booking

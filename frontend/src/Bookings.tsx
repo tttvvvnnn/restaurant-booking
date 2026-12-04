@@ -59,8 +59,8 @@ export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venu
   </div></>
 }
 
-export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
-  venue: Venue; venues: Venue[]; admin: boolean; initialId?: string
+export function Bookings({ venue, venues, admin, initialId, version, onPick, onBack }: {
+  venue: Venue; venues: Venue[]; admin: boolean; initialId?: string; version?: string
   onPick: (venue: Venue) => void; onBack: () => void
 }) {
   const api = useMemo(() => venueApi(venue.id), [venue.id])
@@ -244,7 +244,7 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
       done={(date) => {
         setDay(date); setMonth(date.slice(0, 7)); setSearch(''); setSearchPhone(''); navigate('day')
       }} />}
-    {screen === 'settings' && admin && <Administration venue={venue} venues={venues} onPick={onPick} />}
+    {screen === 'settings' && admin && <Administration venue={venue} venues={venues} version={version} />}
     {statusFor && <StatusSheet entry={statusFor} pending={pending}
       onClose={() => setStatusFor(undefined)} onSelect={saveStatus} />}
     {callFor && <CallSheet key={callFor} phone={callFor} onClose={() => setCallFor(undefined)} />}

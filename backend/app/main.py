@@ -33,6 +33,7 @@ class Venue(BaseModel):
 class VenueList(BaseModel):
     role: Literal["admin", "waiter"]
     venues: list[Venue]
+    version: str | None = None
 
 
 @app.get("/api/health/live", include_in_schema=False)
@@ -77,9 +78,13 @@ def login(request: TelegramLogin, response: Response) -> None:
     )
 
 
-@app.get("/api/v1/venues")
+@app.get("/api/v1/venues", response_model_exclude_none=True)
 def venues(actor: Employee) -> VenueList:
+    version = None
+    if os.getenv("BOOKING_DEPLOY_ENV") == "restaurant-booking-staging":
+        version = os.getenv("APP_VERSION") or None
     with Session(engine) as session:
         venues = session.scalars(select(VenueRecord).order_by(VenueRecord.id.desc()))
         return VenueList(role=staff_role(actor),
-                         venues=[Venue(id=v.id, name=v.name) for v in venues])
+                         venues=[Venue(id=v.id, name=v.name) for v in venues],
+                         version=version)

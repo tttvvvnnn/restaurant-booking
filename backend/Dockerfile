@@ -7,6 +7,8 @@ RUN uv sync --locked --no-dev && useradd --system --uid 10001 booking
 COPY app app
 COPY alembic.ini .
 COPY migrations migrations
+ARG APP_VERSION
+ENV APP_VERSION=$APP_VERSION
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER booking
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

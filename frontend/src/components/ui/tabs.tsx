@@ -12,6 +12,10 @@ export function TabsList({ className, ...props }: ComponentProps<typeof TabsPrim
 
 export function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return <TabsPrimitive.Trigger data-slot="tabs-trigger"
-    className={cn('min-h-11 min-w-0 flex-1 rounded-lg px-3 py-2 text-sm font-semibold data-[state=active]:bg-accent data-[state=active]:text-white', className)}
+    className={cn(
+      'min-h-11 min-w-0 flex-1 appearance-none rounded-lg border-0 bg-[var(--background)] px-3 py-2 text-sm font-semibold text-accent',
+      'data-[state=active]:bg-accent data-[state=active]:text-white',
+      className,
+    )}
     {...props} />
 }

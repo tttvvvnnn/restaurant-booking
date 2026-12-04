@@ -15,8 +15,8 @@ const roles: Record<Staff['role'], string> = { admin: 'Администрато�
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
 const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
 
-export function Administration({ venue, venues }: {
-  venue: Venue; venues: Venue[]; onPick: (venue: Venue) => void
+export function Administration({ venue, venues, version }: {
+  venue: Venue; venues: Venue[]; version?: string
 }) {
   const [selected, selectVenue] = useState(venue.id)
   const [settings, setSettings] = useState<Settings>()
@@ -164,7 +164,10 @@ export function Administration({ venue, venues }: {
     </Disclosure>
     {error && <p role="alert" className="error">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {settings && <div className="bottom-action"><Button variant="primary" type="submit" form="venue-settings"
-      className="primary" disabled={pending}>Сохранить</Button></div>}
+    {(settings || version) && <div className="bottom-action">
+      {settings && <Button variant="primary" type="submit" form="venue-settings"
+        className="primary" disabled={pending}>Сохранить</Button>}
+      {version && <small className="mt-2 block text-right text-xs text-muted tabular-nums">Версия {version}</small>}
+    </div>}
   </Tabs>
 }

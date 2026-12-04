@@ -41,6 +41,8 @@ def test_telegram_login_and_venues(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BOT_TOKEN", TOKEN)
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "123")
+    monkeypatch.setenv("APP_VERSION", "0.1.0")
+    monkeypatch.setenv("BOOKING_DEPLOY_ENV", "restaurant-booking-staging")
     bootstrap_owner()
     client = TestClient(app)
     assert client.get("/api/health/ready").status_code == 200
@@ -55,3 +57,9 @@ def test_telegram_login_and_venues(monkeypatch: pytest.MonkeyPatch) -> None:
     assert venues.json()["role"] == "admin"
     assert [v["id"] for v in venues.json()["venues"]] == ["restaurant", "beer-bar"]
     assert [v["name"] for v in venues.json()["venues"]] == ["Пицца Паста Гриль", "ПивБар"]
+    assert venues.json()["version"] == "0.1.0"
+
+    monkeypatch.setenv("BOOKING_DEPLOY_ENV", "restaurant-booking")
+    production_venues = client.get("/api/v1/venues")
+    assert production_venues.status_code == 200
+    assert "version" not in production_venues.json()
