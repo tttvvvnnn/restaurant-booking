@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, PointerEvent } from 'react'
+import type { FormEvent } from 'react'
 import type { Venue } from './api'
 import { venueApi, type Booking, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
@@ -235,46 +235,70 @@ function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatu
   entry: Booking; showDate: boolean; revealed: boolean; reveal: (value: boolean) => void
   onOpen: () => void; onCall: () => void; onStatus: () => void
 }) {
-  const start = useRef<{ id: number; x: number; y: number; dragging: boolean } | null>(null)
+  const row = useRef<HTMLElement>(null)
   const suppressClick = useRef(false)
   const [offset, setOffset] = useState<number>()
 
-  function move(event: PointerEvent<HTMLElement>) {
-    const gesture = start.current
-    if (!gesture || event.pointerId !== gesture.id) return
-    const dx = event.clientX - gesture.x
-    const dy = event.clientY - gesture.y
-    if (!gesture.dragging) {
-      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) { start.current = null; return }
-      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.3) return
-      gesture.dragging = true
-      suppressClick.current = true
-      event.currentTarget.setPointerCapture(event.pointerId)
+  useEffect(() => {
+    const element = row.current
+    if (!element) return
+    let start: { id: number; x: number; y: number } | undefined
+    let horizontal = false
+    const begin = (event: TouchEvent) => {
+      suppressClick.current = false
+      horizontal = false
+      start = undefined
+      if (event.touches.length !== 1) return
+      const { identifier, clientX, clientY } = event.touches[0]
+      start = { id: identifier, x: clientX, y: clientY }
     }
-    setOffset(swipeOffset(dx, revealed))
-  }
-
-  function finish(event: PointerEvent<HTMLElement>, cancelled = false) {
-    const gesture = start.current
-    if (!gesture || event.pointerId !== gesture.id) return
-    start.current = null
-    setOffset(undefined)
-    if (gesture.dragging && !cancelled) reveal(swipeResult(event.clientX - gesture.x, revealed))
-  }
+    const move = (event: TouchEvent) => {
+      if (!start || event.touches.length !== 1) return
+      const point = event.touches[0]
+      if (point.identifier !== start.id) return
+      const dx = point.clientX - start.x
+      const dy = point.clientY - start.y
+      if (!horizontal && Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(dx)) {
+        start = undefined
+        return
+      }
+      if (!horizontal && (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.3)) return
+      horizontal = true
+      suppressClick.current = true
+      if (event.cancelable) event.preventDefault()
+      setOffset(swipeOffset(dx, revealed))
+    }
+    const cancel = () => { start = undefined; setOffset(undefined) }
+    const end = (event: TouchEvent) => {
+      if (!start) return
+      const point = Array.from(event.changedTouches).find((touch) => touch.identifier === start?.id)
+      if (!point) return
+      const dx = point.clientX - start.x
+      const dy = point.clientY - start.y
+      if (horizontal || (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(dy) * 1.3)) {
+        suppressClick.current = true
+        if (event.cancelable) event.preventDefault()
+        reveal(swipeResult(dx, revealed))
+      }
+      cancel()
+    }
+    element.addEventListener('touchstart', begin, { passive: true })
+    element.addEventListener('touchmove', move, { passive: false })
+    element.addEventListener('touchend', end, { passive: false })
+    element.addEventListener('touchcancel', cancel, { passive: true })
+    return () => {
+      element.removeEventListener('touchstart', begin)
+      element.removeEventListener('touchmove', move)
+      element.removeEventListener('touchend', end)
+      element.removeEventListener('touchcancel', cancel)
+    }
+  }, [revealed, reveal])
 
   return <div className="swipe-card">
     <button className="swipe-action" tabIndex={revealed ? 0 : -1} aria-hidden={!revealed}
       onClick={onStatus}>Статус</button>
-    <article className="booking-row" data-dragging={offset !== undefined}
+    <article ref={row} className="booking-row" data-dragging={offset !== undefined}
       style={{ transform: `translateX(${offset ?? (revealed ? -revealDistance : 0)}px)` }}
-      onPointerDown={(event) => {
-        if (!event.isPrimary) return
-        suppressClick.current = false
-        if (event.pointerType === 'mouse') return
-        start.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false }
-      }} onPointerMove={move} onPointerUp={finish}
-      onPointerCancel={(event) => finish(event, true)}
-      onLostPointerCapture={(event) => finish(event, true)}
       onClickCapture={(event) => {
         if (!suppressClick.current || event.detail === 0) return
         suppressClick.current = false
