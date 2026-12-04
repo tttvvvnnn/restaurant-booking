@@ -97,6 +97,7 @@ jobs:
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
           export API_IMAGE="$registry/api:$GITHUB_SHA"
           export WEB_IMAGE="$registry/web:$GITHUB_SHA"
+          export BOOKING_COMPOSE_PROJECT=restaurant-booking-ci
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$API_IMAGE" backend
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$WEB_IMAGE" -f frontend/Dockerfile .
           compose() { docker compose --env-file .env.example "$@"; }
@@ -150,11 +151,11 @@ jobs:
           printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$API_IMAGE" "$WEB_IMAGE" > "$bundle/images.env"
           tar -cf "$bundle.tar" -C "$bundle" compose.yml release.sh backup.sh restore.sh receive.sh images.env
           cp "$bundle.tar" "$RUNNER_TEMP/release.tar"
-          ssh "${ssh_options[@]}" "$target" 'mkdir -p "$HOME/rest-bot"'
-          scp "${ssh_options[@]}" "$bundle.tar" "$target:rest-bot/upload-$release_id.tar"
+          ssh "${ssh_options[@]}" "$target" 'test -f "$HOME/rest-bot-staging/.env"'
+          scp "${ssh_options[@]}" "$bundle.tar" "$target:rest-bot-staging/upload-$release_id.tar"
           printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" "$target" \
-            "bash -c 'script=\$(tar -xOf rest-bot/upload-$release_id.tar receive.sh) && bash -c \"\$script\" receive $release_id $GITHUB_ACTOR'"
+            "bash -c 'script=\$(tar -xOf rest-bot-staging/upload-$release_id.tar receive.sh) && bash -c \"\$script\" receive $release_id $GITHUB_ACTOR rest-bot-staging'"
       - uses: actions/upload-artifact@v4
         with:
-          name: verified-staging-release
+          name: verified-isolated-staging-release
           path: ${{ runner.temp }}/release.tar

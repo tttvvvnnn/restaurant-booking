@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root="$HOME/rest-bot"
+root="${REST_BOT_HOME:-$HOME/rest-bot}"
 dump="${1:?Pass an archive produced by pg_dump}"
 target="${2:?Pass a new database name, for example booking_restore}"
 [[ "$target" =~ ^booking_restore(_[a-z0-9]+)?$ ]]

@@ -1,4 +1,4 @@
-name: restaurant-booking
+name: ${BOOKING_COMPOSE_PROJECT:-restaurant-booking}
 
 x-backend-environment: &backend-environment
   POSTGRES_HOST: db

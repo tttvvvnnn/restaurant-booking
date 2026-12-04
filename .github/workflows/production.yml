@@ -33,7 +33,7 @@ jobs:
           attempt="$(jq -er .run_attempt <<< "$run")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$attempt/jobs" \
             | jq -e '.jobs[] | select(.name == "staging" and .conclusion == "success")'
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name verified-staging-release
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name verified-isolated-staging-release
           printf 'RELEASE_ID=%s-%s-%s\n' "$sha" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
       - name: Deploy production
         env:
@@ -50,7 +50,7 @@ jobs:
           printf '%s\n' "$SSH_HOST_KEY" > ~/.ssh/known_hosts
           ssh_options=(-i ~/.ssh/rest-bot -o BatchMode=yes -o StrictHostKeyChecking=yes)
           target="$SSH_USER@$SSH_HOST"
-          ssh "${ssh_options[@]}" "$target" 'mkdir -p "$HOME/rest-bot"'
+          ssh "${ssh_options[@]}" "$target" 'test -f "$HOME/rest-bot/.env"'
           scp "${ssh_options[@]}" release.tar "$target:rest-bot/upload-$RELEASE_ID.tar"
           printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" "$target" \
-            "bash -c 'script=\$(tar -xOf rest-bot/upload-$RELEASE_ID.tar receive.sh) && bash -c \"\$script\" receive $RELEASE_ID $GITHUB_ACTOR'"
+            "bash -c 'script=\$(tar -xOf rest-bot/upload-$RELEASE_ID.tar receive.sh) && bash -c \"\$script\" receive $RELEASE_ID $GITHUB_ACTOR rest-bot'"

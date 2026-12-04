@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-root="$HOME/rest-bot"
+root="${REST_BOT_HOME:-$HOME/rest-bot}"
 release_id="${1:?Pass the release ID}"
 [[ "$release_id" =~ ^[0-9a-f]{40}-[0-9]+-[0-9]+$ ]]
 release="$root/releases/$release_id"
@@ -24,8 +24,15 @@ compose_release() {
 }
 
 previous="$(readlink -f "$root/current" || true)"
-public_url="$(docker compose --env-file "$root/.env" -f "$release/compose.yml" config --format json |
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["api"]["environment"]["PUBLIC_URL"])')"
+configuration="$(docker compose --env-file "$root/.env" -f "$release/compose.yml" config --format json |
+  python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["name"]); print(c["services"]["api"]["environment"]["PUBLIC_URL"])')"
+mapfile -t deployment <<< "$configuration"
+case "$root" in
+  "$HOME/rest-bot") [[ "${deployment[0]}" == restaurant-booking ]] ;;
+  "$HOME/rest-bot-staging") [[ "${deployment[0]}" == restaurant-booking-staging ]] ;;
+  *) exit 2 ;;
+esac
+public_url="${deployment[1]}"
 [[ "$public_url" =~ ^https://[^/]+/?$ ]]
 
 telegram_args=()

@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-root="$HOME/rest-bot"
+root="${REST_BOT_HOME:-$HOME/rest-bot}"
 destination="${1:?Pass the configured backup directory}"
 mkdir -p "$destination"
 exec 9>"$root/deploy.lock"
