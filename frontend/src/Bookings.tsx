@@ -59,9 +59,9 @@ export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venu
   </div></>
 }
 
-export function Bookings({ venue, venues, admin, initialId, version, onPick, onBack }: {
+export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
   venue: Venue; venues: Venue[]; admin: boolean; initialId?: string; version?: string
-  onPick: (venue: Venue) => void; onBack: () => void
+  onBack: () => void
 }) {
   const api = useMemo(() => venueApi(venue.id), [venue.id])
   const [screen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings'>('calendar')

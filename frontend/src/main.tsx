@@ -59,7 +59,7 @@ function App() {
       </header>}
       {venue && data ? (
         <Bookings key={venue.id} venue={venue} venues={data.venues}
-          admin={data.role === 'admin'} initialId={bookingId} version={data.version ?? undefined} onPick={setVenue}
+          admin={data.role === 'admin'} initialId={bookingId} version={data.version ?? undefined}
           onBack={() => { setVenue(undefined); setBookingId(undefined) }} />
       ) : error ? (
             <div role="alert">
