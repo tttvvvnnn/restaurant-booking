@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import type { Venue } from './api'
 import { venueApi, type Booking, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
-import { dialTarget, displayPhone, revealDistance, swipeOffset, swipeResult } from './bookingActions'
+import { browserDialTarget, dialTarget, displayPhone, revealDistance, swipeOffset, swipeResult } from './bookingActions'
 
 const statuses: Record<Status, string> = {
   new: 'Новая', confirmed: 'Подтверждена', arrived: 'Гости пришли',
@@ -323,7 +323,8 @@ function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
   const number = useRef<HTMLInputElement>(null)
   const [feedback, setFeedback] = useState('')
   const telegram = window.Telegram?.WebApp
-  const target = dialTarget(phone, telegram?.platform)
+  const target = dialTarget(phone)
+  const fallback = browserDialTarget(phone)
   useEffect(() => { dialog.current?.showModal() }, [])
 
   async function copyNumber() {
@@ -341,13 +342,15 @@ function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
     <div className="summary"><h2 id="call-title">Позвонить</h2>
       <button className="icon-button" aria-label="Закрыть" onClick={onClose}>×</button></div>
     <input ref={number} className="phone-number" aria-label="Телефон гостя" readOnly value={displayPhone(phone)} />
-    {target && <a className="primary dial-link" href={target} onClick={(event) => {
-      if (!target.startsWith('/')) return
+    {target && <a className="primary dial-link" href={target}
+      target={telegram?.platform === 'ios' ? '_blank' : undefined}
+      rel={telegram?.platform === 'ios' ? 'noopener noreferrer' : undefined}>Позвонить</a>}
+    {fallback && <a className="call-button dial-link" href={fallback} onClick={(event) => {
       event.preventDefault()
-      const url = new URL(target, location.origin).href
+      const url = new URL(fallback, location.origin).href
       if (telegram?.openLink) telegram.openLink(url)
       else window.open(url, '_blank', 'noopener,noreferrer')
-    }}>Позвонить</a>}
+    }}>Открыть в браузере</a>}
     <button className="call-button" onClick={copyNumber}>Скопировать номер</button>
     {feedback && <small role="status">{feedback}</small>}
   </dialog>
@@ -502,11 +505,15 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
         {pending ? 'Сохраняем…' : 'Сохранить'}</button></div>
     </form>}
     {initial && <details className="panel"><summary>История изменений</summary>
-      <ul>{history.map((event) => <li key={event.occurred_at}>
-        {new Date(event.occurred_at).toLocaleString('ru-RU')} · {event.actor} · {
-          event.action === 'created' ? 'Бронь создана' :
-            event.after.status !== event.before.status ? statuses[event.after.status as Status] : 'Бронь изменена'
-        }
+      <ul className="history-list">{history.map((event, index) => <li key={`${event.occurred_at}-${index}`}>
+        <h3>{event.action === 'created' ? 'Бронь создана' : event.action === 'deleted' ? 'Бронь удалена' :
+          event.after.status === 'confirmed' && event.before.status !== 'confirmed' ? 'Бронь подтверждена' :
+            event.after.status !== event.before.status ? statuses[event.after.status as Status] : 'Бронь изменена'}</h3>
+        <strong>{event.actor_name || 'Сотрудник'}</strong>
+        {event.actor_username && <small>@{event.actor_username}</small>}
+        <time dateTime={event.occurred_at}>{new Date(event.occurred_at).toLocaleString('ru-RU', {
+          day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+        })}</time>
       </li>)}</ul></details>}
   </>
 }

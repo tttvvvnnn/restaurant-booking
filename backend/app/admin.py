@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from app.access import Administrator, Role
@@ -42,6 +42,9 @@ class StaffRole(BaseModel):
 
 class Person(StaffRole):
     telegram_id: str
+    display_name: str | None
+    username: str | None
+    active: bool
 
 
 def settings_view(venue: VenueRecord) -> Settings:
@@ -83,10 +86,12 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
 @router.get("/staff")
 def people(actor: Administrator) -> list[Person]:
     with Session(engine) as session:
-        people = session.scalars(select(Staff).where(Staff.active.is_(True))
-                                 .order_by(Staff.telegram_id))
-        return [Person.model_validate({"telegram_id": str(p.telegram_id), "role": p.role})
-                for p in people]
+        people = session.scalars(select(Staff).where(or_(Staff.active, Staff.requested))
+                                 .order_by(Staff.active.desc(), Staff.display_name, Staff.telegram_id))
+        return [Person.model_validate({
+            "telegram_id": str(p.telegram_id), "role": p.role, "display_name": p.display_name,
+            "username": p.username, "active": p.active,
+        }) for p in people]
 
 
 def lock_staff(session: Session, actor: int) -> None:
@@ -110,13 +115,13 @@ def grant(telegram_id: StaffId, data: StaffRole, actor: Administrator) -> None:
     with Session(engine) as session, session.begin():
         lock_staff(session, actor)
         person = session.get(Staff, telegram_id)
-        if person is None:
-            session.add(Staff(telegram_id=telegram_id, role=data.role, active=True))
-            return
+        if person is None or not (person.active or person.requested):
+            raise HTTPException(404, "Сотрудник должен сначала нажать /start в боте")
         if data.role != "admin":
             preserve_admin(session, person)
         person.role = data.role
         person.active = True
+        person.requested = False
 
 
 @router.delete("/staff/{telegram_id}", status_code=204)
@@ -127,3 +132,4 @@ def revoke(telegram_id: StaffId, actor: Administrator) -> None:
         if person:
             preserve_admin(session, person)
             person.active = False
+            person.requested = False

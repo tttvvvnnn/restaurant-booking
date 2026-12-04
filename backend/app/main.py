@@ -14,6 +14,7 @@ from app.admin import router as admin_router
 from app.booking import router as booking_router
 from app.booking_models import VenueRecord
 from app.db import engine
+from app.staff_profiles import record_profile
 
 app = FastAPI(title="Restaurant Booking")
 app.include_router(booking_router)
@@ -63,6 +64,8 @@ def login(request: TelegramLogin, response: Response) -> None:
     if data.user is None or not timedelta(seconds=-30) <= age <= timedelta(minutes=5):
         raise HTTPException(401, "Откройте приложение заново в Telegram")
     staff_role(data.user.id)
+    record_profile(data.user.id, data.user.first_name, data.user.last_name, data.user.username,
+                   request_access=False)
     response.set_cookie(
         SESSION_NAME,
         serializer().dumps(data.user.id),

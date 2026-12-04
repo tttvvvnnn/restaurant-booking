@@ -8,9 +8,13 @@ export function swipeResult(dx: number, revealed: boolean) {
   return dx <= -32 || (revealed && dx < 32)
 }
 
-export function dialTarget(phone: string, platform?: string) {
+export function dialTarget(phone: string) {
   if (!/^\+7\d{10}$/.test(phone)) return undefined
-  return platform === 'ios' ? '/call.html#' + encodeURIComponent(phone) : 'tel:' + phone
+  return 'tel:' + phone
+}
+
+export function browserDialTarget(phone: string) {
+  return dialTarget(phone) ? '/call.html#' + encodeURIComponent(phone) : undefined
 }
 
 export function displayPhone(phone: string) {

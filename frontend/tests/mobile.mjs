@@ -51,9 +51,15 @@ try {
       const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
         : pathname.endsWith('/reservations') ? [booking]
         : pathname.endsWith('/slots') ? ['18:30']
-        : pathname.endsWith('/history') ? []
+        : pathname.endsWith('/history') ? [{
+          actor_name: 'Мария Соколова', actor_username: 'maria_sokolova', occurred_at: date + 'T18:20:00Z',
+          action: 'created', before: {}, after: { status: 'new' },
+        }]
         : pathname.endsWith('/lookup') ? { name: null, visits: 0, no_shows: [], comments: [] }
-        : pathname.endsWith('/staff') ? [{ telegram_id: '10001', role: 'admin' }]
+        : pathname.endsWith('/staff') ? [
+          { telegram_id: '10001', role: 'admin', display_name: 'Мария Соколова', username: 'maria_sokolova', active: true },
+          { telegram_id: '10002', role: 'waiter', display_name: 'Илья Орлов', username: 'ilya_orlov', active: false },
+        ]
         : pathname.endsWith('/settings') ? {
           hours: Array(7).fill({ opens: '12:00', closes: '00:00' }),
           digest_at: '10:00', step: 15, reminder_minutes: 30, chat_id: null,
@@ -73,7 +79,8 @@ try {
     await checkLayout(page, `${width} · day list`)
     await call.click()
     await checkLayout(page, `${width} · call sheet`)
-    await page.getByRole('link', { name: 'Позвонить' }).click()
+    assert.equal(await page.getByRole('link', { name: 'Позвонить' }).getAttribute('href'), 'tel:+70000000001')
+    await page.getByRole('link', { name: 'Открыть в браузере' }).click()
     assert.equal(await page.evaluate(() => window.dialLocation), origin + '/call.html#%2B70000000001')
     await page.getByRole('button', { name: 'Закрыть' }).click()
 
@@ -102,6 +109,8 @@ try {
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: /Анна Волкова/ }).click()
     await page.getByRole('button', { name: 'Редактировать' }).waitFor()
+    await page.getByText('История изменений', { exact: true }).click()
+    await page.getByText('@maria_sokolova', { exact: true }).waitFor()
     await checkLayout(page, `${width} · booking details`)
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: 'Назад' }).click()
@@ -109,6 +118,9 @@ try {
     await page.getByRole('button', { name: 'Сохранить' }).waitFor()
     await page.getByText('График работы', { exact: false }).click()
     await page.getByText('Сотрудники', { exact: true }).click()
+    await page.getByRole('textbox', { name: 'Имя или @username' }).fill('@ilya_orlov')
+    await page.getByRole('button', { name: /Илья Орлов/ }).click()
+    assert.equal(await page.getByRole('button', { name: 'Выдать доступ' }).isEnabled(), true)
     await checkLayout(page, `${width} · admin settings`)
     await page.close()
   }

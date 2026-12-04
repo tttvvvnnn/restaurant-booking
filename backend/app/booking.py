@@ -6,13 +6,13 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import Employee
 from app.booking_models import AuditEvent, NotificationJob, Reservation, VenueRecord
-from app.db import engine
+from app.db import Staff, engine
 
 router = APIRouter(prefix="/api/v1/venues/{venue_id}")
 Status = Literal["new", "confirmed", "arrived", "no_show", "cancelled"]
@@ -62,9 +62,8 @@ class GuestHistory(BaseModel):
 
 
 class HistoryEntry(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    actor: int
+    actor_name: str | None
+    actor_username: str | None
     occurred_at: datetime
     action: str
     before: dict[str, object]
@@ -329,7 +328,11 @@ def history(venue_id: str, booking_id: UUID, actor: Employee) -> list[HistoryEnt
         booking = session.get(Reservation, booking_id)
         if booking is None or booking.venue_id != venue_id:
             raise HTTPException(404, "Бронь не найдена")
-        events = session.scalars(select(AuditEvent).where(
-            AuditEvent.reservation_id == booking_id,
-        ).order_by(AuditEvent.id.desc()))
-        return [HistoryEntry.model_validate(event) for event in events]
+        events = session.execute(select(AuditEvent, Staff)
+                                 .join(Staff, Staff.telegram_id == AuditEvent.actor)
+                                 .where(AuditEvent.reservation_id == booking_id)
+                                 .order_by(AuditEvent.id.desc()))
+        return [HistoryEntry(
+            actor_name=employee.display_name, actor_username=employee.username,
+            occurred_at=event.occurred_at, action=event.action, before=event.before, after=event.after,
+        ) for event, employee in events]

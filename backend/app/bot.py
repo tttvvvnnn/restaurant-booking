@@ -17,21 +17,21 @@ from sqlalchemy.orm import Session
 from app.booking import BookingChange, update_booking
 from app.booking_models import Reservation, VenueRecord
 from app.db import Staff, engine
+from app.staff_profiles import record_profile
 
 dispatcher = Dispatcher()
 
-
-def active_staff(telegram_id: int) -> bool:
-    with Session(engine) as session:
-        staff = session.get(Staff, telegram_id)
-        return bool(staff and staff.active)
 
 @dispatcher.message(CommandStart())
 async def start(message: Message) -> None:
     if message.chat.type != "private" or message.from_user is None:
         return
-    if not await asyncio.to_thread(active_staff, message.from_user.id):
-        await message.answer(f"Нет доступа. Ваш Telegram ID: {message.from_user.id}")
+    user = message.from_user
+    active = await asyncio.to_thread(
+        record_profile, user.id, user.first_name, user.last_name, user.username, request_access=True,
+    )
+    if not active:
+        await message.answer("Запрос на доступ принят. Попросите администратора выдать вам роль.")
         return
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[[

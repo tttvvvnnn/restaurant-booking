@@ -1,6 +1,6 @@
 import os
 
-from sqlalchemy import URL, BigInteger, Boolean, CheckConstraint, String, create_engine
+from sqlalchemy import URL, BigInteger, Boolean, CheckConstraint, String, create_engine, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 database_url = URL.create(
@@ -26,3 +26,6 @@ class Staff(Base):
     telegram_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     role: Mapped[str] = mapped_column(String(10))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    display_name: Mapped[str | None] = mapped_column(String(160))
+    username: Mapped[str | None] = mapped_column(String(64))
+    requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

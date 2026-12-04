@@ -6,6 +6,7 @@ import { staffApi, venueApi, type Settings, type Staff } from './bookingApi'
 const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
 const roles: Record<Staff['role'], string> = { admin: 'Администратор', waiter: 'Официант' }
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
+const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
 
 export function Administration({ venue, venues }: {
   venue: Venue; venues: Venue[]; onPick: (venue: Venue) => void
@@ -14,6 +15,7 @@ export function Administration({ venue, venues }: {
   const [settings, setSettings] = useState<Settings>()
   const [staff, setStaff] = useState<Staff[]>([])
   const [id, setId] = useState('')
+  const [query, setQuery] = useState('')
   const [role, setRole] = useState<Staff['role']>('waiter')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -51,12 +53,16 @@ export function Administration({ venue, venues }: {
     setError(''); setNotice(''); setPending(true)
     try {
       if (telegramId) await staffApi.revoke(telegramId)
-      else { await staffApi.grant(id, role); setId('') }
+      else { await staffApi.grant(id, role); setId(''); setQuery('') }
       setStaff(await staffApi.list())
       setNotice(telegramId ? 'Доступ отозван.' : 'Доступ обновлён.')
     } catch (failure) { setError(message(failure)) }
     finally { setPending(false) }
   }
+
+  const search = query.trim().replace(/^@/, '').toLocaleLowerCase('ru')
+  const matches = staff.filter((employee) => !search ||
+    [employee.display_name, employee.username].some((value) => value?.toLocaleLowerCase('ru').includes(search)))
 
   return <>
     <div className="venue-switch">{venues.map((item) => <button key={item.id} disabled={pending}
@@ -95,19 +101,30 @@ export function Administration({ venue, venues }: {
     </form> : !error && <p role="status">Загружаем настройки…</p>}
     <details className="panel"><summary>Сотрудники</summary>
       <p className="muted">Доступ действует в обоих заведениях.</p>
-      <ul className="staff-list">{staff.map((employee) => <li className="summary" key={employee.telegram_id}>
-        <span>{employee.telegram_id}<small>{roles[employee.role]}</small></span>
-        <button disabled={pending} onClick={() => {
-          if (window.confirm(`Отозвать доступ у ${employee.telegram_id}?`)) void updateStaff(employee.telegram_id)
-        }}>Отозвать</button>
+      <ul className="staff-list">{matches.map((employee) => <li className="summary" key={employee.telegram_id}>
+        <button type="button" className="staff-entry" aria-pressed={id === employee.telegram_id}
+          disabled={pending} onClick={() => {
+            setId(employee.telegram_id)
+            setRole(employee.active ? employee.role : 'waiter')
+          }}>
+          <strong>{employeeName(employee)}</strong>
+          {employee.display_name && employee.username && <small>@{employee.username}</small>}
+          <small>{employee.active ? roles[employee.role] : 'Ожидает доступ'}</small>
+        </button>
+        {employee.active && <button disabled={pending} onClick={() => {
+          if (window.confirm(`Отозвать доступ у ${employeeName(employee)}?`)) void updateStaff(employee.telegram_id)
+        }}>Отозвать</button>}
       </li>)}</ul>
+      {search && !matches.length && <p className="muted">Сотрудник не найден.</p>}
       <form className="stack" onSubmit={(event) => { event.preventDefault(); void updateStaff() }}>
-        <label>Telegram ID<input value={id} required inputMode="numeric" pattern="[1-9][0-9]{0,15}"
-          onChange={(event) => setId(event.target.value)} /></label>
+        <label>Имя или @username<input value={query} autoComplete="off"
+          onChange={(event) => { setQuery(event.target.value); setId('') }} /></label>
         <label>Роль<select value={role} onChange={(event) => setRole(event.target.value as Staff['role'])}>
           <option value="waiter">Официант</option><option value="admin">Администратор</option>
         </select></label>
-        <button disabled={pending}>Обновить доступ</button>
+        <p className="muted">Сотрудник должен сначала нажать /start в боте.</p>
+        <button className="primary" disabled={pending || !id}>{staff.find(
+          (employee) => employee.telegram_id === id)?.active ? 'Обновить доступ' : 'Выдать доступ'}</button>
       </form>
     </details>
     {error && <p role="alert" className="error">{error}</p>}
