@@ -1,0 +1,7 @@
+services:
+  api:
+    build: ./backend
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile

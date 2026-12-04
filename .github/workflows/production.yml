@@ -1,0 +1,54 @@
+name: Deploy verified release to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      staging_run:
+        description: ID of the successful staging workflow run
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: production-deploy
+    steps:
+      - name: Download the tested staging bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.staging_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+          jq -e '.conclusion == "success" and .head_branch == "main" and .path == ".github/workflows/ci.yml"' <<< "$run"
+          sha="$(jq -er .head_sha <<< "$run")"
+          attempt="$(jq -er .run_attempt <<< "$run")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$attempt/jobs" \
+            | jq -e '.jobs[] | select(.name == "staging" and .conclusion == "success")'
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name staging-release
+          printf 'RELEASE_ID=%s-%s-%s\n' "$sha" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - name: Deploy production
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_HOST_KEY: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/rest-bot
+          printf '%s\n' "$SSH_HOST_KEY" > ~/.ssh/known_hosts
+          ssh_options=(-i ~/.ssh/rest-bot -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          target="$SSH_USER@$SSH_HOST"
+          ssh "${ssh_options[@]}" "$target" 'mkdir -p "$HOME/rest-bot"'
+          scp "${ssh_options[@]}" release.tar "$target:rest-bot/upload-$RELEASE_ID.tar"
+          ssh "${ssh_options[@]}" "$target" \
+            "bash -o pipefail -c 'tar -xOf rest-bot/upload-$RELEASE_ID.tar release.sh | bash -s -- $RELEASE_ID'"

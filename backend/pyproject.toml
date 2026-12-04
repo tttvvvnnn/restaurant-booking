@@ -1,0 +1,22 @@
+[project]
+name = "rest-bot"
+version = "0.1.0"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "aiogram>=3,<4",
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "itsdangerous>=2.2,<3",
+    "psycopg[binary]>=3.2,<4",
+    "sqlalchemy>=2,<3",
+    "uvicorn>=0.34,<1",
+]
+
+[dependency-groups]
+dev = ["httpx>=0.28,<1", "mypy>=1.15,<3", "pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

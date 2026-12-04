@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Бронирования · Mini App</title>
+<style>
+:root{font:16px system-ui;color:#f8eedf;background:#171613;color-scheme:dark;--panel:#292620;--line:#494136;--gold:#ffcb86}
+*{box-sizing:border-box}body{margin:0}main{max-width:530px;margin:auto;padding:28px 20px 50px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+h1{font-family:Georgia,serif;font-size:clamp(34px,8vw,52px);line-height:1;margin:24px 0 16px;font-weight:normal}h2{font-size:20px;margin:26px 0 12px}p{line-height:1.55}small,.muted{color:#d1bfa9}button,input,select,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}button{cursor:pointer}button:hover{border-color:var(--gold)}button:focus-visible,input:focus-visible{outline:2px solid var(--gold)}.primary,.selected{background:var(--gold);color:#25180b;border-color:var(--gold);font-weight:650}.venue{display:block;width:100%;text-align:left;padding:30px 21px;margin:12px 0;background:linear-gradient(115deg,#492c20,#28221b);font:32px Georgia}.venue+.venue{background:linear-gradient(115deg,#393d29,#24271e)}.venue small{display:block;font:14px system-ui;margin-top:8px}.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}.grid button{min-height:44px;padding:4px 1px}.grid small{display:block;font-size:10px;color:inherit}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;margin:9px 0;padding:13px}.list{display:grid;gap:8px}.card strong{display:block}.card select{margin-top:8px;max-width:100%}form{display:grid;gap:12px}label{display:grid;gap:5px}input,textarea{width:100%}a{color:var(--gold)}summary{cursor:pointer}.danger{color:#ffb5a3}footer{margin-top:24px}
+</style>
+<style>
+button,select{min-height:44px}button:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}.booking-card{touch-action:pan-y}.booking-card[data-open]{border-color:var(--gold)}.day-total{margin:0 0 14px}.chip{display:inline-block;padding:3px 8px;border-radius:8px;background:#3e3426;color:#ffdea9}.guest-detail{margin:0}.grid button[aria-current="date"]:not(.selected){border-color:var(--gold)}.grid button[aria-pressed="true"]{font-weight:700}
+</style>
+<main id="app"></main>
+<script>
+const app = document.querySelector('#app');
+const venues = ['Ресторан','Пивной бар'];
+const statuses = ['Новая','Подтверждена','Гости пришли','Не пришли','Отменена'];
+const today = '2026-12-03';
+const demoPhone = '+7 000 000-00-01';
+let venue = 0, day = today, month = today.slice(0,7), screen = 'venues', editing = null, search = '', serial = 7, notice = '', staffRole = 'Администратор', openStatus = null;
+const bookings = [
+  {id:1,venue:0,date:today,time:'18:30',name:'Анна Волкова',phone:demoPhone,count:4,status:'Подтверждена',comment:'Столик в тихой части зала',history:['Мария создала и подтвердила бронь']},
+  {id:2,venue:0,date:today,time:'20:00',name:'Илья Орлов',phone:'+7 000 000-00-02',count:2,status:'Новая',comment:'',history:['Мария создала бронь']},
+  {id:3,venue:1,date:today,time:'19:00',name:'Олег Серов',phone:'+7 000 000-00-03',count:6,status:'Подтверждена',comment:'',history:['Мария создала бронь']},
+  ...['Гости пришли','Не пришли','Не пришли'].map((status,i)=>({id:4+i,venue:0,date:'2026-11-'+(18+i),time:'18:00',name:'Анна Волкова',phone:demoPhone,count:4,status,comment:i===0?'Предпочитает столик у окна':'',history:['Мария обновила статус']}))
+];
+const staff = [{id:'10001',role:'Администратор'}];
+const settings = venues.map(()=>({days:Array.from({length:7},()=>({open:'12:00',close:'00:00'})),step:'15',chat:'-1000000000000',digest:'10:00',lead:'30'}));
+const weekdays = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const digits = value => value.replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7').replace(/^\d{10}$/,'7$&');
+const dateLabel = (date,options) => new Date(date+'T12:00:00Z').toLocaleDateString('ru-RU',{...options,timeZone:'UTC'});
+const btn = (label,action,style='') => `<button type="button" class="${style}" data-action="${action}">${label}</button>`;
+const options = (values,current) => values.map(value=>`<option ${value===current?'selected':''}>${value}</option>`).join('');
+const activeOn = (place,date) => bookings.filter(b=>b.venue===place && b.date===date && statuses.indexOf(b.status)<3);
+const totalGuests = records => records.reduce((sum,b)=>sum+b.count,0);
+function calendar(){
+  const [year,index] = month.split('-').map(Number);
+  const blanks = (new Date(year,index-1,1).getDay()+6)%7;
+  const dates = Array.from({length:new Date(year,index,0).getDate()},(_,i)=>{
+    const date=month+'-'+String(i+1).padStart(2,'0');
+    const active=activeOn(venue,date);
+    const guests=totalGuests(active);
+    return `<button data-action="day:${date}" aria-pressed="${date===day}" ${date===today?'aria-current="date"':''} aria-label="${date}, броней ${active.length}, гостей ${guests}" class="${date===day?'selected':''}">${i+1}${active.length?`<small>${active.length} / ${guests}</small>`:''}</button>`;
+  }).join('');
+  return `<div class="row">${btn('‹','prev')}<h2>${dateLabel(month+'-01',{month:'long',year:'numeric'})}</h2>${btn('›','next')}</div><div class="grid">${weekdays.map(d=>'<small>'+d+'</small>').join('')}${'<span></span>'.repeat(blanks)}${dates}</div><p class="muted"><small>Под датой указаны брони / гости</small></p>`;
+}
+function cards(){
+  const records = bookings.filter(b=>b.venue===venue && (search?digits(b.phone).includes(digits(search)):b.date===day)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  return records.map(b=>`<article class="card booking-card" data-booking="${b.id}" ${openStatus===b.id?'data-open':''}><div class="row"><div><small>${search?b.date+' · ':''}${b.time} · ${b.count} гостей</small><strong>${esc(b.name)}</strong></div>${btn('Карточка','edit:'+b.id)}</div><div class="row">${btn(b.status,'status:'+b.id,'chip')}<a href="tel:+${digits(b.phone)}">Позвонить</a></div>${openStatus===b.id?`<label>Сменить статус<select data-status="${b.id}">${options(statuses,b.status)}</select></label>`:''}</article>`).join('') || '<p class="muted">Броней нет</p>';
+}
+function guestRecords(phone){
+  return /^7\d{10}$/.test(digits(phone)) ? bookings.filter(b=>b.venue===venue && digits(b.phone)===digits(phone)).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time)) : [];
+}
+function guest(phone){
+  const records=guestRecords(phone);
+  if(!records.length)return '';
+  const visits=records.filter(b=>b.status===statuses[2]);
+  const missed=records.filter(b=>b.status===statuses[3]);
+  const comments=records.filter(b=>b.comment && b.id!==editing);
+  return `<small>${visits.length?'Профиль гостя · ':''}Визиты — ${visits.length}, неявки — ${missed.length}.${missed.length>=2?' Часто не приходит.':''}</small>
+  ${missed.length?`<details><summary>Когда не пришёл</summary><ul>${missed.map(b=>`<li>${venues[b.venue]} · ${b.date} · ${b.time}</li>`).join('')}</ul></details>`:''}
+  ${comments.length?`<details><summary>Прошлые комментарии</summary><ul>${comments.map(b=>`<li>${b.date} · ${esc(b.comment)}</li>`).join('')}</ul></details>`:''}`;
+}
+function timeOptions(date,current){
+  if(!date)return '';
+  const index=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7;
+  const days=settings[venue].days;
+  const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3));
+  const step=Number(settings[venue].step);
+  const todaySchedule=days[index];
+  const previousSchedule=days[(index+6)%7];
+  const values=new Set();
+  function addSlots(schedule,offset){
+    const start=minutes(schedule.open);
+    const close=minutes(schedule.close);
+    const end=close<=start?close+1440:close;
+    for(let time=start;time<end;time+=step){
+      const localTime=time-offset;
+      if(localTime>=0 && localTime<1440){
+        values.add(String(Math.floor(localTime/60)).padStart(2,'0')+':'+String(localTime%60).padStart(2,'0'));
+      }
+    }
+  }
+  addSlots(todaySchedule,0);
+  addSlots(previousSchedule,1440);
+  if(current)values.add(current);
+  return '<option value="">Выберите время</option>'+options([...values].sort(),current);
+}
+function bookingForm(){
+  const b=bookings.find(item=>item.id===editing) ?? {date:day,time:'',count:2,status:statuses[0]};
+  return `<form id="booking"><label>Дата<input required type="date" name="date" value="${b.date}"></label><label>Время<select required name="time">${timeOptions(b.date,b.time)}</select></label><label>Телефон<input required type="tel" name="phone" placeholder="+7" value="${esc(b.phone)}"></label><div id="guest">${guest(b.phone??'')}</div><label>ФИО<input required name="name" value="${esc(b.name)}"></label><label>Гостей<input required type="number" min="1" name="count" value="${b.count}"></label><label>Комментарий<textarea name="comment">${esc(b.comment)}</textarea></label>${editing?`<label>Статус<select name="status">${options(statuses,b.status)}</select></label><a href="tel:+${digits(b.phone)}">Позвонить гостю</a>`:''}<button class="primary">Сохранить</button>${editing?`<details class="card"><summary>История изменений</summary><ul>${b.history.map(h=>'<li>'+esc(h)+'</li>').join('')}</ul></details>${btn('Удалить бронь','delete','danger')}`:''}</form>`;
+}
+function admin(){
+  const s=settings[venue];
+  return `<form id="settings"><details class="card"><summary>Часы работы по дням</summary>${s.days.map((d,i)=>`<p class="row"><strong>${weekdays[i]}</strong><label>Открытие<input required type="time" name="open${i}" value="${d.open}"></label><label>Закрытие<input required type="time" name="close${i}" value="${d.close}"></label></p>`).join('')}</details><label>Шаг времени, мин<select name="step">${options(['15','30','60'],s.step)}</select></label><label>ID рабочего чата<input required name="chat" pattern="-?[0-9]+" value="${esc(s.chat)}"></label><label>Время сводки<input required type="time" name="digest" value="${s.digest}"></label><label>Напомнить за, мин<input required type="number" min="1" name="lead" value="${s.lead}"></label><button class="primary">Сохранить настройки</button></form>
+  <h2>Доступ к обоим заведениям</h2><ul>${staff.map(p=>`<li class="row"><span>${esc(p.id)} · ${esc(p.role)}</span>${p.role==='Администратор'&&staff.filter(p=>p.role==='Администратор').length===1?'':btn('Отозвать','revoke:'+p.id)}</li>`).join('')}</ul><form id="staff"><label>Telegram ID<input name="id" required pattern="[0-9]+" inputmode="numeric"></label><label>Роль<select name="role">${options(['Официант','Администратор'],'Официант')}</select></label><button>Выдать доступ</button></form>`;
+}
+function render(){
+  const title={venues:'Выберите заведение',calendar:'Бронирования',form:editing?'Карточка брони':'Новая бронь',admin:'Настройки'};
+  app.innerHTML=`<header><small>Бронирования · демо</small>${screen==='venues'?'':btn(screen==='calendar'?'Сменить заведение':'← К календарю',screen==='calendar'?'venues':'calendar')}</header><h1>${title[screen]}</h1>${screen==='venues'?`<label class="muted">Роль в демо<select id="role">${options(['Администратор','Официант'],staffRole)}</select></label>`:''}${screen==='venues'?venues.map((name,i)=>btn(name+'<small>Открыть календарь →</small>','venue:'+i,'venue')).join(''):`<div class="row"><small>${venues[venue]}</small>${screen==='calendar'&&staffRole==='Администратор'?btn('Настройки','admin'):''}</div>`}
+  ${screen==='calendar'?`${calendar()}<div class="row"><h2>${search?'Результаты поиска':dateLabel(day,{day:'numeric',month:'long'})}</h2>${btn('+ Бронь','new','primary')}</div>${search?'':`<p class="day-total muted">Брони · ${activeOn(venue,day).length}　Гости · ${totalGuests(activeOn(venue,day))}</p>`}<form id="search" class="row"><label>Поиск по телефону<input type="tel" name="query" value="${esc(search)}"></label><button>Найти</button>${search?btn('Сбросить','clear'):''}</form><div id="cards">${cards()}</div>`:''}
+  ${screen==='form'?bookingForm():''}${screen==='admin'?admin():''}<footer><small role="status">${esc(notice || 'Данные демонстрационные. Обновление страницы сбрасывает изменения.')}</small></footer>`;
+}
+app.addEventListener('click',event=>{
+  const action=event.target.closest('button')?.dataset.action;
+  if(!action)return;
+  const [key,value]=action.split(':');
+  notice='';
+  if(key==='venue'){venue=Number(value);screen='calendar';search='';day=today;month=today.slice(0,7);openStatus=null;}
+  if(key==='venues'||key==='calendar'||key==='admin')screen=key;
+  if(key==='day'){day=value;search='';}
+  if(key==='clear')search='';
+  if(key==='new'||key==='edit'){editing=value?Number(value):null;screen='form';}
+  if(key==='prev'||key==='next'){
+    const [year,index]=month.split('-').map(Number);
+    month=new Date(Date.UTC(year,index-1+(key==='next'?1:-1),1)).toISOString().slice(0,7);
+    day=month+'-01';search='';
+  }
+  if(key==='delete'&&confirm('Удалить эту бронь?')){
+    bookings.splice(bookings.findIndex(b=>b.id===editing),1);screen='calendar';notice='Бронь удалена.';
+  }
+  if(key==='revoke'){staff.splice(staff.findIndex(p=>p.id===value),1);notice='Доступ отозван.';}
+  if(key==='status'){openStatus=openStatus===Number(value)?null:Number(value);}
+  render();
+  if(key==='status')(app.querySelector(`[data-status="${value}"]`)??app.querySelector(`[data-action="status:${value}"]`))?.focus();
+});
+let touchStart=null;
+app.addEventListener('touchstart',event=>{
+  const card=event.target.closest('.booking-card');
+  const touch=event.changedTouches[0];
+  touchStart=card && !event.target.closest('button,a,select,label') ? {id:Number(card.dataset.booking),x:touch.clientX,y:touch.clientY} : null;
+},{passive:true});
+app.addEventListener('touchend',event=>{
+  if(!touchStart)return;
+  const {id,x,y}=touchStart;
+  touchStart=null;
+  const touch=event.changedTouches[0];
+  if(Math.abs(touch.clientX-x)>55 && Math.abs(touch.clientY-y)<35){openStatus=id;render();}
+},{passive:true});
+app.addEventListener('touchcancel',()=>{touchStart=null;},{passive:true});
+app.addEventListener('input',event=>{
+  if(event.target.name!=='phone')return;
+  const name=event.target.form.elements.name;
+  const match=guestRecords(event.target.value).find(b=>b.status===statuses[2]);
+  if(!name.value || name.value===name.dataset.suggested){name.value=match?.name??'';name.dataset.suggested=name.value;}
+  document.querySelector('#guest').innerHTML=guest(event.target.value);
+});
+app.addEventListener('change',event=>{
+  if(event.target.id==='role')staffRole=event.target.value;
+  if(event.target.name==='date' && event.target.form.id==='booking'){
+    const old=bookings.find(item=>item.id===editing);
+    event.target.form.elements.time.innerHTML=timeOptions(event.target.value,old?.date===event.target.value?old.time:'');
+  }
+  const id=event.target.dataset.status;
+  if(id){
+    const b=bookings.find(b=>b.id===Number(id));
+    b.history.push('Мария · '+b.status+' → '+event.target.value);
+    b.status=event.target.value;
+    openStatus=null;
+    notice='Статус обновлён.';render();
+    app.querySelector(`[data-action="status:${id}"]`)?.focus();
+  }
+});
+app.addEventListener('submit',event=>{
+  event.preventDefault();
+  const form=event.target;
+  const data=Object.fromEntries(new FormData(form));
+  if(form.id==='search')search=digits(data.query)?data.query:'';
+  if(form.id==='booking'){
+    if(!/^7\d{10}$/.test(digits(data.phone))){document.querySelector('#guest').textContent='Введите номер в формате +7 и десять цифр.';form.elements.phone.focus();return;}
+    data.phone='+'+digits(data.phone);
+    data.status=data.status??statuses[0];
+    if(!data.name.trim()){form.elements.name.focus();return;}
+    const old=bookings.find(b=>b.id===editing);
+    const changes=old?Object.keys(data).filter(field=>String(old[field])!==data[field]):[];
+    const fieldLabels={date:'дата',time:'время',name:'ФИО',phone:'телефон',count:'гостей',comment:'комментарий',status:'статус'};
+    if(old&&changes.length)old.history.push(...changes.map(field=>'Мария · '+fieldLabels[field]+': '+(old[field]||'—')+' → '+(data[field]||'—')));
+    const saved={...data,count:Number(data.count),id:editing??serial++,venue,history:old?.history??['Мария создала бронь']};
+    if(old)Object.assign(old,saved);else bookings.push(saved);
+    day=data.date;month=day.slice(0,7);screen='calendar';search='';notice='Бронь сохранена.';
+  }
+  if(form.id==='settings'){
+    const {step,chat,digest,lead}=data;
+    const days=weekdays.map((_,i)=>({open:data['open'+i],close:data['close'+i]}));
+    Object.assign(settings[venue],{step,chat,digest,lead,days});
+    notice='Настройки сохранены в демо.';
+  }
+  if(form.id==='staff'){
+    const entry=staff.find(p=>p.id===data.id);
+    if(entry?.role==='Администратор'&&data.role==='Официант'&&staff.filter(p=>p.role==='Администратор').length===1){
+      notice='Должен остаться хотя бы один администратор.';render();return;
+    }
+    if(entry)entry.role=data.role;else staff.push(data);
+    notice='Доступ обновлён.';
+  }
+  render();
+});
+render();
+</script>
+</main>

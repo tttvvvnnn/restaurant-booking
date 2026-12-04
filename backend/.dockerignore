@@ -1,0 +1,6 @@
+.venv
+.uv-cache-rest
+.pytest_cache
+.ruff_cache
+.mypy_cache
+**/__pycache__

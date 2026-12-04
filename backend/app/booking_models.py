@@ -1,0 +1,63 @@
+from datetime import date, datetime, time
+from uuid import UUID
+
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base
+
+
+class VenueRecord(Base):
+    __tablename__ = "venues"
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    timezone: Mapped[str] = mapped_column(String(64))
+    hours: Mapped[list[dict[str, str] | None]] = mapped_column(JSON)
+    step: Mapped[int]
+    chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    digest_at: Mapped[time]
+    reminder_minutes: Mapped[int]
+
+
+class Reservation(Base):
+    __tablename__ = "reservations"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    venue_id: Mapped[str] = mapped_column(ForeignKey("venues.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(12))
+    count: Mapped[int]
+    comment: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("staff.telegram_id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int]
+    schedule_version: Mapped[int]
+    deleted: Mapped[bool]
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    reservation_id: Mapped[UUID] = mapped_column(ForeignKey("reservations.id"))
+    actor: Mapped[int] = mapped_column(BigInteger, ForeignKey("staff.telegram_id"))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    action: Mapped[str] = mapped_column(String(12))
+    before: Mapped[dict[str, object]] = mapped_column(JSON)
+    after: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
+class NotificationJob(Base):
+    __tablename__ = "notification_jobs"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    venue_id: Mapped[str] = mapped_column(ForeignKey("venues.id"))
+    reservation_id: Mapped[UUID | None] = mapped_column(ForeignKey("reservations.id"))
+    schedule_version: Mapped[int | None]
+    digest_date: Mapped[date | None]
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int]
+    finished: Mapped[bool]

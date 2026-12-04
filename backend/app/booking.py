@@ -1,0 +1,335 @@
+import re
+from calendar import monthrange
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Annotated, Literal
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.access import Employee
+from app.booking_models import AuditEvent, NotificationJob, Reservation, VenueRecord
+from app.db import engine
+
+router = APIRouter(prefix="/api/v1/venues/{venue_id}")
+Status = Literal["new", "confirmed", "arrived", "no_show", "cancelled"]
+ACTIVE = ("new", "confirmed", "arrived")
+REMIND = ("new", "confirmed")
+
+
+class Contact(BaseModel):
+    phone: str = Field(max_length=32)
+
+
+class BookingFields(Contact):
+    date: date
+    time: time
+    name: str = Field(min_length=1, max_length=160)
+    count: int = Field(ge=1, le=999)
+    comment: str = Field(default="", max_length=2000)
+
+
+class NewBooking(BookingFields):
+    id: UUID
+
+
+class BookingChange(BaseModel):
+    version: int = Field(ge=1)
+    fields: BookingFields | None = None
+    status: Status | None = None
+
+
+class BookingEntry(BookingFields):
+    id: UUID
+    status: Status
+    version: int
+
+
+class DayLoad(BaseModel):
+    date: date
+    reservations: int
+    guests: int
+
+
+class GuestHistory(BaseModel):
+    name: str | None
+    visits: int
+    no_shows: list[BookingEntry]
+    comments: list[BookingEntry]
+
+
+class HistoryEntry(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    actor: int
+    occurred_at: datetime
+    action: str
+    before: dict[str, object]
+    after: dict[str, object]
+
+
+def venue_in(session: Session, venue_id: str, *, lock: bool = False) -> VenueRecord:
+    venue = session.get(VenueRecord, venue_id, with_for_update=lock)
+    if venue is None:
+        raise HTTPException(404, "Заведение не найдено")
+    return venue
+
+
+def booking_in(session: Session, venue_id: str, booking_id: UUID) -> Reservation:
+    booking = session.get(Reservation, booking_id)
+    if booking is None or booking.venue_id != venue_id or booking.deleted:
+        raise HTTPException(404, "Бронь не найдена")
+    return booking
+
+
+def local_start(venue: VenueRecord, booking: Reservation) -> datetime:
+    return booking.starts_at.astimezone(ZoneInfo(venue.timezone))
+
+
+def serialize(venue: VenueRecord, booking: Reservation) -> BookingEntry:
+    start = local_start(venue, booking)
+    return BookingEntry.model_validate({
+        "id": booking.id, "date": start.date(), "time": start.time(),
+        "name": booking.name, "phone": booking.phone, "count": booking.count,
+        "comment": booking.comment, "status": booking.status, "version": booking.version,
+    })
+
+
+def utc_boundary(venue: VenueRecord, day: date) -> datetime:
+    return datetime.combine(day, time(), ZoneInfo(venue.timezone)).astimezone(UTC)
+
+
+def day_entries(session: Session, venue: VenueRecord, day: date) -> list[Reservation]:
+    return list(session.scalars(select(Reservation).where(
+        Reservation.venue_id == venue.id,
+        Reservation.deleted.is_(False),
+        Reservation.starts_at >= utc_boundary(venue, day),
+        Reservation.starts_at < utc_boundary(venue, day + timedelta(days=1)),
+    ).order_by(Reservation.starts_at, Reservation.id)))
+
+
+def phone_number(value: str) -> str:
+    digits = re.sub(r"[^0-9]", "", value)
+    if len(digits) == 10:
+        digits = "7" + digits
+    if len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+    if not re.fullmatch(r"7[0-9]{10}", digits):
+        raise HTTPException(422, "Введите номер в формате +7 и десять цифр")
+    return "+" + digits
+
+
+def phone_entries(session: Session, venue: VenueRecord, phone: str) -> list[Reservation]:
+    return list(session.scalars(select(Reservation).where(
+        Reservation.venue_id == venue.id,
+        Reservation.deleted.is_(False),
+        Reservation.phone == phone_number(phone),
+    ).order_by(Reservation.starts_at.desc(), Reservation.id)))
+
+
+def slots(venue: VenueRecord, day: date) -> list[str]:
+    available: set[str] = set()
+    for offset in (0, 1):
+        hours = venue.hours[(day.weekday() - offset) % 7]
+        if hours is None:
+            continue
+        opens = time.fromisoformat(hours["opens"])
+        closes = time.fromisoformat(hours["closes"])
+        start = opens.hour * 60 + opens.minute
+        end = closes.hour * 60 + closes.minute
+        if end <= start:
+            end += 1440
+        for minute in range(start, end, venue.step):
+            local = minute - offset * 1440
+            if 0 <= local < 1440:
+                available.add(f"{local // 60:02}:{local % 60:02}")
+    return sorted(available)
+
+
+def apply_fields(venue: VenueRecord, booking: Reservation, data: BookingFields) -> None:
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(422, "Введите ФИО гостя")
+    if data.time.tzinfo or data.time.second or data.time.microsecond:
+        raise HTTPException(422, "Укажите местное время с точностью до минуты")
+    start = datetime.combine(data.date, data.time, ZoneInfo(venue.timezone)).astimezone(UTC)
+    previous = getattr(booking, "starts_at", None)
+    if start != previous and data.time.strftime("%H:%M") not in slots(venue, data.date):
+        raise HTTPException(422, "Выберите время в пределах графика заведения")
+    booking.starts_at = start
+    booking.name = name
+    booking.phone = phone_number(data.phone)
+    booking.count = data.count
+    booking.comment = data.comment.strip()
+
+
+def audit(
+    session: Session, actor: int, booking: Reservation, action: str,
+    before: dict[str, object], after: dict[str, object],
+) -> None:
+    session.add(AuditEvent(
+        actor=actor, reservation_id=booking.id, action=action,
+        occurred_at=datetime.now(UTC), before=before, after=after,
+    ))
+
+
+def queue_reminder(session: Session, venue: VenueRecord, booking: Reservation) -> None:
+    if booking.deleted or booking.status not in REMIND or booking.starts_at <= datetime.now(UTC):
+        return
+    key = f"booking:{booking.id}:{booking.schedule_version}"
+    if session.get(NotificationJob, key) is None:
+        session.add(NotificationJob(
+            key=key, venue_id=venue.id, reservation_id=booking.id,
+            schedule_version=booking.schedule_version,
+            due_at=booking.starts_at - timedelta(minutes=venue.reminder_minutes),
+            attempts=0, finished=False,
+        ))
+
+
+@router.get("/calendar")
+def calendar(venue_id: str, month: Annotated[str, Query(pattern=r"^[0-9]{4}-[0-9]{2}$")],
+             actor: Employee) -> list[DayLoad]:
+    try:
+        start = date.fromisoformat(month + "-01")
+        end = start + timedelta(days=monthrange(start.year, start.month)[1])
+    except (ValueError, OverflowError) as error:
+        raise HTTPException(422, "Укажите месяц в формате ГГГГ-ММ") from error
+    with Session(engine) as session:
+        venue = venue_in(session, venue_id)
+        entries = session.scalars(select(Reservation).where(
+            Reservation.venue_id == venue.id, Reservation.deleted.is_(False),
+            Reservation.status.in_(ACTIVE),
+            Reservation.starts_at >= utc_boundary(venue, start),
+            Reservation.starts_at < utc_boundary(venue, end),
+        ))
+        result: dict[date, DayLoad] = {}
+        for entry in entries:
+            day = local_start(venue, entry).date()
+            tally = result.setdefault(day, DayLoad(date=day, reservations=0, guests=0))
+            tally.reservations += 1
+            tally.guests += entry.count
+        return [result[day] for day in sorted(result)]
+
+
+@router.get("/reservations")
+def daily(venue_id: str, day: Annotated[date, Query(alias="date")], actor: Employee,
+          status: Status | None = None) -> list[BookingEntry]:
+    with Session(engine) as session:
+        venue = venue_in(session, venue_id)
+        return [serialize(venue, b) for b in day_entries(session, venue, day)
+                if status is None or b.status == status]
+
+
+@router.get("/slots")
+def available_slots(venue_id: str, day: Annotated[date, Query(alias="date")],
+                    actor: Employee) -> list[str]:
+    with Session(engine) as session:
+        return slots(venue_in(session, venue_id), day)
+
+
+@router.post("/reservations/search")
+def search(venue_id: str, query: Contact, actor: Employee) -> list[BookingEntry]:
+    with Session(engine) as session:
+        venue = venue_in(session, venue_id)
+        return [serialize(venue, entry) for entry in phone_entries(session, venue, query.phone)]
+
+
+@router.post("/guests/lookup")
+def guest(venue_id: str, query: Contact, actor: Employee) -> GuestHistory:
+    with Session(engine) as session:
+        venue = venue_in(session, venue_id)
+        entries = phone_entries(session, venue, query.phone)
+        visits = [b for b in entries if b.status == "arrived"]
+        return GuestHistory(
+            name=visits[0].name if visits else None, visits=len(visits),
+            no_shows=[serialize(venue, b) for b in entries if b.status == "no_show"],
+            comments=[serialize(venue, b) for b in entries if b.comment],
+        )
+
+
+@router.post("/reservations", status_code=201)
+def create(venue_id: str, data: NewBooking, actor: Employee) -> BookingEntry:
+    with Session(engine) as session, session.begin():
+        venue = venue_in(session, venue_id, lock=True)
+        existing = session.get(Reservation, data.id)
+        if existing:
+            if existing.venue_id != venue_id or existing.created_by != actor or existing.deleted:
+                raise HTTPException(409, "Повторный запрос относится к другой брони")
+            return serialize(venue, existing)
+        booking = Reservation(
+            id=data.id, venue_id=venue_id, status="new", created_by=actor,
+            created_at=datetime.now(UTC), version=1, schedule_version=1, deleted=False,
+        )
+        apply_fields(venue, booking, data)
+        session.add(booking)
+        session.flush()
+        entry = serialize(venue, booking)
+        audit(session, actor, booking, "created", {}, entry.model_dump(mode="json"))
+        queue_reminder(session, venue, booking)
+        return entry
+
+
+@router.get("/reservations/{booking_id}")
+def detail(venue_id: str, booking_id: UUID, actor: Employee) -> BookingEntry:
+    with Session(engine) as session:
+        return serialize(venue_in(session, venue_id), booking_in(session, venue_id, booking_id))
+
+
+def update_booking(
+    session: Session, venue: VenueRecord, booking: Reservation, actor: int,
+    data: BookingChange,
+) -> BookingEntry:
+    if booking.version != data.version:
+        raise HTTPException(409, "Бронь уже изменилась. Откройте её заново")
+    before = serialize(venue, booking)
+    if data.fields is not None:
+        apply_fields(venue, booking, data.fields)
+    if data.status is not None:
+        booking.status = data.status
+    if (before.date, before.time) != (local_start(venue, booking).date(),
+                                      local_start(venue, booking).time()) or (
+        (before.status in REMIND) != (booking.status in REMIND)
+    ):
+        booking.schedule_version += 1
+    if serialize(venue, booking) == before:
+        return before
+    booking.version += 1
+    result = serialize(venue, booking)
+    audit(session, actor, booking, "updated", before.model_dump(mode="json"),
+          result.model_dump(mode="json"))
+    queue_reminder(session, venue, booking)
+    return result
+
+
+@router.patch("/reservations/{booking_id}")
+def change(venue_id: str, booking_id: UUID, data: BookingChange, actor: Employee) -> BookingEntry:
+    with Session(engine) as session, session.begin():
+        venue = venue_in(session, venue_id, lock=True)
+        return update_booking(session, venue, booking_in(session, venue_id, booking_id), actor, data)
+
+
+@router.delete("/reservations/{booking_id}", status_code=204)
+def remove(venue_id: str, booking_id: UUID, version: int, actor: Employee) -> None:
+    with Session(engine) as session, session.begin():
+        venue = venue_in(session, venue_id, lock=True)
+        booking = booking_in(session, venue_id, booking_id)
+        if booking.version != version:
+            raise HTTPException(409, "Бронь уже изменилась. Откройте её заново")
+        booking.deleted = True
+        audit(session, actor, booking, "deleted", serialize(venue, booking).model_dump(mode="json"),
+              {"deleted": True})
+
+
+@router.get("/reservations/{booking_id}/history")
+def history(venue_id: str, booking_id: UUID, actor: Employee) -> list[HistoryEntry]:
+    with Session(engine) as session:
+        booking = session.get(Reservation, booking_id)
+        if booking is None or booking.venue_id != venue_id:
+            raise HTTPException(404, "Бронь не найдена")
+        events = session.scalars(select(AuditEvent).where(
+            AuditEvent.reservation_id == booking_id,
+        ).order_by(AuditEvent.id.desc()))
+        return [HistoryEntry.model_validate(event) for event in events]

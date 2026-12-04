@@ -1,0 +1,86 @@
+name: restaurant-booking
+
+x-backend-environment: &backend-environment
+  POSTGRES_HOST: db
+  POSTGRES_USER: booking
+  POSTGRES_DB: booking
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+  SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET}
+  BOT_TOKEN: ${BOT_TOKEN:-}
+  OWNER_TELEGRAM_ID: ${OWNER_TELEGRAM_ID:-}
+  PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: booking
+      POSTGRES_DB: booking
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "booking", "-d", "booking"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    image: ${API_IMAGE:-restaurant-booking-api:local}
+    environment: *backend-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health/ready', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  bot:
+    image: ${API_IMAGE:-restaurant-booking-api:local}
+    environment: *backend-environment
+    profiles: [telegram]
+    command: ["python", "-m", "app.bot"]
+    restart: unless-stopped
+
+  notifications:
+    image: ${API_IMAGE:-restaurant-booking-api:local}
+    environment: *backend-environment
+    profiles: [telegram]
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "-m", "app.notifications"]
+    restart: unless-stopped
+
+  migrate:
+    image: ${API_IMAGE:-restaurant-booking-api:local}
+    environment: *backend-environment
+    profiles: [maintenance]
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.bootstrap"]
+
+  web:
+    image: ${WEB_IMAGE:-restaurant-booking-web:local}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+      - "${HTTPS_PORT:-8443}:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  caddy-data:
+  caddy-config:

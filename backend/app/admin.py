@@ -1,0 +1,129 @@
+from datetime import time, timedelta
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Path
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.access import Administrator, Role
+from app.booking import venue_in
+from app.booking_models import NotificationJob, Reservation, VenueRecord
+from app.db import Staff, engine
+
+router = APIRouter(prefix="/api/v1")
+Clock = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
+StaffId = Annotated[int, Path(gt=0, lt=2**52)]
+
+
+class Hours(BaseModel):
+    opens: Clock
+    closes: Clock
+
+
+class Settings(BaseModel):
+    hours: list[Hours | None] = Field(min_length=7, max_length=7)
+    step: int = Field(ge=5, le=120)
+    chat_id: str | None = Field(default=None, pattern=r"^-[1-9][0-9]{0,15}$")
+    digest_at: Clock
+    reminder_minutes: int = Field(ge=1, le=1440)
+
+    @field_validator("hours")
+    @classmethod
+    def check_hours(cls, hours: list[Hours | None]) -> list[Hours | None]:
+        if any(day and day.opens == day.closes for day in hours):
+            raise ValueError("Открытие и закрытие должны различаться")
+        return hours
+
+
+class StaffRole(BaseModel):
+    role: Role
+
+
+class Person(StaffRole):
+    telegram_id: str
+
+
+def settings_view(venue: VenueRecord) -> Settings:
+    return Settings.model_validate({
+        "hours": venue.hours, "step": venue.step,
+        "chat_id": str(venue.chat_id) if venue.chat_id else None,
+        "digest_at": venue.digest_at.strftime("%H:%M"),
+        "reminder_minutes": venue.reminder_minutes,
+    })
+
+
+@router.get("/venues/{venue_id}/settings")
+def read_settings(venue_id: str, actor: Administrator) -> Settings:
+    with Session(engine) as session:
+        return settings_view(venue_in(session, venue_id))
+
+
+@router.patch("/venues/{venue_id}/settings")
+def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Settings:
+    with Session(engine) as session, session.begin():
+        venue = venue_in(session, venue_id, lock=True)
+        venue.hours = [h.model_dump() if h else None for h in data.hours]
+        venue.step = data.step
+        venue.chat_id = int(data.chat_id) if data.chat_id else None
+        venue.digest_at = time.fromisoformat(data.digest_at)
+        venue.reminder_minutes = data.reminder_minutes
+        jobs = session.scalars(select(NotificationJob).where(
+            NotificationJob.venue_id == venue.id,
+            NotificationJob.finished.is_(False),
+            NotificationJob.reservation_id.is_not(None),
+        ))
+        for job in jobs:
+            booking = session.get(Reservation, job.reservation_id)
+            if booking:
+                job.due_at = booking.starts_at - timedelta(minutes=data.reminder_minutes)
+        return settings_view(venue)
+
+
+@router.get("/staff")
+def people(actor: Administrator) -> list[Person]:
+    with Session(engine) as session:
+        people = session.scalars(select(Staff).where(Staff.active.is_(True))
+                                 .order_by(Staff.telegram_id))
+        return [Person.model_validate({"telegram_id": str(p.telegram_id), "role": p.role})
+                for p in people]
+
+
+def lock_staff(session: Session, actor: int) -> None:
+    session.execute(text("SELECT pg_advisory_xact_lock(749210)"))
+    caller = session.get(Staff, actor)
+    if not caller or not caller.active or caller.role != "admin":
+        raise HTTPException(403, "Действие доступно администратору")
+
+
+def preserve_admin(session: Session, person: Staff) -> None:
+    other_admin = session.scalar(select(Staff.telegram_id).where(
+        Staff.telegram_id != person.telegram_id,
+        Staff.active.is_(True), Staff.role == "admin",
+    ).limit(1))
+    if person.active and person.role == "admin" and other_admin is None:
+        raise HTTPException(409, "Должен остаться хотя бы один администратор")
+
+
+@router.put("/staff/{telegram_id}", status_code=204)
+def grant(telegram_id: StaffId, data: StaffRole, actor: Administrator) -> None:
+    with Session(engine) as session, session.begin():
+        lock_staff(session, actor)
+        person = session.get(Staff, telegram_id)
+        if person is None:
+            session.add(Staff(telegram_id=telegram_id, role=data.role, active=True))
+            return
+        if data.role != "admin":
+            preserve_admin(session, person)
+        person.role = data.role
+        person.active = True
+
+
+@router.delete("/staff/{telegram_id}", status_code=204)
+def revoke(telegram_id: StaffId, actor: Administrator) -> None:
+    with Session(engine) as session, session.begin():
+        lock_staff(session, actor)
+        person = session.get(Staff, telegram_id)
+        if person:
+            preserve_admin(session, person)
+            person.active = False

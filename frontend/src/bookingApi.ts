@@ -1,0 +1,56 @@
+import type { components } from './api-schema'
+
+type Models = components['schemas']
+export type Booking = Models['BookingEntry']
+export type Fields = Models['BookingFields']
+export type Status = Booking['status']
+export type DayLoad = Models['DayLoad']
+export type Guest = Models['GuestHistory']
+export type History = Models['HistoryEntry']
+export type Settings = Models['Settings']
+export type Staff = Models['Person']
+
+async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch('/api/v1' + path, {
+    method,
+    cache: 'no-store',
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    if (response.status === 401) throw new Error('Сеанс истёк. Откройте приложение заново из бота.')
+    throw new Error(typeof data?.detail === 'string' ? data.detail : 'Не удалось выполнить действие.')
+  }
+  return response.status === 204 ? undefined as T : response.json()
+}
+
+export function venueApi(id: string) {
+  const base = '/venues/' + encodeURIComponent(id)
+  return {
+    calendar: (month: string) => call<DayLoad[]>(base + '/calendar?month=' + month),
+    day: (date: string) => call<Booking[]>(base + '/reservations?date=' + date),
+    slots: (date: string) => call<string[]>(base + '/slots?date=' + date),
+    search: (phone: string) => call<Booking[]>(base + '/reservations/search', 'POST', { phone }),
+    guest: (phone: string) => call<Guest>(base + '/guests/lookup', 'POST', { phone }),
+    booking: (id: string) => call<Booking>(base + '/reservations/' + id),
+    history: (id: string) => call<History[]>(base + '/reservations/' + id + '/history'),
+    create: (id: string, fields: Fields) => call<Booking>(
+      base + '/reservations', 'POST', { ...fields, id },
+    ),
+    update: (booking: Booking, change: { fields?: Fields; status?: Status }) => call<Booking>(
+      base + '/reservations/' + booking.id, 'PATCH', { version: booking.version, ...change },
+    ),
+    remove: (booking: Booking) => call<void>(
+      base + '/reservations/' + booking.id + '?version=' + booking.version, 'DELETE',
+    ),
+    settings: () => call<Settings>(base + '/settings'),
+    saveSettings: (settings: Settings) => call<Settings>(base + '/settings', 'PATCH', settings),
+  }
+}
+
+export const staffApi = {
+  list: () => call<Staff[]>('/staff'),
+  grant: (id: string, role: Staff['role']) => call<void>('/staff/' + id, 'PUT', { role }),
+  revoke: (id: string) => call<void>('/staff/' + id, 'DELETE'),
+}

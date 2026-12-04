@@ -1,0 +1,56 @@
+import hashlib
+import hmac
+import json
+import os
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.bootstrap import main as bootstrap_owner
+from app.main import app
+
+TOKEN = "123456:test-telegram-token"
+
+
+def signed_data(user_id: int, age_minutes: int = 0) -> str:
+    now = datetime.now(UTC) - timedelta(minutes=age_minutes)
+    fields = {
+        "auth_date": str(int(now.timestamp())),
+        "user": json.dumps({"id": user_id, "first_name": "Анна"}),
+    }
+    key = hmac.digest(b"WebAppData", TOKEN.encode(), hashlib.sha256)
+    signed = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    return urlencode({**fields, "hash": hmac.new(key, signed.encode(), hashlib.sha256).hexdigest()})
+
+
+def test_venues_requires_a_session() -> None:
+    assert TestClient(app).get("/api/v1/venues").status_code == 401
+
+
+def test_expired_and_tampered_telegram_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BOT_TOKEN", TOKEN)
+    client = TestClient(app)
+    for data in [signed_data(123, age_minutes=10), signed_data(123) + "0", "x"]:
+        assert client.post("/api/v1/auth/telegram", json={"init_data": data}).status_code == 401
+
+
+@pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL")
+def test_telegram_login_and_venues(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BOT_TOKEN", TOKEN)
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
+    monkeypatch.setenv("OWNER_TELEGRAM_ID", "123")
+    bootstrap_owner()
+    client = TestClient(app)
+    assert client.get("/api/health/ready").status_code == 200
+    assert client.post(
+        "/api/v1/auth/telegram", json={"init_data": signed_data(456)}
+    ).status_code == 403
+    response = client.post("/api/v1/auth/telegram", json={"init_data": signed_data(123)})
+    assert response.status_code == 204
+    assert "HttpOnly" in response.headers["set-cookie"]
+    venues = client.get("/api/v1/venues")
+    assert venues.status_code == 200
+    assert venues.json()["role"] == "admin"
+    assert [v["id"] for v in venues.json()["venues"]] == ["restaurant", "beer-bar"]

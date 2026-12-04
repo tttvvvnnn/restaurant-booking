@@ -1,0 +1,145 @@
+name: CI and staging
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: booking
+          POSTGRES_DB: booking
+          POSTGRES_PASSWORD: ci-database
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U booking -d booking"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      POSTGRES_PASSWORD: ci-database
+      RUN_POSTGRES_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.6"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Check Python, migrations and OpenAPI
+        working-directory: backend
+        run: |
+          uv sync --locked --python 3.12
+          uv run --locked ruff check .
+          uv run --locked mypy app
+          uv run --locked alembic upgrade head
+          uv run --locked pytest
+          uv run --locked python export_openapi.py > openapi.json
+      - name: Check TypeScript and build the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run api:generate
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-contract
+          path: |
+            backend/openapi.json
+            frontend/src/api-schema.d.ts
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api: ${{ steps.images.outputs.api }}
+      web: ${{ steps.images.outputs.web }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: api-contract
+      - name: Build, test and publish immutable images
+        id: images
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export API_IMAGE="$registry/api:$GITHUB_SHA"
+          export WEB_IMAGE="$registry/web:$GITHUB_SHA"
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$API_IMAGE" backend
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$WEB_IMAGE" -f frontend/Dockerfile .
+          compose() { docker compose --env-file .env.example "$@"; }
+          trap 'compose down -v' EXIT
+          compose run --rm migrate
+          compose up -d --wait --wait-timeout 120
+          curl --fail --silent --show-error http://localhost:8080/api/health/ready
+          curl --fail --silent --show-error http://localhost:8080/ > /dev/null
+          compose exec -T db pg_dump -U booking -d booking -Fc > "$RUNNER_TEMP/booking.dump"
+          compose exec -T db createdb -U booking booking_restore_ci
+          compose exec -T db pg_restore -U booking --exit-on-error --single-transaction \
+            -d booking_restore_ci < "$RUNNER_TEMP/booking.dump"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$API_IMAGE"
+          docker push "$WEB_IMAGE"
+          printf 'api=%s\nweb=%s\n' \
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$API_IMAGE")" \
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$WEB_IMAGE")" >> "$GITHUB_OUTPUT"
+
+  staging:
+    if: vars.STAGING_ENABLED == 'true'
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: staging
+    concurrency: staging-deploy
+    steps:
+      - uses: actions/checkout@v5
+      - name: Deploy the published release over SSH
+        env:
+          SSH_HOST: ${{ secrets.STAGING_HOST }}
+          SSH_USER: ${{ secrets.STAGING_USER }}
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          SSH_HOST_KEY: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          API_IMAGE: ${{ needs.publish.outputs.api }}
+          WEB_IMAGE: ${{ needs.publish.outputs.web }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/rest-bot
+          printf '%s\n' "$SSH_HOST_KEY" > ~/.ssh/known_hosts
+          ssh_options=(-i ~/.ssh/rest-bot -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          target="$SSH_USER@$SSH_HOST"
+          release_id="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          bundle="$(mktemp -d)"
+          cp compose.yml deploy/release.sh deploy/backup.sh deploy/restore.sh "$bundle/"
+          printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$API_IMAGE" "$WEB_IMAGE" > "$bundle/images.env"
+          tar -cf "$bundle.tar" -C "$bundle" compose.yml release.sh backup.sh restore.sh images.env
+          cp "$bundle.tar" "$RUNNER_TEMP/release.tar"
+          ssh "${ssh_options[@]}" "$target" 'mkdir -p "$HOME/rest-bot"'
+          scp "${ssh_options[@]}" "$bundle.tar" "$target:rest-bot/upload-$release_id.tar"
+          ssh "${ssh_options[@]}" "$target" \
+            "bash -o pipefail -c 'tar -xOf rest-bot/upload-$release_id.tar release.sh | bash -s -- $release_id'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-release
+          path: ${{ runner.temp }}/release.tar
