@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { CalendarDays as CalendarIcon, ChevronLeft, ChevronRight, Pencil as EditIcon, Phone as PhoneIcon, Search as SearchIcon, Settings as SettingsIcon, X as CloseIcon } from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
 import type { Venue } from './api'
 import { venueApi, type Booking, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
 import { browserDialTarget, dialTarget, displayPhone, loadLevel, revealDistance, swipeOffset, swipeResult } from './bookingActions'
+import { Badge } from './components/ui/badge'
+import { Button } from './components/ui/button'
+import { Disclosure } from './components/ui/disclosure'
+import { Input, NativeSelect, Textarea } from './components/ui/fields'
+import { Sheet, SheetTitle } from './components/ui/sheet'
 
 const statuses: Record<Status, string> = {
   new: 'Новая', confirmed: 'Подтверждена', arrived: 'Гости пришли',
@@ -42,13 +49,13 @@ export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venu
   }, [venues])
 
   return <><h1>Выберите заведение</h1><div className="venues">
-    {venues.map((venue) => <button key={venue.id} className={`venue ${venue.id}`}
+    {venues.map((venue) => <Button key={venue.id} className={`venue ${venue.id}`}
       onClick={() => onPick(venue)}>
       <span className="venue-photo" aria-hidden="true" />
       <span className="venue-caption"><span>{venue.name}{counts[venue.id] &&
         <small>Броней: {counts[venue.id].reservations} · Гостей: {counts[venue.id].guests}</small>}
-      </span><span aria-hidden="true">›</span></span>
-    </button>)}
+      </span><ChevronRight size={20} aria-hidden="true" className="shrink-0 text-muted" /></span>
+    </Button>)}
   </div></>
 }
 
@@ -163,35 +170,37 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
 
   return <>
     <header className="screen-header">
-      <button className="icon-button" aria-label="Назад" onClick={() => {
+      <Button className="icon-button" aria-label="Назад" onClick={() => {
         if (screen === 'calendar') onBack()
         else navigate(screen === 'form' ? 'day' : 'calendar')
-      }}>‹</button>
+      }}><ChevronLeft aria-hidden="true" /></Button>
       <h1>{screen === 'calendar' ? venue.name : screen === 'day' ? (search ? 'Поиск броней' : `Брони на ${dateLabel(day)}`)
         : screen === 'settings' ? 'Настройки' : booking ? 'Бронь' : 'Новая бронь'}</h1>
-      {admin && screen === 'calendar' && <button className="icon-button" aria-label="Настройки"
-        onClick={() => navigate('settings')}>⚙</button>}
+      {admin && screen === 'calendar' && <Button className="icon-button" aria-label="Настройки"
+        onClick={() => navigate('settings')}><SettingsIcon aria-hidden="true" /></Button>}
     </header>
     {error && <p className="error" role="alert">{error}</p>}
     {screen === 'calendar' && <>
       <div className="calendar-panel panel">
-      <div className="month"><button className="icon-button" aria-label="Предыдущий месяц" onClick={() => changeMonth(-1)}>‹</button>
+      <div className="month"><Button variant="ghost" className="icon-button" aria-label="Предыдущий месяц" onClick={() => changeMonth(-1)}>
+        <ChevronLeft aria-hidden="true" /></Button>
         <strong>{monthDate.toLocaleDateString('ru-RU', {
           month: 'long', year: 'numeric', timeZone: 'UTC',
         })}</strong>
-        <button className="icon-button" aria-label="Следующий месяц" onClick={() => changeMonth(1)}>›</button></div>
+        <Button variant="ghost" className="icon-button" aria-label="Следующий месяц" onClick={() => changeMonth(1)}>
+          <ChevronRight aria-hidden="true" /></Button></div>
       <div className="calendar" aria-busy={loading}>
         {weekdays.map((weekday) => <span className="weekday" key={weekday}>{weekday}</span>)}
         {Array.from({ length: blanks }, (_, i) => <span key={`blank-${i}`} />)}
         {Array.from({ length: days }, (_, i) => {
           const date = month + '-' + String(i + 1).padStart(2, '0')
           const load = loads.find((item) => item.date === date)
-          return <button key={date} data-load={loadLevel(load?.reservations ?? 0)}
+          return <Button key={date} data-load={loadLevel(load?.reservations ?? 0)}
             aria-pressed={date === day} aria-current={date === today() ? 'date' : undefined}
             aria-label={`${dateLabel(date)}, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}`}
             onClick={() => setDay(date)}>{i + 1}
             {load && <small>{load.reservations}/{load.guests}</small>}
-          </button>
+          </Button>
         })}
       </div>
       <ul className="calendar-legend" aria-label="Количество броней">
@@ -201,20 +210,20 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
       </div>
       <div className="panel stack calendar-summary"><div><strong>{dateLabel(day)}</strong>
         <small>{loading ? 'Загрузка…' : `Броней: ${currentLoad?.reservations ?? 0} · Гостей: ${currentLoad?.guests ?? 0}`}</small></div>
-        <button className="primary" onClick={() => { setSearch(''); setSearchPhone(''); navigate('day') }}>
-          Открыть список</button></div>
+        <Button variant="primary" className="primary" onClick={() => { setSearch(''); setSearchPhone(''); navigate('day') }}>
+          Открыть список</Button></div>
     </>}
     {screen === 'day' && <>
       {!loading && !search && <p className="muted day-count">Броней: {active.length} · Гостей: {active.reduce((count, item) => count + item.count, 0)}</p>}
       <form className="phone-search" onSubmit={saveSearch}>
         <div className="search-field">
           <SearchIcon />
-          <input aria-label="Поиск по телефону" aria-describedby="phone-search-help" placeholder="Поиск по телефону"
+          <Input aria-label="Поиск по телефону" aria-describedby="phone-search-help" placeholder="Поиск по телефону"
             type="tel" value={searchPhone} onChange={(event) => setSearchPhone(event.target.value)} />
-          {searchPhone && <button type="button" className="icon-button" aria-label="Очистить поиск"
-            onClick={clearSearch}>×</button>}
+          {searchPhone && <Button type="button" className="icon-button" aria-label="Очистить поиск"
+            onClick={clearSearch}><CloseIcon aria-hidden="true" /></Button>}
         </div>
-        <button className="primary" type="submit">Найти</button>
+        <Button variant="primary" className="primary" type="submit">Найти</Button>
         <small id="phone-search-help" className="muted">Полный номер или последние 4 цифры</small>
       </form>
       {search && !loading && !error && <p role="status"><strong>Найдено: {entries.length}</strong></p>}
@@ -226,8 +235,8 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
           onCall={() => { setRevealedId(undefined); setCallFor(entry.phone) }}
           onStatus={() => { setRevealedId(undefined); setStatusFor(entry) }}
         />) : !error && <p className="muted">{search ? 'Совпадений нет' : 'Броней нет'}</p>}
-      <div className="bottom-action"><button className="primary" onClick={() => { setBooking(undefined); navigate('form') }}>
-        Новая бронь</button></div>
+      <div className="bottom-action"><Button variant="primary" className="primary" onClick={() => { setBooking(undefined); navigate('form') }}>
+        Новая бронь</Button></div>
     </>}
     {screen === 'form' && <BookingForm key={booking?.id ?? 'new'} api={api} venue={venue}
       initial={booking} day={day} onBooking={setBooking} onStatus={setStatusFor}
@@ -242,36 +251,6 @@ export function Bookings({ venue, venues, admin, initialId, onPick, onBack }: {
   </>
 }
 
-function PhoneIcon() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-    <path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2c-3-1.4-5.6-4-7-7l2-2-2-5Z" />
-  </svg>
-}
-
-function SearchIcon() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-    <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
-  </svg>
-}
-
-function CalendarIcon() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-    <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18" />
-  </svg>
-}
-
-function EditIcon() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-    <path d="m4 20 4.5-1 11-11a1.8 1.8 0 0 0 0-2.5L18.5 4a1.8 1.8 0 0 0-2.5 0l-11 11L4 20Zm9.5-13.5L17 10" />
-  </svg>
-}
-
-function CloseIcon() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-    <path d="m5 5 14 14m0-14L5 19" />
-  </svg>
-}
-
 function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatus }: {
   entry: Booking; showDate: boolean; revealed: boolean; reveal: (value: boolean) => void
   onOpen: () => void; onCall: () => void; onStatus: () => void
@@ -279,6 +258,7 @@ function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatu
   const row = useRef<HTMLElement>(null)
   const suppressClick = useRef(false)
   const [offset, setOffset] = useState<number>()
+  const reduced = useReducedMotion()
 
   useEffect(() => {
     const element = row.current
@@ -336,10 +316,11 @@ function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatu
   }, [revealed, reveal])
 
   return <div className="swipe-card">
-    <button className="swipe-action" tabIndex={revealed ? 0 : -1} aria-hidden={!revealed}
-      onClick={onStatus}>Статус</button>
-    <article ref={row} className="booking-row" data-dragging={offset !== undefined}
-      style={{ transform: `translateX(${offset ?? (revealed ? -revealDistance : 0)}px)` }}
+    <Button className="swipe-action" tabIndex={revealed ? 0 : -1} aria-hidden={!revealed}
+      onClick={onStatus}>Статус</Button>
+    <motion.article ref={row} className="booking-row" initial={false}
+      animate={{ x: offset ?? (revealed ? -revealDistance : 0) }}
+      transition={{ duration: offset !== undefined || reduced ? 0 : .17, ease: 'easeOut' }}
       onClickCapture={(event) => {
         if (!suppressClick.current || event.detail === 0) return
         suppressClick.current = false
@@ -347,26 +328,26 @@ function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatu
         event.stopPropagation()
       }}>
       {showDate && <small className="muted">{dateLabel(entry.date)}</small>}
-      <button className="booking-details" onClick={onOpen}>
+      <Button className="booking-details" onClick={onOpen}>
         <strong className="booking-time">{clock(entry.time)}</strong>
         <span><strong>{entry.name}</strong><small>Гостей: {entry.count}</small></span>
-      </button>
+      </Button>
       <div className="booking-actions">
-        <button className="call-button" onClick={onCall}><PhoneIcon />Позвонить</button>
-        <button className={`status ${entry.status}`} onClick={onStatus}>{statuses[entry.status]}</button>
+        <Button variant="outline" className="call-button" onClick={onCall}><PhoneIcon aria-hidden="true" />Позвонить</Button>
+        <Badge asChild className={`status ${entry.status}`}>
+          <Button onClick={onStatus}>{statuses[entry.status]}</Button>
+        </Badge>
       </div>
-    </article>
+    </motion.article>
   </div>
 }
 
 function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const number = useRef<HTMLInputElement>(null)
   const [feedback, setFeedback] = useState('')
   const telegram = window.Telegram?.WebApp
   const target = dialTarget(phone)
   const fallback = browserDialTarget(phone)
-  useEffect(() => { dialog.current?.showModal() }, [])
 
   async function copyNumber() {
     try {
@@ -379,39 +360,34 @@ function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
     }
   }
 
-  return <dialog ref={dialog} className="sheet call-sheet" onCancel={onClose} aria-labelledby="call-title">
-    <div className="summary"><h2 id="call-title">Позвонить</h2>
-      <button className="icon-button" aria-label="Закрыть" onClick={onClose}>×</button></div>
-    <input ref={number} className="phone-number" aria-label="Телефон гостя" readOnly value={displayPhone(phone)} />
-    {target && <a className="primary dial-link" href={target}
+  return <Sheet className="call-sheet" onClose={onClose}>
+    <div className="summary"><SheetTitle>Позвонить</SheetTitle>
+      <Button className="icon-button" variant="ghost" aria-label="Закрыть" onClick={onClose}><CloseIcon aria-hidden="true" /></Button></div>
+    <Input ref={number} className="phone-number" aria-label="Телефон гостя" readOnly value={displayPhone(phone)} />
+    {target && <Button asChild variant="primary" className="primary dial-link"><a href={target}
       target={telegram?.platform === 'ios' ? '_blank' : undefined}
-      rel={telegram?.platform === 'ios' ? 'noopener noreferrer' : undefined}>Позвонить</a>}
-    {fallback && <a className="call-button dial-link" href={fallback} onClick={(event) => {
+      rel={telegram?.platform === 'ios' ? 'noopener noreferrer' : undefined}>Позвонить</a></Button>}
+    {fallback && <Button asChild variant="outline" className="call-button dial-link"><a href={fallback} onClick={(event) => {
       event.preventDefault()
       const url = new URL(fallback, location.origin).href
       if (telegram?.openLink) telegram.openLink(url)
       else window.open(url, '_blank', 'noopener,noreferrer')
-    }}>Открыть в браузере</a>}
-    <button className="call-button" onClick={copyNumber}>Скопировать номер</button>
+    }}>Открыть в браузере</a></Button>}
+    <Button variant="outline" className="call-button" onClick={copyNumber}>Скопировать номер</Button>
     {feedback && <small role="status">{feedback}</small>}
-  </dialog>
+  </Sheet>
 }
 
 function StatusSheet({ entry, pending, onClose, onSelect }: {
   entry: Booking; pending: boolean; onClose: () => void; onSelect: (status: Status) => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { dialog.current?.showModal() }, [])
-  return <dialog ref={dialog} className="sheet" onCancel={(event) => {
-    event.preventDefault()
-    if (!pending) onClose()
-  }} aria-labelledby="status-title">
-    <div className="summary"><h2 id="status-title">Сменить статус</h2>
-      <button aria-label="Закрыть" disabled={pending} onClick={onClose}>×</button></div>
-    {statusEntries.map(([status, title]) => <button key={status} disabled={pending}
+  return <Sheet onClose={() => { if (!pending) onClose() }}>
+    <div className="summary"><SheetTitle>Сменить статус</SheetTitle>
+      <Button className="icon-button" variant="ghost" aria-label="Закрыть" disabled={pending} onClick={onClose}><CloseIcon aria-hidden="true" /></Button></div>
+    {statusEntries.map(([status, title]) => <Button key={status} disabled={pending}
       aria-pressed={status === entry.status} className={`status ${status}`}
-      onClick={() => onSelect(status)}>{title}</button>)}
-  </dialog>
+      onClick={() => onSelect(status)}>{title}</Button>)}
+  </Sheet>
 }
 
 function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, done }: {
@@ -504,12 +480,12 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
       <p>{dateLabel(initial.date)} · {clock(initial.time)}</p>
       <p>Гостей: {initial.count}</p>
       {initial.comment && <p className="muted">{initial.comment}</p>}
-      <button className={`status ${initial.status}`}
-        onClick={() => onStatus(initial)}>{statuses[initial.status]}</button>
+      <Button className={`status ${initial.status}`}
+        onClick={() => onStatus(initial)}>{statuses[initial.status]}</Button>
       <div className="profile-actions">
-        <button className="call-button" aria-label="Позвонить" onClick={() => onCall(initial.phone)}><PhoneIcon /></button>
-        <button className="call-button" aria-label="Редактировать" onClick={() => setEditing(true)}><EditIcon /></button>
-        <button className="call-button danger" aria-label="Удалить" disabled={pending} onClick={remove}><CloseIcon /></button>
+        <Button className="call-button" aria-label="Позвонить" onClick={() => onCall(initial.phone)}><PhoneIcon /></Button>
+        <Button className="call-button" aria-label="Редактировать" onClick={() => setEditing(true)}><EditIcon /></Button>
+        <Button className="call-button danger" aria-label="Удалить" disabled={pending} onClick={remove}><CloseIcon /></Button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
     </section>}
@@ -518,39 +494,39 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
         <span aria-hidden="true"><CalendarIcon />{fields.date
           ? dateLabel(fields.date) + ' ' + fields.date.slice(0, 4)
           : 'Выберите дату'}</span>
-        <input type="date" aria-labelledby="booking-date-label" required value={fields.date}
+        <Input type="date" aria-labelledby="booking-date-label" required value={fields.date}
           onChange={(event) => update('date', event.target.value)} />
       </span></label>
-      <label>Время<select required value={fields.time} onChange={(event) => update('time', event.target.value)}>
+      <label>Время<NativeSelect required value={fields.time} onChange={(event) => update('time', event.target.value)}>
         <option value="">Выберите время</option>{times.map((item) => <option key={item}>{item}</option>)}
-      </select></label>
-      <label>Телефон<input type="tel" required maxLength={32} value={fields.phone}
+      </NativeSelect></label>
+      <label>Телефон<Input type="tel" required maxLength={32} value={fields.phone}
         onChange={(event) => update('phone', event.target.value)} /></label>
       {guest && (guest.visits > 0 || guest.no_shows.length > 0 || guest.comments.length > 0) &&
         <div className="panel stack guest-panel">
           {guest.name && <strong>{guest.name}</strong>}
           <span>Визитов: {guest.visits} · Неявок: {guest.no_shows.length}</span>
-          {guest.no_shows.length >= 2 && <span className="status no_show">Часто не приходит</span>}
-          {!!guest.no_shows.length && <details><summary>Когда не пришли</summary>
+          {guest.no_shows.length >= 2 && <Badge className="status no_show">Часто не приходит</Badge>}
+          {!!guest.no_shows.length && <Disclosure title="Когда не пришли">
             <ul>{guest.no_shows.map((item) => <li key={item.id}>
               {venue.name} · {dateLabel(item.date)} · {clock(item.time)}
-            </li>)}</ul></details>}
-          {!!guest.comments.length && <details><summary>Прошлые комментарии</summary>
+            </li>)}</ul></Disclosure>}
+          {!!guest.comments.length && <Disclosure title="Прошлые комментарии">
             <ul>{guest.comments.map((item) => <li key={item.id}>
               {dateLabel(item.date)} · {item.comment}
-            </li>)}</ul></details>}
+            </li>)}</ul></Disclosure>}
         </div>}
-      <label>ФИО<input required maxLength={160} value={fields.name}
+      <label>ФИО<Input required maxLength={160} value={fields.name}
         onChange={(event) => update('name', event.target.value)} /></label>
-      <label>Гостей<input type="number" required min={1} max={999} value={fields.count || ''}
+      <label>Гостей<Input type="number" required min={1} max={999} value={fields.count || ''}
         onChange={(event) => update('count', Number(event.target.value))} /></label>
-      <label>Комментарий<textarea maxLength={2000} value={fields.comment ?? ''}
+      <label>Комментарий<Textarea maxLength={2000} value={fields.comment ?? ''}
         onChange={(event) => update('comment', event.target.value)} /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="bottom-action"><button className="primary" disabled={pending}>
-        {pending ? 'Сохраняем…' : 'Сохранить'}</button></div>
+      <div className="bottom-action"><Button type="submit" variant="primary" className="primary" disabled={pending}>
+        {pending ? 'Сохраняем…' : 'Сохранить'}</Button></div>
     </form>}
-    {initial && <details className="panel"><summary>История изменений</summary>
+    {initial && <Disclosure className="panel" title="История изменений">
       <ul className="history-list">{history.map((event, index) => <li key={`${event.occurred_at}-${index}`}>
         <h3>{event.action === 'created' ? 'Бронь создана' : event.action === 'deleted' ? 'Бронь удалена' :
           event.after.status === 'confirmed' && event.before.status !== 'confirmed' ? 'Бронь подтверждена' :
@@ -560,6 +536,6 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
         <time dateTime={event.occurred_at}>{new Date(event.occurred_at).toLocaleString('ru-RU', {
           day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
         })}</time>
-      </li>)}</ul></details>}
+      </li>)}</ul></Disclosure>}
   </>
 }

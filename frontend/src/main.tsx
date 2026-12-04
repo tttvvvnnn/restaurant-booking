@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MotionConfig } from 'motion/react'
 import { loadVenues, type Venue, type VenueList } from './api'
 import { Bookings, VenuePicker } from './Bookings'
+import { Button } from './components/ui/button'
 import './style.css'
 
 declare global {
@@ -62,7 +64,7 @@ function App() {
       ) : error ? (
             <div role="alert">
               <p>{error}</p>
-              <button onClick={() => { setError(''); setAttempt(attempt + 1) }}>Повторить</button>
+              <Button onClick={() => { setError(''); setAttempt(attempt + 1) }}>Повторить</Button>
             </div>
       ) : !data ? <p role="status">Загружаем заведения…</p> :
         <VenuePicker venues={data.venues} onPick={setVenue} />}
@@ -70,4 +72,4 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<MotionConfig reducedMotion="user"><App /></MotionConfig>)

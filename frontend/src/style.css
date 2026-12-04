@@ -1,3 +1,19 @@
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: #193c30;
+  --color-line: var(--line);
+  --color-soft-line: var(--soft-line);
+  --color-tint: var(--tint);
+  --color-danger: var(--danger);
+}
+
 :root {
   font: 16px/1.45 system-ui, sans-serif;
   color-scheme: light;
@@ -13,41 +29,25 @@
   --gap: .75rem;
   color: var(--text);
   background: var(--background);
+  -webkit-font-smoothing: antialiased;
 }
 
 * { box-sizing: border-box; }
 body { margin: 0; }
 main {
-  display: flex;
-  flex-direction: column;
-  max-width: 34rem;
-  min-height: 100dvh;
-  margin: auto;
+  @apply mx-auto flex min-h-dvh max-w-[34rem] flex-col;
   padding: max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) max(1rem,env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left));
 }
 header, .summary, .month, .venue-switch {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--gap);
+  @apply flex items-center justify-between gap-3;
 }
 header small, small.muted, .muted { color: var(--muted); }
-h1 { margin: 1rem 0 1.125rem; font-size: clamp(1.5rem,5.9vw,2rem); line-height: 1.13; letter-spacing: -.025em; }
+h1 { @apply font-bold; margin: 1rem 0 1.125rem; font-size: clamp(1.5rem,5.9vw,2rem); line-height: 1.13; letter-spacing: -.025em; }
 h2 { margin: 0; font-size: 1.2rem; }
 p { margin: 0 0 .75rem; }
-button, .dial-link {
-  min-height: 44px;
-  min-width: 0;
-  padding: .6rem .8rem;
-  border: 1px solid var(--line);
-  border-radius: .7rem;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-button:disabled { opacity: .65; cursor: wait; }
+button, input, select, textarea { font-family: inherit; }
+button, .dial-link { cursor: pointer; }
+button:disabled { cursor: wait; }
 :is(button,a,input,select,textarea,summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -63,8 +63,8 @@ button:disabled { opacity: .65; cursor: wait; }
 .screen-header { justify-content: flex-start; margin-bottom: 1rem; }
 .screen-header h1 { flex: 1; margin: 0; }
 .screen-header .icon-button { background: transparent; border-color: transparent; }
-.venues, .stack { display: grid; gap: var(--gap); }
-.venue { display: block; width: 100%; padding: 0; text-align: left; overflow: hidden; border-radius: 1rem; }
+.venues, .stack { @apply grid gap-3; }
+.venue { @apply block w-full overflow-hidden rounded-2xl p-0 text-left shadow-sm; }
 .venue-photo {
   display: block;
   aspect-ratio: 2.15;
@@ -85,7 +85,7 @@ button:disabled { opacity: .65; cursor: wait; }
   line-height: 1.2;
 }
 .venue-caption small, .calendar-summary small { display: block; font-size: .9rem; font-weight: 400; color: var(--muted); margin-top: .25rem; }
-.panel { background: var(--surface); padding: 1rem; border: 1px solid var(--soft-line); border-radius: .85rem; margin: 0 0 var(--gap); }
+.panel { @apply mb-3 rounded-2xl border border-soft-line bg-surface p-4; }
 .stack .panel { margin: 0; }
 .calendar-panel, .calendar-summary { border-color: var(--line); }
 .calendar-panel { padding: .55rem; }
@@ -93,12 +93,9 @@ button:disabled { opacity: .65; cursor: wait; }
 .month strong { text-transform: capitalize; }
 .month button { border-color: transparent; }
 .calendar {
-  display: grid;
-  grid-template-columns: repeat(7,minmax(0,1fr));
-  gap: .25rem;
-  text-align: center;
+  @apply grid grid-cols-7 gap-1 text-center;
 }
-.calendar button { border: 0; padding: .2rem .05rem; font-size: .96rem; font-variant-numeric: tabular-nums; }
+.calendar button { display: block; border: 0; padding: .2rem .05rem; font-size: .96rem; font-variant-numeric: tabular-nums; }
 .calendar button small { display: block; color: inherit; font-size: .65rem; line-height: 1.2; }
 .weekday { color: var(--muted); font-size: .8rem; padding: .3rem 0; }
 .calendar [data-load="low"], .calendar-legend [data-load="low"] { background: #e4efd7; }
@@ -149,12 +146,10 @@ button:disabled { opacity: .65; cursor: wait; }
   position: relative;
   touch-action: pan-y;
   user-select: none;
-  background: var(--surface);
+  @apply bg-surface;
   border-radius: .8rem;
   padding: .8rem;
-  transition: transform 170ms ease-out;
 }
-.booking-row[data-dragging="true"] { transition: none; }
 .booking-details {
   display: grid;
   grid-template-columns: auto minmax(0,1fr);
@@ -186,19 +181,8 @@ button:disabled { opacity: .65; cursor: wait; }
 .guest-panel { background: var(--tint); }
 .error, .danger { color: var(--danger); border-color: var(--danger); }
 .error { border-inline-start: .2rem solid var(--danger); padding-inline-start: .65rem; }
-input, select, textarea {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: .55rem .7rem;
-  border: 1px solid var(--line);
-  border-radius: .7rem;
-  font: inherit;
-  color: var(--text);
-  background: var(--surface);
-}
 input::placeholder { color: var(--muted); }
-label { display: grid; gap: .3rem; min-width: 0; font-weight: 550; }
+label { @apply grid min-w-0 gap-1; font-weight: 550; }
 .edit-form { grid-template-columns: minmax(0,1fr); }
 .native-picker { position: relative; display: block; min-inline-size: 0; overflow: hidden; border-radius: .7rem; }
 .native-picker > span {
@@ -219,7 +203,7 @@ label { display: grid; gap: .3rem; min-width: 0; font-weight: 550; }
 textarea { min-height: 4.5rem; resize: vertical; }
 summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650; }
 .settings-form { margin-bottom: var(--gap); }
-.settings-form summary small { margin-inline-start: .35rem; color: var(--muted); font-weight: 400; }
+.settings-form .disclosure-trigger small { margin-inline-start: .35rem; color: var(--muted); font-weight: 400; }
 .venue-switch { margin-bottom: var(--gap); flex-wrap: wrap; }
 .venue-switch > button, .venue-switch > label { flex: 1; }
 .check { display: flex; align-items: center; gap: .65rem; }
@@ -244,7 +228,7 @@ summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650;
 .staff-list { padding: 0; }
 .staff-list li { margin-bottom: .5rem; }
 .staff-list small { display: block; color: var(--muted); }
-.staff-entry { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.staff-entry { display: block; flex: 1; padding-block: .5rem; text-align: left; overflow-wrap: anywhere; }
 .staff-entry[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
 .history-list { list-style: none; display: grid; gap: var(--gap); padding: 0; margin: 0; }
 .history-list li { padding: .8rem; border: 1px solid var(--soft-line); border-radius: .7rem; }
@@ -273,7 +257,6 @@ summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650;
   color: var(--text);
 }
 .sheet::before { content: ''; display: block; width: 2rem; height: .25rem; border-radius: 1rem; background: var(--line); margin: 0 auto .5rem; }
-.sheet::backdrop { background: #202a2555; }
 .sheet .status { display: flex; width: 100%; justify-content: flex-start; margin-top: .55rem; }
 .sheet .status[aria-pressed="true"] { outline: 2px solid var(--accent); }
 .call-sheet > :is(input, a, button, small) { width: 100%; margin-top: .65rem; }
@@ -285,4 +268,3 @@ summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650;
   .booking-row { padding-inline: .6rem; }
   .booking-actions button { font-size: .8rem; }
 }
-@media (prefers-reduced-motion: reduce) { .booking-row { transition: none; } }

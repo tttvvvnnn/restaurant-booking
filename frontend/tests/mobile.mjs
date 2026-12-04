@@ -12,7 +12,7 @@ const booking = {
 
 async function checkLayout(page, label) {
   const problems = await page.evaluate(() => {
-    const target = document.querySelector('dialog[open]') ?? document.querySelector('main')
+    const target = document.querySelector('[data-slot="sheet-content"][data-state="open"]') ?? document.querySelector('main')
     if (!target) return ['missing app surface']
     const buttons = [...target.querySelectorAll('button:not([aria-hidden="true"]), a.dial-link')]
     const undersized = buttons.filter((button) => {
@@ -40,7 +40,10 @@ async function checkLayout(page, label) {
 
 try {
   for (const width of [320, 375, 390, 430]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true })
+    const page = await browser.newPage({
+      viewport: { width, height: 844 }, isMobile: true, hasTouch: true,
+      reducedMotion: width === 320 ? 'reduce' : 'no-preference',
+    })
     await page.route('https://telegram.org/js/telegram-web-app.js', (route) => route.fulfill({
       contentType: 'application/javascript',
       body: `window.Telegram = { WebApp: { initData: '', platform: 'ios',
@@ -90,6 +93,7 @@ try {
     await page.getByRole('button', { name: 'Очистить поиск' }).click()
     await call.waitFor()
     await call.click()
+    await page.getByRole('dialog', { name: 'Позвонить' }).waitFor()
     await checkLayout(page, `${width} · call sheet`)
     assert.equal(await page.getByRole('link', { name: 'Позвонить' }).getAttribute('href'), 'tel:+70000000001')
     await page.getByRole('link', { name: 'Открыть в браузере' }).click()
@@ -132,6 +136,7 @@ try {
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: 'Настройки' }).click()
+    assert.equal(await page.getByRole('tab', { name: 'Пицца Паста Гриль' }).getAttribute('aria-selected'), 'true')
     await page.getByRole('button', { name: 'Сохранить' }).waitFor()
     const digest = page.getByLabel('Время сводки', { exact: true })
     const digestBounds = await digest.evaluate((input) => {
