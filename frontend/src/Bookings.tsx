@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { CalendarDays as CalendarIcon, ChevronLeft, ChevronRight, Pencil as EditIcon, Phone as PhoneIcon, Search as SearchIcon, Settings as SettingsIcon, X as CloseIcon } from 'lucide-react'
+import { CalendarDays as CalendarIcon, ChevronLeft, ChevronRight, Pencil as EditIcon, Phone as PhoneIcon, Search as SearchIcon, Settings as SettingsIcon, TriangleAlert, X as CloseIcon } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { Venue } from './api'
-import { venueApi, type Booking, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
+import { venueApi, type Booking, type Closure, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
+import { ClosureEditor, formatClosure, offsetDay } from './ClosureEditor'
 import { browserDialTarget, dialTarget, displayPhone, loadLevel, revealDistance, swipeOffset, swipeResult } from './bookingActions'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -25,6 +26,32 @@ const dateLabel = (value: string) => new Date(value + 'T12:00:00Z')
 const dayKey = (date: Date) => date.toISOString().slice(0, 10)
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+
+function closuresOnDay(closures: Closure[], day: string) {
+  return closures.filter((item) => item.starts_at.slice(0, 10) <= day && item.ends_at.slice(0, 16) > day + 'T00:00')
+}
+
+function fullyClosed(closures: Closure[], day: string) {
+  let end = day + 'T00:00'
+  for (const item of closures) {
+    const starts = item.starts_at.slice(0, 16)
+    const ends = item.ends_at.slice(0, 16)
+    if (starts > end) break
+    if (ends > end) end = ends
+  }
+  return end >= offsetDay(day, 1) + 'T00:00'
+}
+
+function closureWarning(entry: Booking, closures: Closure[]) {
+  if (!['new', 'confirmed', 'arrived'].includes(entry.status)) return undefined
+  const starts = entry.date + 'T' + clock(entry.time)
+  if (closures.some((item) => item.starts_at.slice(0, 16) <= starts && starts < item.ends_at.slice(0, 16))) return 0
+  for (const item of closures) {
+    const minutes = (Date.parse(item.starts_at.slice(0, 16) + 'Z') - Date.parse(starts + 'Z')) / 60000
+    if (minutes > 0 && minutes <= 60) return minutes
+  }
+  return undefined
+}
 
 export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venue: Venue) => void }) {
   const [counts, setCounts] = useState<Record<string, Pick<DayLoad, 'reservations' | 'guests'>>>({})
@@ -64,11 +91,14 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
   onBack: () => void
 }) {
   const api = useMemo(() => venueApi(venue.id), [venue.id])
-  const [screen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings'>('calendar')
+  const [screen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure'>('calendar')
   const [day, setDay] = useState(today)
   const [month, setMonth] = useState(day.slice(0, 7))
   const [loads, setLoads] = useState<DayLoad[]>([])
   const [entries, setEntries] = useState<Booking[]>([])
+  const [closureData, setClosureData] = useState<{ month: string; items: Closure[] }>()
+  const [closureError, setClosureError] = useState('')
+  const [editingClosure, setEditingClosure] = useState<Closure>()
   const [booking, setBooking] = useState<Booking>()
   const [search, setSearch] = useState('')
   const [searchPhone, setSearchPhone] = useState('')
@@ -110,6 +140,15 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
     return () => { active = false }
   }, [api, screen, month, day, search, refresh])
 
+  useEffect(() => {
+    if (screen !== 'calendar' && screen !== 'day') return
+    let active = true
+    api.closures(month).then((items) => {
+      if (active) { setClosureData({ month, items }); setClosureError('') }
+    }, () => { if (active) setClosureError('Не удалось загрузить закрытия бронирования.') })
+    return () => { active = false }
+  }, [api, month, screen, refresh])
+
   function navigate(target: typeof screen) {
     setError('')
     setLoading(target === 'calendar' || target === 'day')
@@ -124,6 +163,11 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
     setLoading(true)
     setMonth(next.slice(0, 7))
     setDay(next)
+  }
+
+  function editClosure(item?: Closure) {
+    setEditingClosure(item)
+    navigate('closure')
   }
 
   function saveSearch(event: FormEvent) {
@@ -167,6 +211,9 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
   const days = new Date(Date.UTC(year, index, 0)).getUTCDate()
   const currentLoad = loads.find((load) => load.date === day)
   const active = entries.filter((entry) => ['new', 'confirmed', 'arrived'].includes(entry.status))
+  const closures = closureData?.month === month ? closureData.items : []
+  const dayClosures = closuresOnDay(closures, day)
+  const dayClosed = fullyClosed(dayClosures, day)
 
   return <>
     <header className="screen-header">
@@ -175,11 +222,13 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         else navigate(screen === 'form' ? 'day' : 'calendar')
       }}><ChevronLeft aria-hidden="true" /></Button>
       <h1>{screen === 'calendar' ? venue.name : screen === 'day' ? (search ? 'Поиск броней' : `Брони на ${dateLabel(day)}`)
-        : screen === 'settings' ? 'Настройки' : booking ? 'Бронь' : 'Новая бронь'}</h1>
+        : screen === 'settings' ? 'Настройки' : screen === 'closure'
+          ? (editingClosure ? 'Изменить закрытие' : 'Закрыть бронирование') : booking ? 'Бронь' : 'Новая бронь'}</h1>
       {admin && screen === 'calendar' && <Button className="icon-button" aria-label="Настройки"
         onClick={() => navigate('settings')}><SettingsIcon aria-hidden="true" /></Button>}
     </header>
     {error && <p className="error" role="alert">{error}</p>}
+    {closureError && (screen === 'calendar' || screen === 'day') && <p className="error" role="alert">{closureError}</p>}
     {screen === 'calendar' && <>
       <div className="calendar-panel panel">
       <div className="month"><Button variant="ghost" className="icon-button" aria-label="Предыдущий месяц" onClick={() => changeMonth(-1)}>
@@ -195,11 +244,15 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         {Array.from({ length: days }, (_, i) => {
           const date = month + '-' + String(i + 1).padStart(2, '0')
           const load = loads.find((item) => item.date === date)
+          const events = closuresOnDay(closures, date)
+          const closureLabel = events.length ? (fullyClosed(events, date) ? 'Закрыто' : 'Событие') : ''
           return <Button key={date} data-load={loadLevel(load?.reservations ?? 0)}
+            data-closure={closureLabel || undefined}
             aria-pressed={date === day} aria-current={date === today() ? 'date' : undefined}
-            aria-label={`${dateLabel(date)}, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}`}
+            aria-label={`${dateLabel(date)}, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}${closureLabel ? ', ' + closureLabel : ''}`}
             onClick={() => setDay(date)}>{i + 1}
             {load && <small>{load.reservations}/{load.guests}</small>}
+            {closureLabel && <small className="closure-calendar-label">{closureLabel}</small>}
           </Button>
         })}
       </div>
@@ -210,10 +263,22 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
       </div>
       <div className="panel stack calendar-summary"><div><strong>{dateLabel(day)}</strong>
         <small>{loading ? 'Загрузка…' : `Броней: ${currentLoad?.reservations ?? 0} · Гостей: ${currentLoad?.guests ?? 0}`}</small></div>
+        {dayClosures.map((item) => <div key={item.id} className="closure-summary">
+          <strong>{dayClosed ? 'Закрыто' : 'Мероприятие'} · {formatClosure(item, day)}</strong>
+          <small>{item.title}</small>
+          {admin && <Button variant="ghost" onClick={() => editClosure(item)}>Изменить закрытие</Button>}
+        </div>)}
         <Button variant="primary" className="primary" onClick={() => { setSearch(''); setSearchPhone(''); navigate('day') }}>
           Открыть список</Button></div>
+      {admin && <Button variant="outline" onClick={() => editClosure()}>Закрыть бронирование</Button>}
     </>}
     {screen === 'day' && <>
+      {!search && dayClosures.map((item) => <section key={item.id} className="panel stack closure-banner">
+        <h2>{item.title}</h2><span>{formatClosure(item, day)}</span>
+        {item.comment && <span>{item.comment}</span>}
+        <small>Обычные брони закрыты</small>
+        {admin && <Button variant="outline" onClick={() => editClosure(item)}>Изменить закрытие</Button>}
+      </section>)}
       {!loading && !search && <p className="muted day-count">Броней: {active.length} · Гостей: {active.reduce((count, item) => count + item.count, 0)}</p>}
       <form className="phone-search" onSubmit={saveSearch}>
         <div className="search-field">
@@ -229,13 +294,14 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
       {search && !loading && !error && <p role="status"><strong>Найдено: {entries.length}</strong></p>}
       {loading ? <p role="status">Загружаем брони…</p> : entries.length ? entries.map((entry) =>
         <BookingRow key={entry.id} entry={entry} showDate={Boolean(search)}
+          overlap={search ? undefined : closureWarning(entry, closures)}
           revealed={revealedId === entry.id}
           reveal={(value) => setRevealedId(value ? entry.id : undefined)}
           onOpen={() => { setBooking(entry); navigate('form') }}
           onCall={() => { setRevealedId(undefined); setCallFor(entry.phone) }}
           onStatus={() => { setRevealedId(undefined); setStatusFor(entry) }}
         />) : !error && <p className="muted">{search ? 'Совпадений нет' : 'Броней нет'}</p>}
-      <div className="bottom-action"><Button variant="primary" className="primary" onClick={() => { setBooking(undefined); navigate('form') }}>
+      <div className="bottom-action"><Button variant="primary" className="primary" disabled={dayClosed} onClick={() => { setBooking(undefined); navigate('form') }}>
         Новая бронь</Button></div>
     </>}
     {screen === 'form' && <BookingForm key={booking?.id ?? 'new'} api={api} venue={venue}
@@ -245,14 +311,16 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         setDay(date); setMonth(date.slice(0, 7)); setSearch(''); setSearchPhone(''); navigate('day')
       }} />}
     {screen === 'settings' && admin && <Administration venue={venue} venues={venues} version={version} />}
+    {screen === 'closure' && admin && <ClosureEditor key={editingClosure?.id ?? 'new'} api={api} day={day}
+      initial={editingClosure} done={() => navigate('calendar')} onReopened={() => reload((value) => value + 1)} />}
     {statusFor && <StatusSheet entry={statusFor} pending={pending}
       onClose={() => setStatusFor(undefined)} onSelect={saveStatus} />}
     {callFor && <CallSheet key={callFor} phone={callFor} onClose={() => setCallFor(undefined)} />}
   </>
 }
 
-function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatus }: {
-  entry: Booking; showDate: boolean; revealed: boolean; reveal: (value: boolean) => void
+function BookingRow({ entry, showDate, overlap, revealed, reveal, onOpen, onCall, onStatus }: {
+  entry: Booking; showDate: boolean; overlap?: number; revealed: boolean; reveal: (value: boolean) => void
   onOpen: () => void; onCall: () => void; onStatus: () => void
 }) {
   const row = useRef<HTMLElement>(null)
@@ -332,6 +400,11 @@ function BookingRow({ entry, showDate, revealed, reveal, onOpen, onCall, onStatu
         <strong className="booking-time">{clock(entry.time)}</strong>
         <span><strong>{entry.name}</strong><small>Гостей: {entry.count}</small></span>
       </Button>
+      {overlap === 0 && <p className="closure-direct">Бронь в закрытом интервале</p>}
+      {overlap !== undefined && overlap > 0 && <div className="closure-warning">
+        <strong><TriangleAlert size={16} aria-hidden="true" />Возможное пересечение</strong>
+        <small>До мероприятия от времени брони {overlap} мин</small>
+      </div>}
       <div className="booking-actions">
         <Button variant="outline" className="call-button" onClick={onCall}><PhoneIcon aria-hidden="true" />Позвонить</Button>
         <Badge asChild className={`status ${entry.status}`}>

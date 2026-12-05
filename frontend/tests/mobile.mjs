@@ -9,6 +9,10 @@ const booking = {
   id: 'sample-booking', date, time: '18:30', phone: '+70000000001',
   name: 'Анна Волкова', count: 4, comment: '', status: 'confirmed', version: 1,
 }
+const closure = {
+  id: 'sample-closure', version: 1, starts_at: date + 'T19:00:00', ends_at: date + 'T21:00:00',
+  title: 'Частное мероприятие', comment: '', all_day: false,
+}
 
 async function checkLayout(page, label) {
   const problems = await page.evaluate(() => {
@@ -58,6 +62,8 @@ try {
         return route.fulfill({ json: settings })
       }
       const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
+        : pathname.endsWith('/closures/preview') ? [{ ...booking, minutes_before: 30 }]
+        : pathname.endsWith('/closures') ? [closure]
         : pathname.endsWith('/reservations/search') ? (
           route.request().postDataJSON().phone === '0001' ? [booking] : []
         )
@@ -90,10 +96,21 @@ try {
     await page.getByRole('button', { name: 'Открыть список' }).waitFor()
     await page.locator('.calendar button[data-load="low"]').waitFor()
     assert.equal(await page.locator('.calendar button[aria-pressed="true"]').getAttribute('data-load'), 'low')
+    await page.locator('.calendar button[data-closure="Событие"]').waitFor()
     await checkLayout(page, `${width} · calendar`)
+    if (width === 320) {
+      await page.getByRole('button', { name: 'Закрыть бронирование' }).click()
+      await page.getByLabel('Название мероприятия').fill('Вечернее мероприятие')
+      await page.getByRole('button', { name: 'Проверить брони' }).click()
+      await page.getByText('Возможное пересечение', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Подтвердить закрытие' }).waitFor()
+      await checkLayout(page, `${width} · closure form and preview`)
+      await page.getByRole('button', { name: 'Назад' }).click()
+    }
     await page.getByRole('button', { name: 'Открыть список' }).click()
     const call = page.getByRole('button', { name: 'Позвонить' })
     await call.waitFor()
+    await page.getByText('Возможное пересечение', { exact: true }).waitFor()
     await checkLayout(page, `${width} · day list`)
     await page.getByRole('textbox', { name: 'Поиск по телефону' }).fill('0001')
     await page.getByRole('button', { name: 'Найти' }).click()

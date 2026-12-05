@@ -13,12 +13,14 @@ from app.access import SESSION_NAME, SESSION_SECONDS, Employee, serializer, staf
 from app.admin import router as admin_router
 from app.booking import router as booking_router
 from app.booking_models import VenueRecord
+from app.closures import router as closure_router
 from app.db import engine
 from app.staff_profiles import record_profile
 
 app = FastAPI(title="Restaurant Booking")
 app.include_router(booking_router)
 app.include_router(admin_router)
+app.include_router(closure_router)
 
 
 class TelegramLogin(BaseModel):

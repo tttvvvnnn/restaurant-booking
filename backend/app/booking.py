@@ -11,7 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import Employee
-from app.booking_models import AuditEvent, GuestProfile, NotificationJob, Reservation, VenueRecord
+from app.booking_models import (
+    AuditEvent, BookingClosure, GuestProfile, NotificationJob, Reservation, VenueRecord,
+)
 from app.db import Staff, engine
 
 router = APIRouter(prefix="/api/v1/venues/{venue_id}")
@@ -105,6 +107,14 @@ def utc_boundary(venue: VenueRecord, day: date) -> datetime:
     return datetime.combine(day, time(), ZoneInfo(venue.timezone)).astimezone(UTC)
 
 
+def closures_between(session: Session, venue_id: str, start: datetime,
+                     end: datetime) -> list[BookingClosure]:
+    return list(session.scalars(select(BookingClosure).where(
+        BookingClosure.venue_id == venue_id, BookingClosure.active.is_(True),
+        BookingClosure.starts_at < end, BookingClosure.ends_at > start,
+    ).order_by(BookingClosure.starts_at)))
+
+
 def day_entries(session: Session, venue: VenueRecord, day: date) -> list[Reservation]:
     return list(session.scalars(select(Reservation).where(
         Reservation.venue_id == venue.id,
@@ -152,7 +162,9 @@ def slots(venue: VenueRecord, day: date) -> list[str]:
     return sorted(available)
 
 
-def apply_fields(venue: VenueRecord, booking: Reservation, data: BookingFields) -> None:
+def apply_fields(
+    session: Session, venue: VenueRecord, booking: Reservation, data: BookingFields,
+) -> None:
     name = data.name.strip()
     if not name:
         raise HTTPException(422, "Введите ФИО гостя")
@@ -162,6 +174,11 @@ def apply_fields(venue: VenueRecord, booking: Reservation, data: BookingFields) 
     previous = getattr(booking, "starts_at", None)
     if start != previous and data.time.strftime("%H:%M") not in slots(venue, data.date):
         raise HTTPException(422, "Выберите время в пределах графика заведения")
+    if start != previous and session.scalar(select(BookingClosure.id).where(
+        BookingClosure.venue_id == venue.id, BookingClosure.active.is_(True),
+        BookingClosure.starts_at <= start, BookingClosure.ends_at > start,
+    ).limit(1)) is not None:
+        raise HTTPException(409, "Бронирование закрыто на это время. Выберите другое время.")
     booking.starts_at = start
     booking.name = name
     booking.phone = phone_number(data.phone)
@@ -257,7 +274,17 @@ def daily(venue_id: str, day: Annotated[date, Query(alias="date")], actor: Emplo
 def available_slots(venue_id: str, day: Annotated[date, Query(alias="date")],
                     actor: Employee) -> list[str]:
     with Session(engine) as session:
-        return slots(venue_in(session, venue_id), day)
+        venue = venue_in(session, venue_id)
+        closures = closures_between(
+            session, venue.id, utc_boundary(venue, day), utc_boundary(venue, day + timedelta(days=1)),
+        )
+        zone = ZoneInfo(venue.timezone)
+        available = []
+        for value in slots(venue, day):
+            start = datetime.combine(day, time.fromisoformat(value), zone).astimezone(UTC)
+            if not any(item.starts_at <= start < item.ends_at for item in closures):
+                available.append(value)
+        return available
 
 
 @router.post("/reservations/search")
@@ -304,7 +331,7 @@ def create(venue_id: str, data: NewBooking, actor: Employee) -> BookingEntry:
             id=data.id, venue_id=venue_id, status="new", created_by=actor,
             created_at=datetime.now(UTC), version=1, schedule_version=1, deleted=False,
         )
-        apply_fields(venue, booking, data)
+        apply_fields(session, venue, booking, data)
         session.add(booking)
         session.flush()
         entry = serialize(venue, booking)
@@ -328,7 +355,7 @@ def update_booking(
         raise HTTPException(409, "Бронь уже изменилась. Откройте её заново")
     before = serialize(venue, booking)
     if data.fields is not None:
-        apply_fields(venue, booking, data.fields)
+        apply_fields(session, venue, booking, data.fields)
     if data.status is not None:
         booking.status = data.status
     if (before.date, before.time) != (local_start(venue, booking).date(),

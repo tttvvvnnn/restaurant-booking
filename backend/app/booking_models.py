@@ -61,6 +61,32 @@ class GuestProfile(Base):
     name: Mapped[str] = mapped_column(String(160))
 
 
+class BookingClosure(Base):
+    __tablename__ = "booking_closures"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    venue_id: Mapped[str] = mapped_column(ForeignKey("venues.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    title: Mapped[str] = mapped_column(String(160))
+    comment: Mapped[str] = mapped_column(Text)
+    all_day: Mapped[bool]
+    version: Mapped[int]
+    active: Mapped[bool]
+
+
+class ClosureAudit(Base):
+    __tablename__ = "closure_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    closure_id: Mapped[UUID] = mapped_column(ForeignKey("booking_closures.id"))
+    actor: Mapped[int] = mapped_column(ForeignKey("staff.telegram_id"))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    action: Mapped[str] = mapped_column(String(12))
+    before: Mapped[dict[str, object]] = mapped_column(JSON)
+    after: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
 class NotificationJob(Base):
     __tablename__ = "notification_jobs"
 

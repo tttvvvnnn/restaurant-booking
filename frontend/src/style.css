@@ -108,6 +108,25 @@ button:disabled { cursor: wait; }
 .calendar-legend li { display: flex; align-items: center; gap: .35rem; font-size: .8rem; }
 .calendar-legend span { width: .9rem; height: .75rem; border-radius: .2rem; }
 .calendar-summary strong { font-size: 1.35rem; }
+.calendar button[data-closure] { outline: 1px solid #bd8634; outline-offset: -2px; }
+.calendar button[data-closure]:not([data-load]) { background: #fff1d2; color: #70460d; }
+.calendar button .closure-calendar-label { font-size: .55rem; overflow-wrap: anywhere; }
+.closure-summary strong { font-size: .95rem; color: #70460d; }
+.closure-banner { background: var(--tint); overflow-wrap: anywhere; }
+.closure-banner small { color: var(--muted); }
+.closure-direct { color: #70460d; font-weight: 650; margin: .55rem 0 0; }
+.closure-warning { background: #fff1d2; color: #70460d; border: 1px solid #d9af66; border-radius: .65rem; padding: .65rem .75rem; margin-top: .5rem; }
+.closure-warning strong { display: flex; gap: .4rem; align-items: center; }
+.closure-warning svg { flex: none; }
+.closure-editor h3 { margin: 0 0 .4rem; font-size: 1rem; }
+.closure-editor ul { margin: 0; padding-inline-start: 1.15rem; overflow-wrap: anywhere; }
+.closure-editor .closure-warning ul { margin-top: .4rem; }
+.closure-editor textarea { min-height: 44px; }
+.closure-mode, .closure-boundaries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+.closure-mode { background: var(--background); border-radius: .65rem; padding: .25rem; }
+.closure-mode button { background: transparent; border-color: transparent; }
+.closure-mode button[aria-pressed="true"] { background: var(--tint); color: var(--accent); }
+.closure-boundaries input { min-width: 0; width: 100%; }
 .day-count { font-size: .94rem; }
 .phone-search {
   display: grid;

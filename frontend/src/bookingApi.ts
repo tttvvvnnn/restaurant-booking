@@ -9,6 +9,9 @@ export type Guest = Models['GuestHistory']
 export type History = Models['HistoryEntry']
 export type Settings = Models['Settings']
 export type Staff = Models['Person']
+export type Closure = Models['ClosureEntry']
+export type ClosureFields = Models['ClosureFields']
+export type ClosureConflict = Models['ClosureConflict']
 
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch('/api/v1' + path, {
@@ -46,6 +49,14 @@ export function venueApi(id: string) {
     ),
     settings: () => call<Settings>(base + '/settings'),
     saveSettings: (settings: Settings) => call<Settings>(base + '/settings', 'PATCH', settings),
+    closures: (month: string) => call<Closure[]>(base + '/closures?month=' + month),
+    previewClosure: (fields: ClosureFields) => call<ClosureConflict[]>(base + '/closures/preview', 'POST', fields),
+    saveClosure: (fields: ClosureFields, acknowledged: string[], item?: Closure) => call<Closure>(
+      base + '/closures' + (item ? '/' + item.id : ''), item ? 'PATCH' : 'POST',
+      { ...fields, acknowledged, ...(item && { version: item.version }) },
+    ),
+    reopen: (item: Closure) => call<void>(base + '/closures/' + item.id + '?version=' + item.version, 'DELETE'),
+    closureHistory: (id: string) => call<History[]>(base + '/closures/' + id + '/history'),
   }
 }
 
