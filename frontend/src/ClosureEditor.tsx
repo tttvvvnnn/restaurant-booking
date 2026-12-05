@@ -29,6 +29,14 @@ export function formatClosure(item: Closure, day: string) {
   return `${from}–${to}`
 }
 
+function displayBoundary(day: string, time: string, allDay: boolean) {
+  if (!day) return 'Выберите дату'
+  const label = new Date(day + 'T12:00:00Z').toLocaleDateString('ru-RU', {
+    day: 'numeric', month: 'short', timeZone: 'UTC',
+  })
+  return allDay ? label : `${label} · ${time || '—'}`
+}
+
 export function ClosureEditor({ api, day, initial, done, onReopened }: {
   api: ReturnType<typeof venueApi>; day: string; initial?: Closure
   done: () => void; onReopened: () => void
@@ -118,17 +126,27 @@ export function ClosureEditor({ api, day, initial, done, onReopened }: {
         <Button type="button" aria-pressed={allDay} disabled={pending} onClick={() => mode(true)}>Весь день</Button>
       </div>
       <div className="closure-boundaries">
-        <div className="stack"><label>Начало<Input type="date" required value={startDate} disabled={pending}
-          onChange={(event) => {
-            setStartDate(event.target.value)
-            if (event.target.value > endDate) setEndDate(event.target.value)
-          }} /></label>
-        {!allDay && <label>Время начала<Input type="time" required value={startTime} disabled={pending}
-          onChange={(event) => setStartTime(event.target.value)} /></label>}</div>
-        <div className="stack"><label>Окончание<Input type="date" required min={startDate} value={endDate}
-          disabled={pending} onChange={(event) => setEndDate(event.target.value)} /></label>
-        {!allDay && <label>Время окончания<Input type="time" required value={endTime} disabled={pending}
-          onChange={(event) => setEndTime(event.target.value)} /></label>}</div>
+        <label><span id="closure-start-label">Начало</span><span className="native-picker">
+          <span aria-hidden="true">{displayBoundary(startDate, startTime, allDay)}</span>
+          <Input type={allDay ? 'date' : 'datetime-local'} aria-labelledby="closure-start-label" required
+            value={allDay ? startDate : (startDate && startTime ? `${startDate}T${startTime}` : '')}
+            disabled={pending} onChange={(event) => {
+              const date = event.target.value.slice(0, 10)
+              setStartDate(date)
+              if (!allDay) setStartTime(event.target.value.slice(11, 16))
+              if (date > endDate) setEndDate(date)
+            }} />
+        </span></label>
+        <label><span id="closure-end-label">Окончание</span><span className="native-picker">
+          <span aria-hidden="true">{displayBoundary(endDate, endTime, allDay)}</span>
+          <Input type={allDay ? 'date' : 'datetime-local'} aria-labelledby="closure-end-label" required
+            min={allDay ? startDate : (startDate && startTime ? `${startDate}T${startTime}` : undefined)}
+            value={allDay ? endDate : (endDate && endTime ? `${endDate}T${endTime}` : '')}
+            disabled={pending} onChange={(event) => {
+              setEndDate(event.target.value.slice(0, 10))
+              if (!allDay) setEndTime(event.target.value.slice(11, 16))
+            }} />
+        </span></label>
       </div>
       <label>Комментарий (необязательно)<Textarea value={comment} maxLength={2000} disabled={pending}
         onChange={(event) => setComment(event.target.value)} /></label>
