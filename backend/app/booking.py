@@ -12,7 +12,12 @@ from sqlalchemy.orm import Session
 
 from app.access import Employee
 from app.booking_models import (
-    AuditEvent, BookingClosure, GuestProfile, NotificationJob, Reservation, VenueRecord,
+    AuditEvent,
+    BookingClosure,
+    GuestProfile,
+    NotificationJob,
+    Reservation,
+    VenueRecord,
 )
 from app.db import Staff, engine
 
