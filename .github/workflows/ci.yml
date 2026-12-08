@@ -59,6 +59,8 @@ jobs:
           npm run build
       - name: Check mobile layouts and actions in Chromium
         working-directory: frontend
+        env:
+          SESSION_SECRET: synthetic-browser-test-secret
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install chromium
@@ -68,6 +70,18 @@ jobs:
           curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4173/ > /dev/null
           node tests/mobile.mjs
           node tests/booking-conflict.mjs
+          cd ../backend
+          for staff in 88001 88002; do
+            OWNER_TELEGRAM_ID="$staff" uv run --locked python -m app.bootstrap
+          done
+          export TEST_SESSION_A=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88001))')
+          export TEST_SESSION_B=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88002))')
+          uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8417 &
+          api=$!
+          cd ../frontend
+          trap 'kill "$api" "$server" 2>/dev/null || true' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8417/api/health/ready
+          node tests/booking-conflict-postgres.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: api-contract

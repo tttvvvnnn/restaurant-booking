@@ -13,7 +13,8 @@ const folder = process.env.CONFLICT_SCREENSHOTS
 
 async function run(width) {
   let booking = { ...base }, readFails = false, writes = 0, reads = 0, reject = 0
-  const page = await browser.newPage({ viewport: { width, height: 740 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ viewport: { width, height: 740 }, reducedMotion: 'reduce' })
+  const page = await context.newPage()
   const button = name => page.getByRole('button', { name, exact: true })
   const shot = async name => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -49,7 +50,6 @@ async function run(width) {
       : url.endsWith('/lookup') ? {name:null,visits:0,comments:[],no_shows:[]} : []
     return route.fulfill({json:result})
   }
-  const context = page.context()
   await context.route('https://telegram.org/**', route => route.fulfill({body:'',contentType:'text/javascript'}))
   await context.route('**/api/v1/**', routeApi)
   try {
@@ -66,7 +66,7 @@ async function run(width) {
     assert.equal(writes,2)
     await shot('independent')
     await button('Вернуться к редактированию').click()
-    assert.equal(await page.getByLabel('Комментарий',{exact:true}).inputValue(),'Стол у окна')
+    assert.equal(await page.locator('textarea').inputValue(),'Стол у окна')
     await button('Сохранить').click()
     await page.getByText('Обе правки можно сохранить').waitFor()
     await page.keyboard.press('Escape')
@@ -104,7 +104,7 @@ async function run(width) {
     assert.equal(booking.comment,'Новая заметка')
 
     await edit(page)
-    await page.getByLabel('Комментарий',{exact:true}).fill('Локальная заметка')
+    await page.locator('textarea').fill('Локальная заметка')
     booking={...booking,count:8,version:booking.version+1}
     readFails=true
     await button('Сохранить').click()
@@ -129,6 +129,9 @@ async function run(width) {
     await shot('deleted')
     await button('К списку бронирований').click()
     assert.equal(booking,null)
+  } catch (error) {
+    console.error(await page.locator('body').ariaSnapshot())
+    throw error
   } finally { await context.close() }
 }
 try {

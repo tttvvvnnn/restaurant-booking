@@ -559,7 +559,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
     setError('')
     try {
       const result = expected ? await api.update(expected, { fields: draft }) : await api.create(requestId, draft)
-      done(result.date, true)
+      done(result.date, Boolean(expected))
     } catch (failure) {
       if (expected && failure instanceof BookingApiError && failure.status === 409 && failure.code === 'version_conflict') {
         await readLatest({ base: expected, local: draft, choices: {} })
