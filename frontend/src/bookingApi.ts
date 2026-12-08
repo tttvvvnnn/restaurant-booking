@@ -13,6 +13,12 @@ export type Closure = Models['ClosureEntry']
 export type ClosureFields = Models['ClosureFields']
 export type ClosureConflict = Models['ClosureConflict']
 
+export class BookingApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string | null) {
+    super(message)
+  }
+}
+
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch('/api/v1' + path, {
     method,
@@ -22,8 +28,9 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    if (response.status === 401) throw new Error('Сеанс истёк. Откройте приложение заново из бота.')
-    throw new Error(typeof data?.detail === 'string' ? data.detail : 'Не удалось выполнить действие.')
+    const message = response.status === 401 ? 'Сеанс истёк. Откройте приложение заново из бота.'
+      : typeof data?.detail === 'string' ? data.detail : 'Не удалось выполнить действие.'
+    throw new BookingApiError(message, response.status, response.headers.get('X-Booking-Error'))
   }
   return response.status === 204 ? undefined as T : response.json()
 }

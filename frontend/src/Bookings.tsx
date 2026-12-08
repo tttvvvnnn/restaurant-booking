@@ -6,6 +6,9 @@ import type { Venue } from './api'
 import { venueApi, type Booking, type Closure, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
 import { ClosureEditor, formatClosure, offsetDay } from './ClosureEditor'
+import { BookingConflict, type Review } from './BookingConflict'
+import { editFields, mergeFields } from './bookingMerge'
+import { BookingApiError } from './bookingApi'
 import { browserDialTarget, dialTarget, displayPhone, loadLevel, revealDistance, swipeOffset, swipeResult } from './bookingActions'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -109,6 +112,12 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
   const [pending, setPending] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refresh, reload] = useState(0)
+  const [savedNotice, setSavedNotice] = useState(false)
+  useEffect(() => {
+    if (!savedNotice) return
+    const timer = window.setTimeout(() => setSavedNotice(false), 3500)
+    return () => window.clearTimeout(timer)
+  }, [savedNotice])
 
   useEffect(() => {
     if (!initialId) return
@@ -150,6 +159,7 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
   }, [api, month, screen, refresh])
 
   function navigate(target: typeof screen) {
+    setSavedNotice(false)
     setError('')
     setLoading(target === 'calendar' || target === 'day')
     setScreen(target)
@@ -228,6 +238,7 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         onClick={() => navigate('settings')}><SettingsIcon aria-hidden="true" /></Button>}
     </header>
     {error && <p className="error" role="alert">{error}</p>}
+    {savedNotice && screen === 'day' && <p className="merge-note booking-saved" role="status">Бронь сохранена</p>}
     {closureError && (screen === 'calendar' || screen === 'day') && <p className="error" role="alert">{closureError}</p>}
     {screen === 'calendar' && <>
       <div className="calendar-panel panel">
@@ -305,10 +316,11 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         Новая бронь</Button></div>
     </>}
     {screen === 'form' && <BookingForm key={booking?.id ?? 'new'} api={api} venue={venue}
-      initial={booking} day={day} onBooking={setBooking} onStatus={setStatusFor}
+      initial={booking} day={day} onStatus={setStatusFor}
       onCall={setCallFor}
-      done={(date) => {
+      done={(date, saved) => {
         setDay(date); setMonth(date.slice(0, 7)); setSearch(''); setSearchPhone(''); navigate('day')
+        setSavedNotice(Boolean(saved))
       }} />}
     {screen === 'settings' && admin && <Administration venue={venue} venues={venues} version={version} />}
     {screen === 'closure' && admin && <ClosureEditor key={editingClosure?.id ?? 'new'} api={api} day={day}
@@ -463,14 +475,14 @@ function StatusSheet({ entry, pending, onClose, onSelect }: {
   </Sheet>
 }
 
-function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, done }: {
+function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
   api: Api; venue: Venue; initial?: Booking; day: string
-  onBooking: (booking: Booking) => void; onStatus: (booking: Booking) => void
+  onStatus: (booking: Booking) => void
   onCall: (phone: string) => void
-  done: (date: string) => void
+  done: (date: string, saved?: boolean) => void
 }) {
   const [fields, setFields] = useState<Fields>(initial
-    ? { ...initial, time: clock(initial.time) }
+    ? editFields(initial)
     : { date: day, time: '', phone: '+7', name: '', count: 2, comment: '' })
   const [slots, setSlots] = useState<string[]>([])
   const [guest, setGuest] = useState<Guest>()
@@ -478,6 +490,9 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(!initial)
+  const [base, setBase] = useState(initial)
+  const [review, setReview] = useState<Review>()
+  const saving = useRef(false)
   const [requestId] = useState(() => crypto.randomUUID())
   const suggested = useRef('')
   const bookingId = initial?.id
@@ -525,17 +540,59 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
     if (key === 'phone') setGuest(undefined)
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
+  async function readLatest(snapshot: Review) {
+    setReview(snapshot)
+    try {
+      const remote = await api.booking(snapshot.base.id)
+      setReview({ ...snapshot, remote, loadError: undefined })
+    } catch (failure) {
+      if (failure instanceof BookingApiError && failure.status === 404) setReview({ ...snapshot, deleted: true })
+      else setReview({ ...snapshot, loadError: failure instanceof BookingApiError ? failure.message
+        : 'Не удалось загрузить актуальную бронь. Ваши изменения сохранены в форме.' })
+    }
+  }
+
+  async function save(expected: Booking | undefined, draft: Fields) {
+    if (saving.current) return
+    saving.current = true
     setPending(true)
     setError('')
     try {
-      const result = initial ? await api.update(initial, { fields }) : await api.create(requestId, fields)
-      done(result.date)
+      const result = expected ? await api.update(expected, { fields: draft }) : await api.create(requestId, draft)
+      done(result.date, true)
     } catch (failure) {
-      setError(message(failure))
-      if (initial) void api.booking(initial.id).then(onBooking, () => undefined)
-    } finally { setPending(false) }
+      if (expected && failure instanceof BookingApiError && failure.status === 409 && failure.code === 'version_conflict') {
+        await readLatest({ base: expected, local: draft, choices: {} })
+      } else if (expected && failure instanceof BookingApiError && failure.status === 404) {
+        setReview({ base: expected, local: draft, choices: {}, deleted: true })
+      } else {
+        setReview(undefined)
+        setError(failure instanceof TypeError ? 'Не удалось сохранить бронь. Проверьте соединение и повторите.' : message(failure))
+      }
+    } finally { saving.current = false; setPending(false) }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!review) void save(base, fields)
+  }
+
+  function confirmMerge() {
+    if (!review?.remote || saving.current) return
+    const result = mergeFields(review.base, review.local, review.remote, review.choices)
+    if (!result.ready) return
+    // Keep the accepted snapshot and its draft together, including on a second conflict.
+    setBase(review.remote)
+    setFields(result.merged)
+    void save(review.remote, result.merged)
+  }
+
+  async function retryRead() {
+    if (!review || saving.current) return
+    saving.current = true
+    setPending(true)
+    try { await readLatest({ ...review, loadError: undefined }) }
+    finally { saving.current = false; setPending(false) }
   }
 
   async function remove() {
@@ -557,12 +614,15 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
         onClick={() => onStatus(initial)}>{statuses[initial.status]}</Button>
       <div className="profile-actions">
         <Button className="call-button" aria-label="Позвонить" onClick={() => onCall(initial.phone)}><PhoneIcon /></Button>
-        <Button className="call-button" aria-label="Редактировать" onClick={() => setEditing(true)}><EditIcon /></Button>
+        <Button className="call-button" aria-label="Редактировать" onClick={() => {
+          setBase(initial); setFields(editFields(initial)); setEditing(true)
+        }}><EditIcon /></Button>
         <Button className="call-button danger" aria-label="Удалить" disabled={pending} onClick={remove}><CloseIcon /></Button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
     </section>}
     {editing && <form className="stack edit-form" onSubmit={submit}>
+      <fieldset className="booking-edit-fields stack" disabled={pending || Boolean(review)}>
       <label><span id="booking-date-label">Дата</span><span className="native-picker">
         <span aria-hidden="true"><CalendarIcon />{fields.date
           ? dateLabel(fields.date) + ' ' + fields.date.slice(0, 4)
@@ -598,7 +658,12 @@ function BookingForm({ api, venue, initial, day, onBooking, onStatus, onCall, do
       {error && <p className="error" role="alert">{error}</p>}
       <div className="bottom-action"><Button type="submit" variant="primary" className="primary" disabled={pending}>
         {pending ? 'Сохраняем…' : 'Сохранить'}</Button></div>
+      </fieldset>
     </form>}
+    {review && <BookingConflict review={review} pending={pending}
+      choose={(key, side) => setReview({ ...review, choices: { ...review.choices, [key]: side } })}
+      close={() => setReview(undefined)} confirm={confirmMerge} retry={retryRead}
+      leave={() => done(day)} />}
     {initial && <Disclosure className="panel" title="История изменений">
       <ul className="history-list">{history.map((event, index) => <li key={`${event.occurred_at}-${index}`}>
         <h3>{event.action === 'created' ? 'Бронь создана' : event.action === 'deleted' ? 'Бронь удалена' :

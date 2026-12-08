@@ -3,10 +3,11 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import SESSION_NAME, serializer
-from app.booking_models import GuestProfile
+from app.booking_models import GuestProfile, NotificationJob
 from app.bootstrap import main as bootstrap_owner
 from app.db import engine
 from app.main import app
@@ -46,7 +47,20 @@ def test_booking_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
     item = "/reservations/" + payload["id"]
     assert client.get("/api/v1/venues/beer-bar" + item).status_code == 404
     assert client.patch(path + item, json={"version": 1, "status": "arrived"}).status_code == 200
-    assert client.patch(path + item, json={"version": 1, "status": "no_show"}).status_code == 409
+    def job_keys() -> list[str]:
+        with Session(engine) as session:
+            return list(session.scalars(select(NotificationJob.key).where(
+                NotificationJob.reservation_id == created.json()["id"],
+            ).order_by(NotificationJob.key)))
+
+    before_jobs = job_keys()
+    before_history = client.get(path + item + "/history").json()
+    stale = client.patch(path + item, json={"version": 1, "status": "no_show"})
+    assert stale.status_code == 409 and stale.headers["X-Booking-Error"] == "version_conflict"
+    invalid_visit = {**payload, "date": "2032-12-04", "time": "03:30"}
+    assert client.patch(path + item, json={"version": 2, "fields": invalid_visit}).status_code == 422
+    assert client.get(path + item + "/history").json() == before_history
+    assert job_keys() == before_jobs
     lookup = client.post(path + "/guests/lookup", json={"phone": payload["phone"]}).json()
     assert lookup["visits"] == 1
     assert lookup["name"] == payload["name"]

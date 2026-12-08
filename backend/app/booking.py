@@ -357,7 +357,8 @@ def update_booking(
     data: BookingChange,
 ) -> BookingEntry:
     if booking.version != data.version:
-        raise HTTPException(409, "Бронь уже изменилась. Откройте её заново")
+        raise HTTPException(409, "Бронь уже изменилась. Откройте её заново",
+                            headers={"X-Booking-Error": "version_conflict"})
     before = serialize(venue, booking)
     if data.fields is not None:
         apply_fields(session, venue, booking, data.fields)
