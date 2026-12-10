@@ -71,8 +71,10 @@ async function employee() {
   }
   async function edit() {
     await page.goto(origin + '/?tgWebAppStartParam=restaurant_' + booking.id)
+    const lookup = page.waitForResponse(response => response.ok() && response.url().endsWith('/guests/lookup'))
     await button('Редактировать').click()
     await page.getByLabel('ФИО', { exact: true }).waitFor()
+    await lookup
   }
   function holdDay() {
     let started, release, finished
