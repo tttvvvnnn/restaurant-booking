@@ -7,7 +7,7 @@ from sqlalchemy import or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.access import Administrator, Role
-from app.booking import venue_in
+from app.booking import ConflictDetail, venue_in
 from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.db import Staff, engine
 
@@ -75,8 +75,11 @@ def read_settings(venue_id: str, actor: Administrator) -> Settings:
 
 @router.patch("/venues/{venue_id}/settings", responses={
     409: {
+        "model": ConflictDetail,
         "description": "Settings version conflict",
-        "headers": {"X-Booking-Error": {"schema": {"const": "settings_version_conflict"}}},
+        "headers": {"X-Booking-Error": {
+            "required": True, "schema": {"type": "string", "const": "settings_version_conflict"},
+        }},
     },
 })
 def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Settings:
@@ -152,7 +155,9 @@ def preserve_admin(session: Session, person: Staff) -> None:
         raise HTTPException(409, "Должен остаться хотя бы один администратор")
 
 
-@router.put("/staff/{telegram_id}", status_code=204)
+@router.put("/staff/{telegram_id}", status_code=204, responses={
+    409: {"model": ConflictDetail, "description": "At least one administrator must remain active"},
+})
 def grant(telegram_id: StaffId, data: StaffRole, actor: Administrator) -> None:
     with Session(engine) as session, session.begin():
         lock_staff(session, actor)
@@ -166,7 +171,9 @@ def grant(telegram_id: StaffId, data: StaffRole, actor: Administrator) -> None:
         person.requested = False
 
 
-@router.delete("/staff/{telegram_id}", status_code=204)
+@router.delete("/staff/{telegram_id}", status_code=204, responses={
+    409: {"model": ConflictDetail, "description": "At least one administrator must remain active"},
+})
 def revoke(telegram_id: StaffId, actor: Administrator) -> None:
     with Session(engine) as session, session.begin():
         lock_staff(session, actor)

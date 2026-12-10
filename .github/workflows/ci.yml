@@ -48,11 +48,16 @@ jobs:
           uv run --locked alembic upgrade head
           uv run --locked pytest
           uv run --locked python export_openapi.py > openapi.json
-      - name: Check TypeScript and build the frontend
+      - name: Generate TypeScript API types
         working-directory: frontend
         run: |
           npm ci
           npm run api:generate
+      - name: Verify generated API contracts match Git
+        run: bash .github/scripts/check-api-contract.sh
+      - name: Check TypeScript and build the frontend
+        working-directory: frontend
+        run: |
           npm run lint
           npm run typecheck
           npm test

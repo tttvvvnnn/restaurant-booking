@@ -9,7 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import Administrator, Employee
-from app.booking import ACTIVE, HistoryEntry, closures_between, local_start, utc_boundary, venue_in
+from app.booking import (
+    ACTIVE, ConflictDetail, HistoryEntry, closures_between, local_start, utc_boundary, venue_in,
+)
 from app.booking_models import BookingClosure, ClosureAudit, Reservation, VenueRecord
 from app.db import Staff, engine
 
@@ -145,7 +147,9 @@ def preview(venue_id: str, data: ClosureFields, actor: Administrator) -> list[Cl
         return conflicts(session, venue, *interval(venue, data))
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, responses={
+    409: {"model": ConflictDetail, "description": "Overlapping closure or changed booking list"},
+})
 def create(venue_id: str, data: ConfirmClosure, actor: Administrator) -> ClosureEntry:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
@@ -153,7 +157,9 @@ def create(venue_id: str, data: ConfirmClosure, actor: Administrator) -> Closure
         return save(session, venue, item, data, actor, {})
 
 
-@router.patch("/{closure_id}")
+@router.patch("/{closure_id}", responses={
+    409: {"model": ConflictDetail, "description": "Stale version, overlapping closure or changed booking list"},
+})
 def change(venue_id: str, closure_id: UUID, data: ChangeClosure,
            actor: Administrator) -> ClosureEntry:
     with Session(engine) as session, session.begin():
@@ -166,7 +172,9 @@ def change(venue_id: str, closure_id: UUID, data: ChangeClosure,
         return save(session, venue, item, data, actor, before)
 
 
-@router.delete("/{closure_id}", status_code=204)
+@router.delete("/{closure_id}", status_code=204, responses={
+    409: {"model": ConflictDetail, "description": "Closure version conflict"},
+})
 def reopen(venue_id: str, closure_id: UUID, version: int, actor: Administrator) -> None:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)

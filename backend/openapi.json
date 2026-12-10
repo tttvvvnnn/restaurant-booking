@@ -420,6 +420,19 @@
         "title": "ConfirmClosure",
         "type": "object"
       },
+      "ConflictDetail": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ConflictDetail",
+        "type": "object"
+      },
       "Contact": {
         "properties": {
           "phone": {
@@ -1014,6 +1027,16 @@
           "204": {
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "At least one administrator must remain active"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1071,6 +1094,16 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "At least one administrator must remain active"
           },
           "422": {
             "content": {
@@ -1319,6 +1352,16 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Overlapping closure or changed booking list"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1455,6 +1498,16 @@
           "204": {
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Closure version conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1527,6 +1580,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Stale version, overlapping closure or changed booking list"
           },
           "422": {
             "content": {
@@ -1817,6 +1880,16 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Closed booking period or conflicting request ID"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1953,6 +2026,16 @@
           "204": {
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Booking version conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2088,6 +2171,25 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Booking version conflict or closed booking period",
+            "headers": {
+              "X-Booking-Error": {
+                "description": "Present when the supplied booking version is stale",
+                "schema": {
+                  "const": "version_conflict",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -2277,11 +2379,20 @@
             "description": "Successful Response"
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
             "description": "Settings version conflict",
             "headers": {
               "X-Booking-Error": {
+                "required": true,
                 "schema": {
-                  "const": "settings_version_conflict"
+                  "const": "settings_version_conflict",
+                  "type": "string"
                 }
               }
             }

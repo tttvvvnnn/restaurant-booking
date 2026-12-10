@@ -63,6 +63,10 @@ class BookingEntry(BookingFields):
     version: int
 
 
+class ConflictDetail(BaseModel):
+    detail: str
+
+
 class DayLoad(BaseModel):
     date: date
     reservations: int
@@ -340,7 +344,9 @@ def guest(venue_id: str, query: Contact, actor: Employee) -> GuestHistory:
         )
 
 
-@router.post("/reservations", status_code=201)
+@router.post("/reservations", status_code=201, responses={
+    409: {"model": ConflictDetail, "description": "Closed booking period or conflicting request ID"},
+})
 def create(venue_id: str, data: NewBooking, actor: Employee) -> BookingEntry:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
@@ -397,14 +403,25 @@ def update_booking(
     return result
 
 
-@router.patch("/reservations/{booking_id}")
+@router.patch("/reservations/{booking_id}", responses={
+    409: {
+        "model": ConflictDetail,
+        "description": "Booking version conflict or closed booking period",
+        "headers": {"X-Booking-Error": {
+            "description": "Present when the supplied booking version is stale",
+            "schema": {"type": "string", "const": "version_conflict"},
+        }},
+    },
+})
 def change(venue_id: str, booking_id: UUID, data: BookingChange, actor: Employee) -> BookingEntry:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
         return update_booking(session, venue, booking_in(session, venue_id, booking_id), actor, data)
 
 
-@router.delete("/reservations/{booking_id}", status_code=204)
+@router.delete("/reservations/{booking_id}", status_code=204, responses={
+    409: {"model": ConflictDetail, "description": "Booking version conflict"},
+})
 def remove(venue_id: str, booking_id: UUID, version: int, actor: Employee) -> None:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)

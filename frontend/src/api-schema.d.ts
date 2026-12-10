@@ -517,6 +517,11 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ConflictDetail */
+        ConflictDetail: {
+            /** Detail */
+            detail: string;
+        };
         /** Contact */
         Contact: {
             /** Phone */
@@ -780,6 +785,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description At least one administrator must remain active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -810,6 +824,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description At least one administrator must remain active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -949,6 +972,15 @@ export interface operations {
                     "application/json": components["schemas"]["ClosureEntry"];
                 };
             };
+            /** @description Overlapping closure or changed booking list */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1020,6 +1052,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Closure version conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1056,6 +1097,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClosureEntry"];
+                };
+            };
+            /** @description Stale version, overlapping closure or changed booking list */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
                 };
             };
             /** @description Validation Error */
@@ -1202,6 +1252,15 @@ export interface operations {
                     "application/json": components["schemas"]["BookingEntry"];
                 };
             };
+            /** @description Closed booking period or conflicting request ID */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1307,6 +1366,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Booking version conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1343,6 +1411,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookingEntry"];
+                };
+            };
+            /** @description Booking version conflict or closed booking period */
+            409: {
+                headers: {
+                    /** @description Present when the supplied booking version is stale */
+                    "X-Booking-Error"?: "version_conflict";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
                 };
             };
             /** @description Validation Error */
@@ -1452,10 +1531,12 @@ export interface operations {
             /** @description Settings version conflict */
             409: {
                 headers: {
-                    "X-Booking-Error"?: "settings_version_conflict";
+                    "X-Booking-Error": "settings_version_conflict";
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
             };
             /** @description Validation Error */
             422: {
