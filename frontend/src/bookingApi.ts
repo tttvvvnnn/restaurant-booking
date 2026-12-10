@@ -19,6 +19,12 @@ export class BookingApiError extends Error {
   }
 }
 
+export class BookingCreationReplayError extends BookingApiError {
+  constructor(readonly detail: Models['CreationReplayDetail']) {
+    super(detail.message, 409, 'creation_replay_conflict')
+  }
+}
+
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch('/api/v1' + path, {
     method,
@@ -28,9 +34,14 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
+    const code = response.headers.get('X-Booking-Error')
+    if (response.status === 409 && code === 'creation_replay_conflict' &&
+      typeof data?.detail?.message === 'string' && data.detail.original) {
+      throw new BookingCreationReplayError(data.detail)
+    }
     const message = response.status === 401 ? 'Сеанс истёк. Откройте приложение заново из бота.'
       : typeof data?.detail === 'string' ? data.detail : 'Не удалось выполнить действие.'
-    throw new BookingApiError(message, response.status, response.headers.get('X-Booking-Error'))
+    throw new BookingApiError(message, response.status, code)
   }
   return response.status === 204 ? undefined as T : response.json()
 }
