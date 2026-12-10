@@ -117,10 +117,9 @@ async function run(width) {
     assert.equal(writes,beforeRetry)
     await button('Вернуться к редактированию').click()
     const priorReads=reads
-    for (reject of [403,422,409]) {
+    for (reject of [422,409]) {
       await button('Сохранить').click()
-      await page.getByText(reject === 403 ? 'У вас нет доступа к этому действию.'
-        : 'Не удалось выполнить действие. Попробуйте снова.',{exact:true}).waitFor()
+      await page.getByText('Не удалось выполнить действие. Попробуйте снова.',{exact:true}).waitFor()
       assert.equal(reads,priorReads)
       assert.equal(await page.getByRole('dialog').count(),0)
     }
@@ -130,6 +129,17 @@ async function run(width) {
     await shot('deleted')
     await button('К списку бронирований').click()
     assert.equal(booking,null)
+
+    booking={...base}; reject=403
+    await edit(page)
+    await page.locator('textarea').fill('Локальная заметка')
+    const beforeDenial=reads
+    await button('Сохранить').click()
+    await page.getByText('У вас нет доступа к этому действию.',{exact:true}).waitFor()
+    assert.equal(reads,beforeDenial)
+    assert.equal(await page.getByRole('dialog').count(),0)
+    await button('Открыть список').click()
+    await page.getByRole('button', {name:/Тестовый гость/}).waitFor()
   } catch (error) {
     console.error(await page.locator('body').ariaSnapshot())
     throw error

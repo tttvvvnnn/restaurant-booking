@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ChevronDown, Clock } from 'lucide-react'
 import type { Venue } from './api'
-import { BookingApiError, staffApi, venueApi, type Settings, type Staff } from './bookingApi'
+import { BookingApiError, staffApi, venueApi, type BookingCall, type Settings, type Staff } from './bookingApi'
 import { SettingsConflict, type SettingsReview } from './SettingsConflict'
 import { useLeaveForm, useProtectForm } from './FormProtection'
 import { useFieldFeedback } from './fieldFeedback'
@@ -18,8 +18,8 @@ const roles: Record<Staff['role'], string> = { admin: 'Администрато�
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
 const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
 
-export function Administration({ venue, venues, version }: {
-  venue: Venue; venues: Venue[]; version?: string
+export function Administration({ venue, venues, version, request }: {
+  venue: Venue; venues: Venue[]; version?: string; request: BookingCall
 }) {
   const [selected, selectVenue] = useState(venue.id)
   const [settings, setSettings] = useState<Settings>()
@@ -34,7 +34,8 @@ export function Administration({ venue, venues, version }: {
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const [openDay, setOpenDay] = useState<number>()
-  const api = useMemo(() => venueApi(selected), [selected])
+  const api = useMemo(() => venueApi(selected, request), [selected, request])
+  const staffClient = useMemo(() => staffApi(request), [request])
   const leave = useLeaveForm()
   const feedback = useFieldFeedback('settings-error')
   useProtectForm(Boolean(settings && base && mergeSettings(base, settings, base).changes.length), pending)
@@ -48,10 +49,10 @@ export function Administration({ venue, venues, version }: {
 
   useEffect(() => {
     let active = true
-    staffApi.list().then((data) => { if (active) setStaff(data) },
+    staffClient.list().then((data) => { if (active) setStaff(data) },
       (failure: unknown) => { if (active) setError(message(failure)) })
     return () => { active = false }
-  }, [])
+  }, [staffClient])
 
   function update<K extends keyof Settings>(key: K, value: Settings[K]) {
     feedback.clear(key)
@@ -119,9 +120,9 @@ export function Administration({ venue, venues, version }: {
     if (saving.current) return
     setError(''); setNotice(''); setPending(true)
     try {
-      if (telegramId) await staffApi.revoke(telegramId)
-      else { await staffApi.grant(id, role); setId(''); setQuery('') }
-      setStaff(await staffApi.list())
+      if (telegramId) await staffClient.revoke(telegramId)
+      else { await staffClient.grant(id, role); setId(''); setQuery('') }
+      setStaff(await staffClient.list())
       setNotice(telegramId ? 'Доступ отозван.' : 'Доступ обновлён.')
     } catch (failure) { setError(message(failure)) }
     finally { setPending(false) }

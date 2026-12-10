@@ -154,9 +154,15 @@ try {
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: /Анна Волкова/ }).click()
     await page.getByRole('button', { name: 'Редактировать' }).waitFor()
-    const iconSizes = await page.locator('.profile-actions svg').evaluateAll((icons) =>
-      icons.map((icon) => [icon.getBoundingClientRect().width, icon.getBoundingClientRect().height]))
-    assert.deepEqual(iconSizes, [[24, 24], [24, 24], [24, 24]])
+    await page.getByRole('button', { name: 'Сменить статус', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Сменить статус' }).waitFor()
+    await page.getByRole('button', { name: 'Закрыть' }).click()
+    const confirmation = page.waitForEvent('dialog').then(async (dialog) => {
+      assert.equal(dialog.message(), 'Удалить эту бронь?')
+      await dialog.dismiss()
+    })
+    await page.getByRole('button', { name: 'Удалить бронь', exact: true }).click()
+    await confirmation
     await page.getByText('История изменений', { exact: true }).click()
     await page.getByText('@maria_sokolova', { exact: true }).waitFor()
     await checkLayout(page, `${width} · booking details`)

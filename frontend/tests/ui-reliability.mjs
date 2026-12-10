@@ -91,16 +91,17 @@ async function run(width) {
     await page.getByRole('button', { name: /Пицца Паста Гриль/ }).click()
     await button('Открыть список').click()
     await page.getByText('Загружаем брони…', { exact: true }).waitFor()
-    assert.equal(await page.getByText(/Броней: 0/).count(), 0)
+    assert.equal(await page.locator('.day-summary .booking-metrics').count(), 0)
     await shot('loading')
     loadDay(); gate = undefined
     await page.getByRole('heading', { name: 'Не удалось загрузить брони' }).waitFor()
-    assert.equal(await page.getByText(/Броней: 0/).count(), 0)
+    assert.equal(await page.locator('.day-summary .booking-metrics').count(), 0)
     await shot('first-error')
     dayMode = 'empty'
     await button('Повторить загрузку').click()
     await page.getByRole('heading', { name: 'Бронирований нет' }).waitFor()
-    await page.getByText('Броней: 0 · Гостей: 0').waitFor()
+    await page.locator('.day-summary .booking-metrics').waitFor()
+    assert.deepEqual(await page.locator('.day-summary .booking-metrics dd').allTextContents(), ['0', '0'])
     await shot('empty')
     dayMode = 'ready'
     await button('Обновить').click()
@@ -201,7 +202,7 @@ async function run(width) {
     await button('Следующий месяц').click()
     await page.getByRole('heading', { name: 'Не удалось загрузить календарь' }).waitFor()
     await page.getByText('Не удалось загрузить данные о мероприятиях.').waitFor()
-    assert.equal(await page.getByText(/Броней: 0/).count(), 0)
+    assert.equal(await page.locator('.calendar-summary .booking-metrics').count(), 0)
     await shot('calendar-error')
     failCalendar = false
     failClosures = false

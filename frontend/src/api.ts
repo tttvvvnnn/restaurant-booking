@@ -4,6 +4,20 @@ import { actionError, networkError } from './apiErrors'
 export type Venue = components['schemas']['Venue']
 export type VenueList = components['schemas']['VenueList']
 
+export async function checkVenueAccess(signal: AbortSignal): Promise<
+  { access: 'active'; data: VenueList } | { access: 'expired' | 'revoked' }
+> {
+  const response = await fetch('/api/v1/venues', { cache: 'no-store', signal })
+  if (response.status === 401) return { access: 'expired' }
+  if (response.status === 403) return { access: 'revoked' }
+  if (!response.ok) throw new Error(actionError)
+  const data = await response.json() as VenueList
+  if (!Array.isArray(data.venues) || (data.role !== 'admin' && data.role !== 'waiter')) {
+    throw new Error(actionError)
+  }
+  return { access: 'active', data }
+}
+
 export async function loadVenues(
   initData: string,
   request: typeof fetch = fetch,

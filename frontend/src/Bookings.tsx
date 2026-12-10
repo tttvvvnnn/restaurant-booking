@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { CalendarDays as CalendarIcon, ChevronLeft, ChevronRight, CloudOff, MessageSquare, Pencil as EditIcon, Phone as PhoneIcon, RefreshCw, Search as SearchIcon, Settings as SettingsIcon, TriangleAlert, X as CloseIcon } from 'lucide-react'
+import { CalendarDays as CalendarIcon, Check, CheckCheck, ChevronLeft, ChevronRight, Clock, CloudOff, Lock, MessageSquare, Pencil as EditIcon, Phone as PhoneIcon, Plus, RefreshCw, Search as SearchIcon, Settings as SettingsIcon, Trash2, TriangleAlert, UserX, X as CloseIcon } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { Venue } from './api'
-import { venueApi, type Booking, type Closure, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
+import { venueApi, type BookingCall, type Booking, type Closure, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
 import { Administration } from './Administration'
 import { ClosureEditor, formatClosure, offsetDay } from './ClosureEditor'
 import { BookingConflict, type Review } from './BookingConflict'
@@ -27,6 +27,7 @@ const statuses: Record<Status, string> = {
   no_show: 'Не пришли', cancelled: 'Отменена',
 }
 const statusEntries = Object.entries(statuses) as [Status, string][]
+const statusIcons = { new: Clock, confirmed: Check, arrived: CheckCheck, no_show: UserX, cancelled: CloseIcon }
 type Api = ReturnType<typeof venueApi>
 const clock = (time: string) => time.slice(0, 5)
 const message = (error: unknown) => error instanceof Error ? error.message : 'Произошла ошибка.'
@@ -60,14 +61,16 @@ function closureWarning(entry: Booking, closures: Closure[]) {
   return undefined
 }
 
-export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venue: Venue) => void }) {
+export function VenuePicker({ venues, request, onPick }: {
+  venues: Venue[]; request: BookingCall; onPick: (venue: Venue) => void
+}) {
   const [counts, setCounts] = useState<Record<string, Pick<DayLoad, 'reservations' | 'guests'>>>({})
   useEffect(() => {
     let active = true
     const date = today()
     Promise.all(venues.map(async (venue) => {
       try {
-        const month = await venueApi(venue.id).calendar(date.slice(0, 7))
+        const month = await venueApi(venue.id, request).calendar(date.slice(0, 7))
         return [venue.id, month.find((day) => day.date === date) ?? { reservations: 0, guests: 0 }] as const
       } catch {
         return [venue.id, undefined] as const
@@ -80,7 +83,7 @@ export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venu
       }
     })
     return () => { active = false }
-  }, [venues])
+  }, [venues, request])
 
   return <><h1>Выберите заведение</h1><div className="venues">
     {venues.map((venue) => <Button key={venue.id} className={`venue ${venue.id}`}
@@ -95,6 +98,7 @@ export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venu
 
 type BookingsProps = {
   venue: Venue; venues: Venue[]; admin: boolean; initialId?: string; version?: string
+  request: BookingCall; accessNotice: string
   onBack: () => void
 }
 
@@ -102,13 +106,15 @@ export function Bookings(props: BookingsProps) {
   return <FormProtection><BookingWorkspace {...props} /></FormProtection>
 }
 
-function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: BookingsProps) {
-  const api = useMemo(() => venueApi(venue.id), [venue.id])
-  const [screen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure'>('calendar')
+function BookingWorkspace({ venue, venues, admin, initialId, version, request, accessNotice, onBack }: BookingsProps) {
+  const api = useMemo(() => venueApi(venue.id, request), [venue.id, request])
+  const [workspaceScreen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure'>('calendar')
+  const screen = !admin && (workspaceScreen === 'settings' || workspaceScreen === 'closure') ? 'calendar' : workspaceScreen
   const [day, setDay] = useState(today)
   const [month, setMonth] = useState(day.slice(0, 7))
   const [editingClosure, setEditingClosure] = useState<Closure>()
   const [booking, setBooking] = useState<Booking>()
+  const [editingBooking, setEditingBooking] = useState(false)
   const [replayOpened, setReplayOpened] = useState(false)
   const [search, setSearch] = useState('')
   const [searchPhone, setSearchPhone] = useState('')
@@ -150,6 +156,7 @@ function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: 
 
   function navigate(target: typeof screen) {
     setSavedNotice(false)
+    setEditingBooking(false)
     setReplayOpened(false)
     setError('')
     setScreen(target)
@@ -214,19 +221,21 @@ function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: 
   const dayClosed = fullyClosed(dayClosures, day)
 
   return <>
-    <header className="screen-header">
+    <header className={`screen-header ${browsing ? 'booking-overview-header' : ''}`}>
       <Button className="icon-button" aria-label="Назад" onClick={() => leave(() => {
         if (screen === 'calendar') onBack()
         else navigate(screen === 'form' ? 'day' : 'calendar')
       })}><ChevronLeft aria-hidden="true" /></Button>
       <h1>{screen === 'calendar' ? venue.name : screen === 'day' ? (search ? 'Поиск броней' : `Брони на ${dateLabel(day)}`)
         : screen === 'settings' ? 'Настройки' : screen === 'closure'
-          ? (editingClosure ? 'Изменить закрытие' : 'Закрыть бронирование') : booking || replayOpened ? 'Бронь' : 'Новая бронь'}</h1>
+          ? (editingClosure ? 'Изменить закрытие' : 'Закрыть бронирование')
+          : replayOpened || editingBooking ? 'Бронь' : booking ? 'Бронирование' : 'Новая бронь'}</h1>
       {admin && screen === 'calendar' && <Button className="icon-button" aria-label="Настройки"
         onClick={() => navigate('settings')}><SettingsIcon aria-hidden="true" /></Button>}
       {browsing && <Button className="icon-button" aria-label="Обновить" onClick={refresh}>
         <RefreshCw aria-hidden="true" /></Button>}
     </header>
+    {accessNotice && <p className="panel access-notice" role="status">{accessNotice}</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {savedNotice && screen === 'day' && <p className="merge-note booking-saved" role="status">Бронь сохранена</p>}
     {browsing && closuresData.result?.error && <div className="panel refresh-warning" role="alert">
@@ -253,16 +262,22 @@ function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: 
           const date = month + '-' + String(i + 1).padStart(2, '0')
           const load = loads?.find((item) => item.date === date)
           const events = closuresOnDay(closures, date)
-          const closureLabel = events.length ? (fullyClosed(events, date) ? 'Закрыто' : 'Событие') : ''
+          const closed = fullyClosed(events, date)
           return <Button key={date} data-load={loads ? loadLevel(load?.reservations ?? 0) : undefined}
-            data-closure={closureLabel || undefined}
+            data-closure={closed ? 'Закрыто' : events.length ? 'Событие' : undefined}
             aria-pressed={date === day} aria-current={date === today() ? 'date' : undefined}
-            aria-label={`${dateLabel(date)}${loads ? `, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}` : ''}${closureLabel ? ', ' + closureLabel : ''}`}
-            onClick={() => setDay(date)}>{i + 1}
+            aria-label={`${dateLabel(date, true)}${loads ? `, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}` : ''}${closed ? ', бронирование закрыто весь день' : ''}${events.length ? `, мероприятий: ${events.length}` : ''}`}
+            onClick={() => setDay(date)}><span className="calendar-date">{i + 1}</span>
             {load && <small>{load.reservations}/{load.guests}</small>}
-            {closureLabel && <small className="closure-calendar-label">{closureLabel}</small>}
+            {closed ? <Lock size={13} aria-hidden="true" /> : events.length > 0 &&
+              <span className="calendar-event-dot" aria-hidden="true" />}
           </Button>
         })}
+      </div>
+      <div className="calendar-key">
+        <span>В ячейках: брони / гости</span>
+        <div><span className="calendar-event-dot" aria-hidden="true" /> Мероприятие
+          <Lock size={13} aria-hidden="true" /> Закрытый день</div>
       </div>
       <ul className="calendar-legend" aria-label="Количество броней">
         <li><span data-load="low" />1–2</li><li><span data-load="medium" />3–5</li>
@@ -270,15 +285,20 @@ function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: 
       </ul>
       </div>
       {!loads && calendarData.result?.error && <LoadError title="Не удалось загрузить календарь" retry={() => calendarData.refresh()} />}
-      <div className="panel stack calendar-summary"><div><strong>{dateLabel(day)}</strong>
-        {loads ? <div className="load-summary muted"><small>Броней: {currentLoad?.reservations ?? 0} · Гостей: {currentLoad?.guests ?? 0}</small>
-          {fresh !== undefined && <small>Обновлено в {bookingClock(fresh)}</small>}</div>
-          : !calendarData.result && <small role="status">Загружаем брони…</small>}</div>
-        {dayClosures.map((item) => <div key={item.id} className="closure-summary">
-          <strong>{dayClosed ? 'Закрыто' : 'Мероприятие'} · {formatClosure(item, day)}</strong>
-          <small>{item.title}</small>
-          {admin && <Button variant="ghost" onClick={() => editClosure(item)}>Изменить закрытие</Button>}
-        </div>)}
+      <div className="panel stack calendar-summary"><h2>{dateLabel(day)}</h2>
+        {loads ? <BookingTotals reservations={currentLoad?.reservations ?? 0} guests={currentLoad?.guests ?? 0} updatedAt={fresh} />
+          : !calendarData.result && <small role="status">Загружаем брони…</small>}
+        {dayClosures.map((item) => {
+          const interval = formatClosure(item, day)
+          const allDay = interval === 'Весь день'
+          const Icon = allDay ? Lock : CalendarIcon
+          return <div key={item.id} className="closure-summary">
+            <span><Icon size={16} aria-hidden="true" />{allDay ? 'Бронирование закрыто' : 'Мероприятие'}</span>
+            <strong>{item.title}</strong>
+            <small>{interval}</small>
+            {admin && <Button variant="ghost" onClick={() => editClosure(item)}>Изменить закрытие</Button>}
+          </div>
+        })}
         <Button variant="primary" className="primary" onClick={() => { setSearch(''); setSearchPhone(''); navigate('day') }}>
           Открыть список</Button></div>
       {admin && <Button variant="outline" onClick={() => editClosure()}>Закрыть бронирование</Button>}
@@ -290,9 +310,8 @@ function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: 
         <small>Обычные брони закрыты</small>
         {admin && <Button variant="outline" onClick={() => editClosure(item)}>Изменить закрытие</Button>}
       </section>)}
-      {!search && entries && <div className="load-summary muted">
-        <span>Броней: {active.length} · Гостей: {active.reduce((count, item) => count + item.count, 0)}</span>
-        {fresh !== undefined && <span>Обновлено в {bookingClock(fresh)}</span>}
+      {!search && entries && <div className="panel stack day-summary">
+        <BookingTotals reservations={active.length} guests={active.reduce((count, item) => count + item.count, 0)} updatedAt={fresh} />
       </div>}
       <form className="phone-search" onSubmit={saveSearch}>
         <div className="search-field">
@@ -324,23 +343,44 @@ function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: 
           <p>{search ? 'Проверьте номер телефона и попробуйте снова.' : 'На выбранную дату пока нет броней.'}</p>
         </section>}
       <div className="bottom-action"><Button variant="primary" className="primary" disabled={dayClosed} onClick={() => { setBooking(undefined); navigate('form') }}>
-        Новая бронь</Button></div>
+        <Plus size={18} aria-hidden="true" />Новая бронь</Button></div>
     </>}
     {screen === 'form' && <BookingForm key={booking?.id ?? 'new'} api={api} venue={venue}
       initial={booking} day={day} onStatus={setStatusFor}
       onCall={setCallFor}
+      onEdit={() => setEditingBooking(true)}
       onReplayOpen={() => setReplayOpened(true)}
       done={(date, saved) => {
         setDay(date); setMonth(date.slice(0, 7)); setSearch(''); setSearchPhone(''); navigate('day')
         setSavedNotice(Boolean(saved))
       }} />}
-    {screen === 'settings' && admin && <Administration venue={venue} venues={venues} version={version} />}
+    {screen === 'settings' && admin && <Administration venue={venue} venues={venues} version={version} request={request} />}
     {screen === 'closure' && admin && <ClosureEditor key={editingClosure?.id ?? 'new'} api={api} day={day}
       initial={editingClosure} done={() => navigate('calendar')} onReopened={() => closuresData.refresh(true)} />}
     {statusFor && <StatusSheet entry={statusFor} pending={pending}
       onClose={() => setStatusFor(undefined)} onSelect={saveStatus} />}
     {callFor && <CallSheet key={callFor} phone={callFor} onClose={() => setCallFor(undefined)} />}
   </>
+}
+
+function MetricPair({ first, second }: {
+  first: [number | string, string]; second: [number, string]
+}) {
+  return <dl className="booking-metrics">{[first, second].map(([value, label]) => <div key={label}>
+    <dt>{label}</dt><dd>{value}</dd>
+  </div>)}</dl>
+}
+
+function BookingTotals({ reservations, guests, updatedAt }: {
+  reservations: number; guests: number; updatedAt?: number
+}) {
+  return <><MetricPair first={[reservations, 'Бронирований']} second={[guests, 'Гостей']} />
+    {updatedAt !== undefined && <small className="muted">Обновлено в {bookingClock(updatedAt)}</small>}</>
+}
+
+function StatusLabel({ status }: { status: Status }) {
+  const Icon = statusIcons[status]
+  return <><Icon size={16} aria-hidden="true" /><span>{statuses[status]}</span></>
 }
 
 function LoadError({ title, retry, text = 'Проверьте соединение и попробуйте снова.' }: {
@@ -434,6 +474,7 @@ function BookingRow({ entry, showDate, overlap, revealed, reveal, onOpen, onCall
         <strong className="booking-time">{clock(entry.time)}</strong>
         <span><strong>{entry.name}</strong><small>Гостей: {entry.count}</small>
           <span className="booking-row-phone">{displayPhone(entry.phone)}</span></span>
+        <ChevronRight size={18} aria-hidden="true" />
       </Button>
       {entry.comment?.trim() && <div className="booking-row-comment">
         <MessageSquare size={18} aria-hidden="true" /><span>{entry.comment}</span>
@@ -445,9 +486,7 @@ function BookingRow({ entry, showDate, overlap, revealed, reveal, onOpen, onCall
       </div>}
       <div className="booking-actions">
         <Button variant="outline" className="call-button" onClick={onCall}><PhoneIcon aria-hidden="true" />Позвонить</Button>
-        <Badge asChild className={`status ${entry.status}`}>
-          <Button onClick={onStatus}>{statuses[entry.status]}</Button>
-        </Badge>
+        <Button className={`booking-status ${entry.status}`} onClick={onStatus}><StatusLabel status={entry.status} /></Button>
       </div>
     </motion.article>
   </div>
@@ -495,9 +534,9 @@ function StatusSheet({ entry, pending, onClose, onSelect }: {
   return <Sheet onClose={() => { if (!pending) onClose() }}>
     <div className="summary"><SheetTitle>Сменить статус</SheetTitle>
       <Button className="icon-button" variant="ghost" aria-label="Закрыть" disabled={pending} onClick={onClose}><CloseIcon aria-hidden="true" /></Button></div>
-    {statusEntries.map(([status, title]) => <Button key={status} disabled={pending}
-      aria-pressed={status === entry.status} className={`status ${status}`}
-      onClick={() => onSelect(status)}>{title}</Button>)}
+    {statusEntries.map(([status]) => <Button key={status} disabled={pending}
+      aria-pressed={status === entry.status} className={`booking-status ${status}`}
+      onClick={() => onSelect(status)}><StatusLabel status={status} /></Button>)}
   </Sheet>
 }
 
@@ -511,10 +550,11 @@ function invalidBookingFields(fields: Fields) {
   }
 }
 
-function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen, done }: {
+function BookingForm({ api, venue, initial, day, onStatus, onCall, onEdit, onReplayOpen, done }: {
   api: Api; venue: Venue; initial?: Booking; day: string
   onStatus: (booking: Booking) => void
   onCall: (phone: string) => void
+  onEdit: () => void
   onReplayOpen: () => void
   done: (date: string, saved?: boolean) => void
 }) {
@@ -692,18 +732,27 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
     <small id={`booking-error-${field}`} className="field-problem" role="alert">{fieldErrors[field]}</small>
   return <>
     {initial && !editing && <section className="panel booking-profile stack">
-      <h2>{initial.name}</h2>
-      <p>{dateLabel(initial.date)} · {clock(initial.time)}</p>
-      <p>Гостей: {initial.count}</p>
-      {initial.comment && <p className="muted">{initial.comment}</p>}
-      <Button className={`status ${initial.status}`}
-        onClick={() => onStatus(initial)}>{statuses[initial.status]}</Button>
+      <div className="profile-heading">
+        <h2>{initial.name}</h2>
+        <p className="muted"><time dateTime={initial.date}>{dateLabel(initial.date, true)} г.</time></p>
+        <span className={`booking-status ${initial.status}`}><StatusLabel status={initial.status} /></span>
+      </div>
+      <MetricPair first={[clock(initial.time), 'Время']} second={[initial.count, 'Гостей']} />
+      <div>
+        <small className="muted">Телефон</small>
+        <p className="profile-phone"><PhoneIcon size={18} aria-hidden="true" /><strong>{displayPhone(initial.phone)}</strong></p>
+      </div>
+      {initial.comment?.trim() && <div>
+        <small className="muted">Комментарий</small>
+        <div className="booking-row-comment"><MessageSquare size={18} aria-hidden="true" /><span>{initial.comment}</span></div>
+      </div>}
+      <Button variant="primary" onClick={() => {
+        setBase(initial); setDraft({ fields: editFields(initial), automaticName: false }); setEditing(true); onEdit()
+      }}><EditIcon size={17} aria-hidden="true" />Редактировать</Button>
       <div className="profile-actions">
-        <Button className="call-button" aria-label="Позвонить" onClick={() => onCall(initial.phone)}><PhoneIcon /></Button>
-        <Button className="call-button" aria-label="Редактировать" onClick={() => {
-          setBase(initial); setDraft({ fields: editFields(initial), automaticName: false }); setEditing(true)
-        }}><EditIcon /></Button>
-        <Button className="call-button danger" aria-label="Удалить" disabled={pending} onClick={remove}><CloseIcon /></Button>
+        <Button variant="outline" className="call-button" onClick={() => onCall(initial.phone)}>
+          <PhoneIcon aria-hidden="true" />Позвонить</Button>
+        <Button variant="outline" onClick={() => onStatus(initial)}>Сменить статус</Button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
     </section>}
@@ -760,7 +809,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
       choose={(key, side) => setReview({ ...review, choices: { ...review.choices, [key]: side } })}
       close={() => setReview(undefined)} confirm={confirmMerge} retry={retryRead}
       leave={() => done(day)} />}
-    {bookingId && <Disclosure className="panel" title="История изменений">
+    {bookingId && <Disclosure className={editing ? 'panel' : 'panel profile-history'} title="История изменений">
       <ul className="history-list">{history.map((event, index) => <li key={`${event.occurred_at}-${index}`}>
         <h3>{event.action === 'created' ? 'Бронь создана' : event.action === 'deleted' ? 'Бронь удалена' :
           event.after.status === 'confirmed' && event.before.status !== 'confirmed' ? 'Бронь подтверждена' :
@@ -769,5 +818,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
         {event.actor_username && <small>@{event.actor_username}</small>}
         <time dateTime={event.occurred_at}>{bookingHistoryDate(event.occurred_at)}</time>
       </li>)}</ul></Disclosure>}
+    {initial && !editing && <Button variant="destructive" disabled={pending} onClick={remove}>
+      <Trash2 size={17} aria-hidden="true" />Удалить бронь</Button>}
   </>
 }
