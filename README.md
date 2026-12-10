@@ -24,7 +24,7 @@ GitHub Actions встраивает версию из Git-тега в оба Doc
 | Адрес | rest.tvpngate.cc | rest-staging.tvpngate.cc |
 | Каталог пользователя деплоя | `~/rest-bot` | `~/rest-bot-staging` |
 | `BOOKING_COMPOSE_PROJECT` | `restaurant-booking` | `restaurant-booking-staging` |
-| Выкладка | Ручной перенос проверенного staging-релиза | Автоматически из `main` |
+| Выкладка | Официальный релиз после успешного staging и Approve | Автоматически из `main` |
 
 У каждого окружения свои секреты, база, бот и параметры уведомлений. Текущий том `restaurant-booking_postgres` относится к production. Перед изменением параметров работающего production сохраните копию базы.
 
@@ -59,7 +59,7 @@ location / {
 
 ## Production и копии
 
-Создайте отдельное GitHub Environment `production` с требованием ручного подтверждения, если оно доступно на вашем плане, и секретами `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. Укажите ID успешного запуска staging в ручном процессе **Deploy verified release to production**. Он развернёт те же digest без повторной сборки.
+Настройте GitHub Environment `production` с обязательными ревьюерами, отключённым обходом администраторами и секретами `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. Официальный релиз после успешного staging ждёт Approve и использует те же digest. Для ручного повтора укажите ID staging-прогона текущего официального релиза в **Deploy verified release to production**. [Настройка, повтор и откат](docs/release-promotion.md)
 
 После выбора места для копий подключите ежедневный запуск `bash ~/rest-bot/current/backup.sh /путь/к/копиям` от пользователя деплоя. Скрипт записывает архив атомарно и проверяет его содержание. `bash ~/rest-bot/current/restore.sh /путь/к/копии.dump booking_restore` проверяет восстановление в новую базу. Для переноса остановите записи и уведомления на старом сервере, перенесите финальный архив и восстановите его до переключения DNS. Срок хранения и внешнее хранилище настраиваются отдельно.
 
