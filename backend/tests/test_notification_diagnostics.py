@@ -57,6 +57,8 @@ def test_heartbeat_progress_and_database_failure(monkeypatch: pytest.MonkeyPatch
     data = report(API, now, True)["worker"]
     assert data["state"] == "processing" and data["last_cycle_at"] < now - timedelta(seconds=120)
     assert report(API, now, False)["worker"]["state"] == "not_configured"
+    save_progress(instance, now - timedelta(seconds=121), "bad_token")
+    assert report(API, now, True)["worker"]["state"] == "bad_token"
     monkeypatch.setattr("app.notifications.candidates", lambda _: [])
     monkeypatch.setattr("app.notifications.schedule_digests", lambda _: None)
     bot = Mock(spec=Bot, send_message=AsyncMock())

@@ -481,6 +481,8 @@ async def main() -> None:
     token = os.environ.get("BOT_TOKEN")
     if not token:
         event_log(logger, logging.INFO, "worker_not_configured")
+        # Compose restarts exited services. Wait for a configuration change and replacement.
+        await asyncio.Event().wait()
         return
     instance = uuid4()
     session = AiohttpSession(timeout=10)
@@ -491,10 +493,11 @@ async def main() -> None:
         try:
             now = datetime.now(UTC)
             await asyncio.to_thread(start_worker, instance, now)
-            await asyncio.to_thread(save_progress, instance, now, "telegram_error")
+            await asyncio.to_thread(save_progress, instance, now, "bad_token")
         except SQLAlchemyError:
             event_log(logger, logging.ERROR, "worker_error", category="postgres")
         event_log(logger, logging.ERROR, "worker_error", category="bad_token")
+        await asyncio.Event().wait()
         return
     previous_error = None
     initialized = False

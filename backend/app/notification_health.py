@@ -50,6 +50,8 @@ def worker_state(worker: NotificationWorker | None, now: datetime, configured: b
         return "not_configured"
     if worker is None:
         return "stopped"
+    if worker.state == "bad_token":
+        return "bad_token"
     if now.timestamp() - worker.progress_at.timestamp() >= HEARTBEAT_SECONDS:
         return "stalled" if worker.state in ("starting", "processing") else "stopped"
     return worker.state
