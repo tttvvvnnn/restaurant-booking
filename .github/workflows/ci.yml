@@ -72,6 +72,10 @@ jobs:
           node tests/booking-conflict.mjs
           node tests/guest-name.mjs
           cd ../backend
+          # Keep synthetic venues created by pytest out of the browser fixtures.
+          docker exec "${{ job.services.postgres.id }}" createdb -U booking booking_browser
+          export POSTGRES_DB=booking_browser
+          uv run --locked alembic upgrade head
           for staff in 88001 88002; do
             OWNER_TELEGRAM_ID="$staff" uv run --locked python -m app.bootstrap
           done

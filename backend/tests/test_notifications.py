@@ -316,6 +316,24 @@ def test_only_latest_status_transition_is_delivered_after_return(event_booking) 
     )
 
 
+@pytest.mark.parametrize(("state", "title", "target"), [
+    ("cancelled", "Бронь отменена", "Отменена"),
+    ("arrived", "Гости пришли", "Гости пришли"),
+    ("no_show", "Изменён статус брони", "Не пришли"),
+])
+def test_current_status_events_preserve_the_transition(event_booking, state, title, target) -> None:
+    client, venue_id, base, booking_id, _ = event_booking
+    path = f"{base}/reservations/{booking_id}"
+    assert client.patch(path, json={"version": 1, "status": state}).status_code == 200
+    telegram = Mock(spec=Bot)
+    telegram.send_message = AsyncMock(return_value=SimpleNamespace(message_id=904))
+    asyncio.run(process(telegram, "booking_test_bot", f"event:{booking_id}:2", venue_id))
+    telegram.send_message.assert_awaited_once_with(
+        -10001, f"{title} · Тест\n03.12.2038 · 18:15\nТестовый гость · гостей: 2\nНовая → {target}",
+        reply_markup=None,
+    )
+
+
 def test_creation_retry_reloads_booking_and_delivery_chat(event_booking) -> None:
     client, venue_id, base, booking_id, fields = event_booking
     path = f"{base}/reservations/{booking_id}"

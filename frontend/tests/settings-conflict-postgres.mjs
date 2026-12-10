@@ -63,33 +63,25 @@ async function run(width) {
   }
   async function saveForm(action = 'click') {
     const save = button('Сохранить')
-    try { await save[action]({ timeout: 5000 }) }
-    catch (error) {
-      console.error(await save.evaluate(el => {
-        const describe = target => target && [target.tagName, target.className]
-        const rect = el.getBoundingClientRect()
-        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-        const footer = el.closest('.bottom-action')
-        const clientWidth = document.documentElement.clientWidth
-        const overflow = [...document.querySelectorAll('main *')].flatMap(target => {
-          const box = target.getBoundingClientRect()
-          return box.right > clientWidth + 1 ? [[describe(target), box.right]] : []
-        }).slice(0, 15)
-        return { width: innerWidth, height: innerHeight, clientWidth, scrollY, overflow,
-          documentHeight: document.documentElement.scrollHeight,
-          viewport: { left: visualViewport?.offsetLeft, top: visualViewport?.offsetTop,
-            height: visualViewport?.height, scale: visualViewport?.scale },
-          button: rect.toJSON(), footer: footer?.getBoundingClientRect().toJSON(),
-          footerPosition: footer && getComputedStyle(footer).position, hit: describe(hit),
-          active: describe(document.activeElement) }
-      }))
-      throw error
-    }
+    await save.scrollIntoViewIfNeeded()
+    const layout = await save.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return {
+        viewport: document.documentElement.clientWidth,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        sticky: getComputedStyle(el.closest('.bottom-action')).position === 'sticky',
+        hit: el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+      }
+    })
+    assert.deepEqual(layout, { viewport: width, overflow: false, sticky: true, hit: true })
+    await save[action]({ timeout: 5000 })
   }
   try {
     await page.goto('http://127.0.0.1:4173/')
     await page.getByRole('button', { name: /Пицца Паста Гриль/ }).click()
     await button('Настройки').click()
+    await page.getByRole('tab', { name: 'ПивБар' }).waitFor()
+    assert.equal(await page.getByRole('tab').count(), 2)
     await remind.fill('60')
     await settings('restaurant', {
       ...baseline, hours: baseline.hours.map((day, i) => i === 4 ? { ...day, closes: '01:00' } : day),
@@ -141,6 +133,10 @@ async function run(width) {
     await button('Сохранить изменения').click()
     await note.waitFor()
     assert.equal((await settings()).hours[4].closes, '22:00')
+    const expandedSave = patchCount
+    await saveForm('tap')
+    await note.waitFor()
+    assert.equal(patchCount, expandedSave + 1)
 
     await remind.fill('72')
     await page.getByRole('tab', { name: 'ПивБар' }).click()
