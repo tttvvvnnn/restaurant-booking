@@ -62,9 +62,8 @@ async function run(width) {
     await page.locator('.schedule-editor:visible').getByLabel('Закрытие', { exact: true }).fill(value)
   }
   async function saveForm() {
-    // At narrow widths the sticky footer can be underneath the current scroll position.
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-    await button('Сохранить').click()
+    // Exercise native form submission via the settings footer's keyboard action.
+    await button('Сохранить').press('Enter')
   }
   try {
     await page.goto('http://127.0.0.1:4173/')
