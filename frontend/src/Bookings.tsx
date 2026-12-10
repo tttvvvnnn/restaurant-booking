@@ -568,7 +568,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
     }
   }
 
-  async function save(expected: Booking | undefined, draft: Fields) {
+  async function save(expected: Booking | undefined, draft: Fields, automaticName: boolean) {
     if (saving.current) return
     saving.current = true
     setPending(true)
@@ -578,9 +578,9 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
       done(result.date, Boolean(expected))
     } catch (failure) {
       if (expected && failure instanceof BookingApiError && failure.status === 409 && failure.code === 'version_conflict') {
-        await readLatest({ base: expected, local: draft, choices: {} })
+        await readLatest({ base: expected, local: draft, choices: {}, automaticName })
       } else if (expected && failure instanceof BookingApiError && failure.status === 404) {
-        setReview({ base: expected, local: draft, choices: {}, deleted: true })
+        setReview({ base: expected, local: draft, choices: {}, automaticName, deleted: true })
       } else {
         setReview(undefined)
         setError(failure instanceof TypeError ? 'Не удалось сохранить бронь. Проверьте соединение и повторите.' : message(failure))
@@ -590,22 +590,20 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!review) void save(base, fields)
+    if (!review) void save(base, fields, automaticName)
   }
 
   function confirmMerge() {
     if (!review?.remote || saving.current) return
-    const result = mergeFields(review.base, review.local, review.remote, review.choices)
+    const result = mergeFields(review.base, review.local, review.remote, review.choices, review.automaticName)
     if (!result.ready) return
     // Keep the accepted snapshot and its draft together, including on a second conflict.
     setBase(review.remote)
     nameEdits.current++
     const samePhone = normalizeBookingPhone(result.merged.phone) === phone
     if (!samePhone) setLookup(undefined)
-    const nameChange = result.changes.find(({ key }) => key === 'name')
-    const tookRemoteName = nameChange?.theirs && review.choices.name !== 'local'
-    setDraft({ fields: result.merged, automaticName: automaticName && samePhone && !tookRemoteName })
-    void save(review.remote, result.merged)
+    setDraft({ fields: result.merged, automaticName: result.automaticName })
+    void save(review.remote, result.merged, result.automaticName)
   }
 
   async function retryRead() {

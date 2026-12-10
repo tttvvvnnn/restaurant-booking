@@ -41,10 +41,7 @@ async function run(width) {
           return route.fulfill({ status: 409, headers: { 'X-Booking-Error': 'version_conflict' }, json: {} })
         }
         const { fields, version } = route.request().postDataJSON()
-        assert.equal(version, 2)
-        assert.equal(fields.name, irina)
-        assert.equal(fields.count, 7)
-        latest = { ...latest, ...fields, version: 3 }
+        latest = { ...latest, ...fields, version: version + 1 }
       }
       return route.fulfill({ json: latest })
     }
@@ -135,6 +132,22 @@ async function run(width) {
     await page.getByText('Бронь сохранена').waitFor()
     assert.equal(latest.comment, 'Стол у окна')
     assert.equal(latest.count, 7)
+
+    await page.getByRole('button', { name: new RegExp(irina) }).click()
+    await page.getByRole('button', { name: 'Редактировать' }).click()
+    await useName.click()
+    await expectName(anna)
+    latest = { ...latest, phone: second, version: latest.version + 1 }
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    const contact = page.getByRole('group', { name: 'Телефон и ФИО' })
+    await contact.waitFor()
+    assert.ok(await page.getByRole('button', { name: 'Сохранить изменения' }).isDisabled())
+    await contact.getByRole('radio', { name: /Ваше изменение/ }).check()
+    if (folder) await page.screenshot({ path: path.join(folder, width + '-contact-choice.png') })
+    await page.getByRole('button', { name: 'Сохранить изменения' }).click()
+    await page.getByText('Бронь сохранена').waitFor()
+    assert.equal(latest.phone, first)
+    assert.equal(latest.name, anna)
   } finally { releaseSlow(); await page.close() }
 }
 try {

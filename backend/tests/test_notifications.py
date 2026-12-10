@@ -157,7 +157,8 @@ def test_booking_event_preferences_and_delivery(monkeypatch: pytest.MonkeyPatch)
     flags = {**defaults, "created": True, "cancelled": True, "arrived": True}
     settings["booking_notifications"] = flags
     assert waiter.patch(base + "/settings", json=settings).status_code == 403
-    assert admin.patch(base + "/settings", json=settings).json()["booking_notifications"] == flags
+    settings = admin.patch(base + "/settings", json=settings).json()
+    assert settings["booking_notifications"] == flags
     other_settings = admin.get(f"/api/v1/venues/{other_venue_id}/settings").json()
     assert other_settings["booking_notifications"] == defaults
 
@@ -188,7 +189,9 @@ def test_booking_event_preferences_and_delivery(monkeypatch: pytest.MonkeyPatch)
     ]
 
     settings["booking_notifications"]["status_changed"] = True
-    assert admin.patch(base + "/settings", json=settings).status_code == 200
+    updated = admin.patch(base + "/settings", json=settings)
+    assert updated.status_code == 200
+    settings = updated.json()
     legacy_settings = {
         key: value for key, value in settings.items() if key != "booking_notifications"
     }

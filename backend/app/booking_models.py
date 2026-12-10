@@ -18,6 +18,7 @@ class VenueRecord(Base):
     chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_at: Mapped[time]
     reminder_minutes: Mapped[int]
+    settings_version: Mapped[int] = mapped_column(server_default=text("1"))
     booking_notifications: Mapped[dict[str, bool]] = mapped_column(
         JSON, server_default=text("'{}'"),
     )

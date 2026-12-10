@@ -79,7 +79,7 @@ try {
           { telegram_id: '10002', role: 'waiter', display_name: 'Илья Орлов', username: 'ilya_orlov', active: false },
         ]
         : pathname.endsWith('/settings') ? savedSettings.get(pathname) ?? {
-          hours: Array(7).fill({ opens: '12:00', closes: '00:00' }),
+          version: 1, hours: Array(7).fill({ opens: '12:00', closes: '00:00' }),
           digest_at: '10:00', step: 15, reminder_minutes: 30, chat_id: null,
         } : {
           venues: [venue, { id: 'beer-bar', name: 'ПивБар' }], role: 'admin',

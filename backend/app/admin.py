@@ -29,6 +29,7 @@ class BookingNotifications(BaseModel):
 
 
 class Settings(BaseModel):
+    version: int = Field(ge=1)
     hours: list[Hours | None] = Field(min_length=7, max_length=7)
     step: int = Field(ge=5, le=120)
     chat_id: str | None = Field(default=None, pattern=r"^-[1-9][0-9]{0,15}$")
@@ -57,6 +58,7 @@ class Person(StaffRole):
 
 def settings_view(venue: VenueRecord) -> Settings:
     return Settings.model_validate({
+        "version": venue.settings_version,
         "hours": venue.hours, "step": venue.step,
         "chat_id": str(venue.chat_id) if venue.chat_id else None,
         "digest_at": venue.digest_at.strftime("%H:%M"),
@@ -71,16 +73,34 @@ def read_settings(venue_id: str, actor: Administrator) -> Settings:
         return settings_view(venue_in(session, venue_id))
 
 
-@router.patch("/venues/{venue_id}/settings")
+@router.patch("/venues/{venue_id}/settings", responses={
+    409: {
+        "description": "Settings version conflict",
+        "headers": {"X-Booking-Error": {"schema": {"const": "settings_version_conflict"}}},
+    },
+})
 def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Settings:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
+        current = settings_view(venue)
+        if data.version != current.version:
+            raise HTTPException(
+                409, "Настройки были изменены",
+                headers={"X-Booking-Error": "settings_version_conflict"},
+            )
+        if data.booking_notifications is None:
+            data.booking_notifications = current.booking_notifications
+        if data == current:
+            return current
+
+        venue.settings_version += 1
         venue.hours = [h.model_dump() if h else None for h in data.hours]
         venue.step = data.step
         venue.chat_id = int(data.chat_id) if data.chat_id else None
         venue.digest_at = time.fromisoformat(data.digest_at)
         venue.reminder_minutes = data.reminder_minutes
-        if data.booking_notifications is not None:
+        if (data.booking_notifications is not None
+                and data.booking_notifications != current.booking_notifications):
             flags = data.booking_notifications.model_dump()
             disabled = [kind for kind, enabled in flags.items() if not enabled]
             venue.booking_notifications = flags
@@ -91,16 +111,17 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
                     NotificationJob.event_kind.in_(disabled),
                     NotificationJob.claim_id.is_(None),
                 ).values(finished=True))
-        jobs = session.scalars(select(NotificationJob).where(
-            NotificationJob.venue_id == venue.id,
-            NotificationJob.finished.is_(False),
-            NotificationJob.reservation_id.is_not(None),
-            NotificationJob.event_kind.is_(None),
-        ))
-        for job in jobs:
-            booking = session.get(Reservation, job.reservation_id)
-            if booking:
-                job.due_at = booking.starts_at - timedelta(minutes=data.reminder_minutes)
+        if data.reminder_minutes != current.reminder_minutes:
+            jobs = session.scalars(select(NotificationJob).where(
+                NotificationJob.venue_id == venue.id,
+                NotificationJob.finished.is_(False),
+                NotificationJob.reservation_id.is_not(None),
+                NotificationJob.event_kind.is_(None),
+            ))
+            for job in jobs:
+                booking = session.get(Reservation, job.reservation_id)
+                if booking:
+                    job.due_at = booking.starts_at - timedelta(minutes=data.reminder_minutes)
         return settings_view(venue)
 
 

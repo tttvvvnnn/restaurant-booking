@@ -3,14 +3,17 @@ import { display, labels, mergeFields, type Choices, type Field } from './bookin
 import { Sheet, SheetTitle } from './components/ui/sheet'
 import { Button } from './components/ui/button'
 
-export type Review = { base: Booking; local: Fields; remote?: Booking; choices: Choices; loadError?: string; deleted?: boolean }
+export type Review = {
+  base: Booking; local: Fields; remote?: Booking; choices: Choices
+  automaticName: boolean; loadError?: string; deleted?: boolean
+}
 
 export function BookingConflict({ review, pending, choose, confirm, close, retry, leave }: {
   review: Review; pending: boolean; choose: (key: Field, value: 'local' | 'remote') => void
   confirm: () => void; close: () => void; retry: () => void; leave: () => void
 }) {
   const { base, local, remote, choices, deleted } = review
-  const diff = remote && mergeFields(base, local, remote, choices)
+  const diff = remote && mergeFields(base, local, remote, choices, review.automaticName)
   const conflicts = diff?.changes.filter(c => c.conflict) ?? []
   const onlyCount = conflicts.length === 1 && conflicts[0].key === 'count' && diff?.changes.length === 1
   const groups = [
@@ -23,7 +26,9 @@ export function BookingConflict({ review, pending, choose, confirm, close, retry
       <Button variant="primary" onClick={leave}>К списку бронирований</Button></>
     : <>
       {remote && diff ? <>
-        <p>{onlyCount ? 'Другой сотрудник тоже изменил количество гостей. Выберите, какое значение сохранить.'
+        <p>{conflicts.some(c => c.key === 'contact')
+          ? 'Другой сотрудник изменил контактные данные брони. Выберите, какие телефон и имя сохранить.'
+          : onlyCount ? 'Другой сотрудник тоже изменил количество гостей. Выберите, какое значение сохранить.'
           : 'Другой сотрудник изменил эту бронь, пока вы её редактировали. Проверьте изменения перед сохранением.'}</p>
         {groups.map(({ title, items, source }) => source && items?.length ? <section className="panel" key={title}>
           <h3>{title}</h3>{items.map(c => <p key={c.key}>{labels[c.key]}<br /><strong>

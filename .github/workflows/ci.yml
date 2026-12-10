@@ -83,6 +83,7 @@ jobs:
           trap 'kill "$api" "$server" 2>/dev/null || true' EXIT
           curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8417/api/health/ready
           node tests/booking-conflict-postgres.mjs
+          node tests/settings-conflict-postgres.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: api-contract
