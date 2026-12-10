@@ -61,6 +61,11 @@ async function run(width) {
     await page.getByRole('button', { name: /^Пятница,/ }).click()
     await page.locator('.schedule-editor:visible').getByLabel('Закрытие', { exact: true }).fill(value)
   }
+  async function saveForm() {
+    // At narrow widths the sticky footer can be underneath the current scroll position.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await button('Сохранить').click()
+  }
   try {
     await page.goto('http://127.0.0.1:4173/')
     await page.getByRole('button', { name: /Пицца Паста Гриль/ }).click()
@@ -71,13 +76,13 @@ async function run(width) {
       booking_notifications: { ...baseline.booking_notifications, created: true },
     }, 0)
     await page.getByText('Отмена брони', { exact: true }).click()
-    await button('Сохранить').click()
+    await saveForm()
     await sheet.getByText('Обе правки можно сохранить').waitFor()
     assert.equal((await settings()).reminder_minutes, 30)
     await shot('independent')
     await button('Вернуться к редактированию').click()
     assert.equal(await remind.inputValue(), '60')
-    await button('Сохранить').click()
+    await saveForm()
     await sheet.waitFor()
     await button('Сохранить изменения').click()
     await note.waitFor()
@@ -92,7 +97,7 @@ async function run(width) {
       ...combined, hours: combined.hours.map((day, i) => i === 4 ? { ...day, closes: '02:00' } : day),
     }, 0)
     failRead = true
-    await button('Сохранить').click()
+    await saveForm()
     await readFail.waitFor()
     assert.equal(await button('Сохранить изменения').count(), 0)
     await shot('network')
@@ -120,7 +125,7 @@ async function run(width) {
     await remind.fill('72')
     await page.getByRole('tab', { name: 'ПивБар' }).click()
     await remind.fill(String(originalBar.reminder_minutes + 1))
-    await button('Сохранить').click()
+    await saveForm()
     await note.waitFor()
     assert.equal((await settings()).reminder_minutes, 60)
     assert.equal((await settings('beer-bar')).version, originalBar.version + 1)
