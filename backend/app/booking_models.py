@@ -18,6 +18,7 @@ class VenueRecord(Base):
     chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_at: Mapped[time]
     reminder_minutes: Mapped[int]
+    settings_version: Mapped[int] = mapped_column(server_default=text("1"))
     booking_notifications: Mapped[dict[str, bool]] = mapped_column(
         JSON, server_default=text("'{}'"),
     )
@@ -105,4 +106,5 @@ class NotificationJob(Base):
     digest_chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_offset: Mapped[int | None]
     event_kind: Mapped[str | None] = mapped_column(String(16))
+    # Compatibility snapshot for previous workers; current workers render from reservation and audit.
     event_text: Mapped[str | None] = mapped_column(Text)

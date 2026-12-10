@@ -1,32 +1,29 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ChevronDown, Clock } from 'lucide-react'
 import type { Venue } from './api'
-import { staffApi, venueApi, type Settings, type Staff } from './bookingApi'
+import { BookingApiError, staffApi, venueApi, type Settings, type Staff } from './bookingApi'
+import { SettingsConflict, type SettingsReview } from './SettingsConflict'
+import { bookingEvents, days, defaultBookingNotifications, mergeSettings } from './settingsMerge'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Disclosure } from './components/ui/disclosure'
 import { Input, NativeSelect } from './components/ui/fields'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs'
 
-const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
 const shortDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const roles: Record<Staff['role'], string> = { admin: 'Администратор', waiter: 'Официант' }
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
 const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
-const bookingEvents = [
-  ['created', 'Новая бронь'],
-  ['status_changed', 'Смена статуса'],
-  ['cancelled', 'Отмена брони'],
-  ['arrived', 'Гости пришли'],
-] as const
-const defaultBookingNotifications = { created: false, status_changed: false, cancelled: false, arrived: false }
 
 export function Administration({ venue, venues, version }: {
   venue: Venue; venues: Venue[]; version?: string
 }) {
   const [selected, selectVenue] = useState(venue.id)
   const [settings, setSettings] = useState<Settings>()
+  const [base, setBase] = useState<Settings>()
+  const [review, setReview] = useState<SettingsReview>()
+  const saving = useRef(false)
   const [staff, setStaff] = useState<Staff[]>([])
   const [id, setId] = useState('')
   const [query, setQuery] = useState('')
@@ -39,7 +36,7 @@ export function Administration({ venue, venues, version }: {
 
   useEffect(() => {
     let active = true
-    api.settings().then((data) => { if (active) setSettings(data) },
+    api.settings().then((data) => { if (active) { setBase(data); setSettings(data) } },
       (failure: unknown) => { if (active) setError(message(failure)) })
     return () => { active = false }
   }, [api])
@@ -55,9 +52,9 @@ export function Administration({ venue, venues, version }: {
     setSettings((current) => current && { ...current, [key]: value })
   }
 
-  async function save(event: FormEvent) {
+  function save(event: FormEvent) {
     event.preventDefault()
-    if (!settings) return
+    if (!settings || !base || pending || review) return
     const invalidDay = settings.hours.findIndex((hours) => hours &&
       (!hours.opens || !hours.closes || hours.opens === hours.closes))
     if (invalidDay >= 0) {
@@ -65,13 +62,54 @@ export function Administration({ venue, venues, version }: {
       setError(`${days[invalidDay]}: укажите разное время открытия и закрытия.`)
       return
     }
+    void submitSettings(base, settings)
+  }
+
+  async function readLatest(snapshot: SettingsReview) {
+    setReview(snapshot)
+    try { setReview({ ...snapshot, remote: await api.settings() }) }
+    catch (failure) {
+      setReview({ ...snapshot, loadError: failure instanceof BookingApiError ? failure.message
+        : 'Не удалось загрузить актуальные настройки. Ваши изменения сохранены в форме.' })
+    }
+  }
+
+  async function submitSettings(expected: Settings, draft: Settings) {
+    if (saving.current) return
+    saving.current = true
     setError(''); setNotice(''); setPending(true)
-    try { setSettings(await api.saveSettings(settings)); setNotice('Настройки сохранены.') }
-    catch (failure) { setError(message(failure)) }
-    finally { setPending(false) }
+    try {
+      const saved = await api.saveSettings({ ...draft, version: expected.version })
+      setBase(saved); setSettings(saved); setReview(undefined); setNotice('Настройки сохранены.')
+    } catch (failure) {
+      if (failure instanceof BookingApiError && failure.status === 409 && failure.code === 'settings_version_conflict') {
+        await readLatest({ base: expected, local: draft, choices: {} })
+      } else {
+        setReview(undefined)
+        setError(message(failure))
+      }
+    } finally { saving.current = false; setPending(false) }
+  }
+
+  function confirmMerge() {
+    if (!review?.remote || saving.current) return
+    const result = mergeSettings(review.base, review.local, review.remote, review.choices)
+    if (!result.ready) return
+    setBase(review.remote)
+    setSettings(result.merged)
+    void submitSettings(review.remote, result.merged)
+  }
+
+  async function retryRead() {
+    if (!review || saving.current) return
+    saving.current = true
+    setPending(true)
+    try { await readLatest({ ...review, loadError: undefined }) }
+    finally { saving.current = false; setPending(false) }
   }
 
   async function updateStaff(telegramId?: string) {
+    if (saving.current) return
     setError(''); setNotice(''); setPending(true)
     try {
       if (telegramId) await staffApi.revoke(telegramId)
@@ -88,13 +126,13 @@ export function Administration({ venue, venues, version }: {
   const bookingNotifications = settings?.booking_notifications ?? defaultBookingNotifications
 
   return <Tabs value={selected} className="flex min-w-0 flex-1 flex-col" onValueChange={(id) => {
-    if (selected === id || pending) return
-    setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(id)
+    if (selected === id || pending || review || saving.current) return
+    setBase(undefined); setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(id)
   }}>
     <TabsList className="venue-switch" aria-label="Заведение">{venues.map((item) =>
       <TabsTrigger key={item.id} value={item.id} disabled={pending}>{item.name}</TabsTrigger>)}</TabsList>
     <TabsContent value={selected}>
-    {settings ? <form id="venue-settings" className="stack settings-form" onSubmit={save}>
+    {settings ? <form id="venue-settings" className="stack settings-form" inert={pending || Boolean(review)} onSubmit={save}>
       <Disclosure className="panel" title={<>График работы <small>{settings.step} мин · шаг</small></>}>
         <div className="schedule-week">{days.map((day, i) => {
           const hours = settings.hours[i]
@@ -183,6 +221,9 @@ export function Administration({ venue, venues, version }: {
           (employee) => employee.telegram_id === id)?.active ? 'Обновить доступ' : 'Выдать доступ'}</Button>
       </form>
     </Disclosure>
+    {review && <SettingsConflict review={review} pending={pending}
+      choose={(key, side) => setReview({ ...review, choices: { ...review.choices, [key]: side } })}
+      confirm={confirmMerge} close={() => setReview(undefined)} retry={retryRead} />}
     {error && <p role="alert" className="error">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {(settings || version) && <div className="bottom-action">

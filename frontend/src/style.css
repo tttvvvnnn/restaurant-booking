@@ -199,6 +199,8 @@ button:disabled { cursor: wait; }
 .booking-profile p { margin: 0; }
 .booking-profile > .status { justify-self: start; }
 .guest-panel { background: var(--tint); }
+.guest-name-suggestion { display: grid; gap: .5rem; overflow-wrap: anywhere; }
+.guest-name-suggestion p { margin: 0; }
 .error, .danger { color: var(--danger); border-color: var(--danger); }
 .error { border-inline-start: .2rem solid var(--danger); padding-inline-start: .65rem; }
 input::placeholder { color: var(--muted); }
@@ -294,6 +296,17 @@ summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650;
 .sheet .status[aria-pressed="true"] { outline: 2px solid var(--accent); }
 .call-sheet > :is(input, a, button, small) { width: 100%; margin-top: .65rem; }
 .phone-number { font-weight: 650; }
+.booking-edit-fields, .conflict-sheet fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+.booking-edit-fields { flex: 1; }
+.conflict-sheet { overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.conflict-sheet h2, .conflict-sheet h3, .conflict-sheet p { margin: 0; }
+.conflict-sheet h3, .conflict-sheet small { font-size: .88rem; color: var(--muted); }
+.conflict-sheet .panel p { margin-top: .35rem; }
+.conflict-option { display: flex; align-items: center; gap: .75rem; min-height: 48px; margin-top: .5rem; border: 1px solid var(--line); padding: .6rem; border-radius: .75rem; }
+.conflict-option input { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
+.conflict-option small { display: block; }
+.merge-note { background: var(--tint); color: var(--accent); border-radius: .65rem; padding: .6rem .8rem; }
+.booking-saved { position: fixed; bottom: calc(4.5rem + env(safe-area-inset-bottom)); inset-inline: 1rem; max-width: 32rem; margin: auto; z-index: 3; pointer-events: none; }
 .dial-link { display: grid; place-items: center; text-decoration: none; }
 @media (max-width: 350px) {
   main { padding-inline: .75rem; }
