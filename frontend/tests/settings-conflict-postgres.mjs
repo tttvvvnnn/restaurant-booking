@@ -61,9 +61,23 @@ async function run(width) {
     await page.getByRole('button', { name: /^Пятница,/ }).click()
     await page.locator('.schedule-editor:visible').getByLabel('Закрытие', { exact: true }).fill(value)
   }
-  async function saveForm() {
-    // Exercise native form submission via the settings footer's keyboard action.
-    await button('Сохранить').press('Enter')
+  async function saveForm(action = 'click') {
+    const save = button('Сохранить')
+    try { await save[action]({ timeout: 5000 }) }
+    catch (error) {
+      console.error(await save.evaluate(el => {
+        const describe = target => target && [target.tagName, target.className]
+        const rect = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        const footer = el.closest('.bottom-action')
+        return { width: innerWidth, height: innerHeight, scrollY, documentHeight: document.documentElement.scrollHeight,
+          viewport: { top: visualViewport?.offsetTop, height: visualViewport?.height, scale: visualViewport?.scale },
+          button: rect.toJSON(), footer: footer?.getBoundingClientRect().toJSON(),
+          footerPosition: footer && getComputedStyle(footer).position, hit: describe(hit),
+          active: describe(document.activeElement) }
+      }))
+      throw error
+    }
   }
   try {
     await page.goto('http://127.0.0.1:4173/')
@@ -81,7 +95,7 @@ async function run(width) {
     await shot('independent')
     await button('Вернуться к редактированию').click()
     assert.equal(await remind.inputValue(), '60')
-    await saveForm()
+    await saveForm('tap')
     await sheet.waitFor()
     await button('Сохранить изменения').click()
     await note.waitFor()
@@ -124,7 +138,7 @@ async function run(width) {
     await remind.fill('72')
     await page.getByRole('tab', { name: 'ПивБар' }).click()
     await remind.fill(String(originalBar.reminder_minutes + 1))
-    await saveForm()
+    await saveForm('tap')
     await note.waitFor()
     assert.equal((await settings()).reminder_minutes, 60)
     assert.equal((await settings('beer-bar')).version, originalBar.version + 1)
