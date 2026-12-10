@@ -10,7 +10,13 @@ from sqlalchemy.orm import Session
 
 from app.access import Administrator, Employee
 from app.booking import (
-    ACTIVE, ConflictDetail, HistoryEntry, closures_between, local_start, utc_boundary, venue_in,
+    ACTIVE,
+    ConflictDetail,
+    HistoryEntry,
+    closures_between,
+    local_start,
+    utc_boundary,
+    venue_in,
 )
 from app.booking_models import BookingClosure, ClosureAudit, Reservation, VenueRecord
 from app.db import Staff, engine
