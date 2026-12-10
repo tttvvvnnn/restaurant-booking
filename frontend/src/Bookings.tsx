@@ -8,6 +8,7 @@ import { Administration } from './Administration'
 import { ClosureEditor, formatClosure, offsetDay } from './ClosureEditor'
 import { BookingConflict, type Review } from './BookingConflict'
 import { editFields, mergeFields } from './bookingMerge'
+import { normalizeBookingPhone } from './bookingPhone'
 import { BookingApiError } from './bookingApi'
 import { browserDialTarget, dialTarget, displayPhone, loadLevel, revealDistance, swipeOffset, swipeResult } from './bookingActions'
 import { Badge } from './components/ui/badge'
@@ -481,11 +482,18 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
   onCall: (phone: string) => void
   done: (date: string, saved?: boolean) => void
 }) {
-  const [fields, setFields] = useState<Fields>(initial
-    ? editFields(initial)
-    : { date: day, time: '', phone: '+7', name: '', count: 2, comment: '' })
+  const [draft, setDraft] = useState<{ fields: Fields; automaticName: boolean }>(() => ({
+    fields: initial ? editFields(initial)
+      : { date: day, time: '', phone: '+7', name: '', count: 2, comment: '' },
+    automaticName: false,
+  }))
+  const { fields, automaticName } = draft
+  const phone = normalizeBookingPhone(fields.phone)
   const [slots, setSlots] = useState<string[]>([])
-  const [guest, setGuest] = useState<Guest>()
+  const [lookup, setLookup] = useState<{ phone: string; guest: Guest }>()
+  const guest = lookup?.phone === phone ? lookup?.guest : undefined
+  const suggestedName = !automaticName && fields.name.trim() && guest?.name?.trim() !== fields.name.trim()
+    ? guest?.name : undefined
   const [history, setHistory] = useState<History[]>([])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -493,8 +501,8 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
   const [base, setBase] = useState(initial)
   const [review, setReview] = useState<Review>()
   const saving = useRef(false)
+  const nameEdits = useRef(0)
   const [requestId] = useState(() => crypto.randomUUID())
-  const suggested = useRef('')
   const bookingId = initial?.id
 
   useEffect(() => {
@@ -514,30 +522,38 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
   }, [api, bookingId, initial?.version])
 
   useEffect(() => {
+    if (!phone || !editing) return
     let active = true
-    const length = fields.phone.replace(/\D/g, '').length
-    if (length === 10 || length === 11) {
-      const timer = window.setTimeout(() => {
-        api.guest(fields.phone).then((data) => {
-          if (!active) return
-          setGuest(data)
-          if (data.name) {
-            const name = data.name
-            const previous = suggested.current
-            suggested.current = name
-            setFields((current) => !current.name || current.name === previous ? { ...current, name } : current)
-          }
-        }, (failure: unknown) => { if (active) setError(message(failure)) })
-      }, 250)
-      return () => { active = false; window.clearTimeout(timer) }
-    }
-    return () => { active = false }
-  }, [api, fields.phone])
+    const nameRevision = nameEdits.current
+    const timer = window.setTimeout(() => {
+      api.guest(phone).then((data) => {
+        if (!active) return
+        setLookup({ phone, guest: data })
+        const name = data.name
+        if (!name || saving.current || nameEdits.current !== nameRevision) return
+        setDraft((current) => {
+          if (normalizeBookingPhone(current.fields.phone) !== phone ||
+            (current.fields.name && !current.automaticName)) return current
+          return { fields: { ...current.fields, name }, automaticName: true }
+        })
+      }, () => { if (active) setLookup(undefined) })
+    }, 250)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [api, editing, phone])
 
   function update<K extends keyof Fields>(key: K, value: Fields[K]) {
-    setFields((current) => ({ ...current, [key]: value, ...(key === 'date' ? { time: '' } : {}) }))
+    if (key === 'name') nameEdits.current++
+    const phoneChanged = key === 'phone' && normalizeBookingPhone(String(value)) !== phone
+    if (phoneChanged) setLookup(undefined)
+    setDraft((current) => ({
+      fields: {
+        ...current.fields, [key]: value,
+        ...(key === 'date' ? { time: '' } : {}),
+        ...(phoneChanged && current.automaticName ? { name: '' } : {}),
+      },
+      automaticName: current.automaticName && !phoneChanged && key !== 'name',
+    }))
     if (key === 'date') setSlots([])
-    if (key === 'phone') setGuest(undefined)
   }
 
   async function readLatest(snapshot: Review) {
@@ -583,7 +599,12 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
     if (!result.ready) return
     // Keep the accepted snapshot and its draft together, including on a second conflict.
     setBase(review.remote)
-    setFields(result.merged)
+    nameEdits.current++
+    const samePhone = normalizeBookingPhone(result.merged.phone) === phone
+    if (!samePhone) setLookup(undefined)
+    const nameChange = result.changes.find(({ key }) => key === 'name')
+    const tookRemoteName = nameChange?.theirs && review.choices.name !== 'local'
+    setDraft({ fields: result.merged, automaticName: automaticName && samePhone && !tookRemoteName })
     void save(review.remote, result.merged)
   }
 
@@ -615,7 +636,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
       <div className="profile-actions">
         <Button className="call-button" aria-label="Позвонить" onClick={() => onCall(initial.phone)}><PhoneIcon /></Button>
         <Button className="call-button" aria-label="Редактировать" onClick={() => {
-          setBase(initial); setFields(editFields(initial)); setEditing(true)
+          setBase(initial); setDraft({ fields: editFields(initial), automaticName: false }); setEditing(true)
         }}><EditIcon /></Button>
         <Button className="call-button danger" aria-label="Удалить" disabled={pending} onClick={remove}><CloseIcon /></Button>
       </div>
@@ -651,6 +672,13 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, done }: {
         </div>}
       <label>ФИО<Input required maxLength={160} value={fields.name}
         onChange={(event) => update('name', event.target.value)} /></label>
+      {suggestedName && <div className="panel guest-name-suggestion">
+        <p role="status">В базе найдено другое имя: <strong>{suggestedName}</strong></p>
+        <Button type="button" variant="outline" onClick={() => {
+          nameEdits.current++
+          setDraft((current) => ({ fields: { ...current.fields, name: suggestedName }, automaticName: true }))
+        }}>Использовать имя из базы</Button>
+      </div>}
       <label>Гостей<Input type="number" required min={1} max={999} value={fields.count || ''}
         onChange={(event) => update('count', Number(event.target.value))} /></label>
       <label>Комментарий<Textarea maxLength={2000} value={fields.comment ?? ''}

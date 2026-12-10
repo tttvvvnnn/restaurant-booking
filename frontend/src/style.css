@@ -199,6 +199,8 @@ button:disabled { cursor: wait; }
 .booking-profile p { margin: 0; }
 .booking-profile > .status { justify-self: start; }
 .guest-panel { background: var(--tint); }
+.guest-name-suggestion { display: grid; gap: .5rem; overflow-wrap: anywhere; }
+.guest-name-suggestion p { margin: 0; }
 .error, .danger { color: var(--danger); border-color: var(--danger); }
 .error { border-inline-start: .2rem solid var(--danger); padding-inline-start: .65rem; }
 input::placeholder { color: var(--muted); }

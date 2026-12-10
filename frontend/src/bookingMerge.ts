@@ -1,4 +1,5 @@
 import type { Fields } from './bookingApi'
+import { normalizeBookingPhone } from './bookingPhone'
 
 export const labels = {
   schedule: 'Дата и время', name: 'ФИО', phone: 'Телефон', count: 'Количество гостей', comment: 'Комментарий',
@@ -18,9 +19,7 @@ export function display(f: Fields, key: Field) {
 
 function comparable(f: Fields, key: Field) {
   if (key !== 'phone') return display(f, key)
-  const digits = f.phone.replace(/\D/g, '')
-  if (digits.length === 10) return '7' + digits
-  return digits.replace(/^8(?=\d{10}$)/, '7')
+  return normalizeBookingPhone(f.phone) ?? f.phone.trim()
 }
 
 export function mergeFields(base: Fields, local: Fields, remote: Fields, choices: Choices = {}) {
