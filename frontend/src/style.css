@@ -271,7 +271,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
 summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650; }
 .settings-form { margin-bottom: var(--gap); }
 .settings-form .disclosure-trigger small { margin-inline-start: .35rem; color: var(--muted); font-weight: 400; }
-.notification-field { grid-template-columns: minmax(0, 1fr) minmax(0, 40%); align-items: center; gap: .5rem; }
+.notification-field { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 .notification-field > input { min-width: 0; width: 100%; }
 .booking-event-settings { margin: 0; padding: .5rem 0 0; min-width: 0; border: 0; border-top: 1px solid var(--soft-line); }
 .booking-event-settings h3 { margin: 0 0 .15rem; color: var(--accent); font-size: .9rem; }

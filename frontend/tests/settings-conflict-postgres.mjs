@@ -85,9 +85,10 @@ async function run(width) {
     await remind.fill('60')
     await settings('restaurant', {
       ...baseline, hours: baseline.hours.map((day, i) => i === 4 ? { ...day, closes: '01:00' } : day),
-      booking_notifications: { ...baseline.booking_notifications, created: true },
+      booking_notifications: { ...baseline.booking_notifications, created: true, no_show: true },
     }, 0)
     await page.getByText('Бронь отменена', { exact: true }).click()
+    await page.getByText('Мероприятие изменено', { exact: true }).click()
     await saveForm()
     await sheet.getByText('Обе правки можно сохранить').waitFor()
     assert.equal((await settings()).reminder_minutes, 30)
@@ -102,6 +103,8 @@ async function run(width) {
     assert.equal(combined.reminder_minutes, 60)
     assert.equal(combined.hours[4].closes, '01:00')
     assert.ok(combined.booking_notifications.created && combined.booking_notifications.cancelled)
+    assert.ok(combined.booking_notifications.no_show)
+    assert.equal(combined.booking_notifications.closure_changed, false)
 
     await page.getByText('График работы', { exact: false }).click()
     await changeFriday('22:00')
