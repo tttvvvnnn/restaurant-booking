@@ -1,5 +1,5 @@
 import type { components } from './api-schema'
-import { networkError } from './apiErrors'
+import { actionError, networkError } from './apiErrors'
 
 export type Venue = components['schemas']['Venue']
 export type VenueList = components['schemas']['VenueList']
@@ -27,5 +27,6 @@ export async function loadVenues(
   if (response.status === 401) throw new Error('Откройте приложение из Telegram-бота.')
   if (response.status === 403) throw new Error('Попросите администратора выдать вам доступ.')
   if (!response.ok) throw new Error('Не удалось загрузить заведения. Попробуйте ещё раз.')
-  return response.json()
+  try { return await response.json() as VenueList }
+  catch { throw new Error(actionError) }
 }

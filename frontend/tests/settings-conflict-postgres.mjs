@@ -140,6 +140,8 @@ async function run(width) {
 
     await remind.fill('72')
     await page.getByRole('tab', { name: 'ПивБар' }).click()
+    await page.getByRole('dialog', { name: 'Несохранённые изменения' })
+      .getByRole('button', { name: 'Выйти без сохранения' }).click()
     await remind.fill(String(originalBar.reminder_minutes + 1))
     await saveForm('tap')
     await note.waitFor()
