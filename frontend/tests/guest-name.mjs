@@ -18,7 +18,6 @@ async function run(width) {
   const phone = page.getByLabel('Телефон', { exact: true })
   const name = page.getByLabel('ФИО', { exact: true })
   const useName = page.getByRole('button', { name: 'Использовать имя из базы' })
-  const lookup = '**/guests/lookup'
   let requests = 0, patchCount = 0, latest = booking
   let releaseSlow
   const waitSlow = new Promise(resolve => { releaseSlow = resolve })
