@@ -29,6 +29,37 @@ def test_venues_requires_a_session() -> None:
     assert TestClient(app).get("/api/v1/venues").status_code == 401
 
 
+def test_openapi_documents_conflict_body_and_version_headers() -> None:
+    paths = app.openapi()["paths"]
+    venues = "/api/v1/venues/{venue_id}"
+    operations = {
+        (venues + "/reservations", "post"): "creation_replay_conflict",
+        (venues + "/reservations/{booking_id}", "patch"): "version_conflict",
+        (venues + "/reservations/{booking_id}", "delete"): None,
+        (venues + "/settings", "patch"): "settings_version_conflict",
+        (venues + "/closures", "post"): None,
+        (venues + "/closures/{closure_id}", "patch"): None,
+        (venues + "/closures/{closure_id}", "delete"): None,
+    }
+    for (path, method), code in operations.items():
+        response = paths[path][method]["responses"]["409"]
+        schema = response["content"]["application/json"]["schema"]
+        common = {"$ref": "#/components/schemas/ConflictDetail"}
+        if code == "creation_replay_conflict":
+            assert schema["anyOf"] == [
+                common, {"$ref": "#/components/schemas/CreationReplayConflict"},
+            ]
+        else:
+            assert schema == common
+        headers = response.get("headers", {})
+        if code is None:
+            assert "X-Booking-Error" not in headers
+        else:
+            header = headers["X-Booking-Error"]
+            assert header["schema"]["const"] == code
+            assert header.get("required", False) == (code == "settings_version_conflict")
+
+
 def test_expired_and_tampered_telegram_data(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BOT_TOKEN", TOKEN)
     client = TestClient(app)

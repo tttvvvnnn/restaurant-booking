@@ -1,13 +1,33 @@
 import type { Settings } from './bookingApi'
 
 export const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
-export const bookingEvents = [
-  ['created', 'Новая бронь'],
-  ['status_changed', 'Смена статуса'],
-  ['cancelled', 'Отмена брони'],
-  ['arrived', 'Гости пришли'],
-] as const
-export const defaultBookingNotifications = { created: false, status_changed: false, cancelled: false, arrived: false }
+type Notifications = NonNullable<Settings['booking_notifications']>
+type Toggle = [keyof Notifications, string, boolean]
+export const notificationGroups: ReadonlyArray<[string, readonly Toggle[]]> = [
+  ['Регулярные уведомления', [
+    ['digest', 'Ежедневная сводка', true],
+    ['reminder', 'Напоминание о брони', true],
+  ]],
+  ['Бронирования', [
+    ['created', 'Новая бронь', true],
+    ['changed', 'Бронь изменена', true],
+    ['confirmed', 'Бронь подтверждена', false],
+    ['arrived', 'Гости пришли', false],
+    ['no_show', 'Гости не пришли', false],
+    ['cancelled', 'Бронь отменена', true],
+    ['deleted', 'Бронь удалена', true],
+    ['new_again', 'Возврат статуса «Новая»', false],
+  ]],
+  ['Мероприятия', [
+    ['closure_created', 'Бронирование закрыто', true],
+    ['closure_changed', 'Мероприятие изменено', true],
+    ['closure_reopened', 'Бронирование открыто', true],
+  ]],
+]
+const toggles = notificationGroups.flatMap(([, entries]) => entries)
+export const defaultBookingNotifications = Object.fromEntries(
+  toggles.map(([key, , value]) => [key, value]),
+) as Notifications
 
 export type Side = 'local' | 'remote'
 export type SettingsChoices = Partial<Record<string, Side>>
@@ -41,10 +61,10 @@ export function mergeSettings(base: Settings, local: Settings, remote: Settings,
   }
 
   const labels = {
-    step: 'Шаг бронирования',
+    step: 'Интервал бронирования, мин',
     digest_at: 'Время ежедневной сводки',
-    reminder_minutes: 'Напоминание о бронировании',
-    chat_id: 'ID чата',
+    reminder_minutes: 'За сколько минут напомнить',
+    chat_id: 'ID чата для уведомлений',
   } as const
   for (const key of Object.keys(labels) as (keyof typeof labels)[]) {
     const format = (settings: Settings) => {
@@ -54,8 +74,8 @@ export function mergeSettings(base: Settings, local: Settings, remote: Settings,
     if (compare(key, labels[key], format(base), format(local), format(remote))) Object.assign(merged, { [key]: local[key] })
   }
 
-  for (const [key, label] of bookingEvents) {
-    const enabled = (settings: Settings) => Boolean(settings.booking_notifications?.[key])
+  for (const [key, label, defaultValue] of toggles) {
+    const enabled = (settings: Settings) => settings.booking_notifications?.[key] ?? defaultValue
     const format = (settings: Settings) => enabled(settings) ? 'Включено' : 'Выключено'
     if (compare(key, label, format(base), format(local), format(remote))) notifications[key] = enabled(local)
   }

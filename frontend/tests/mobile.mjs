@@ -43,7 +43,7 @@ async function checkLayout(page, label) {
 }
 
 try {
-  for (const width of [320, 375, 390, 430]) {
+  for (const width of [320, 360, 375, 390, 430]) {
     const page = await browser.newPage({
       viewport: { width, height: 844 }, isMobile: true, hasTouch: true,
       reducedMotion: width === 320 ? 'reduce' : 'no-preference',
@@ -106,6 +106,7 @@ try {
       await page.getByRole('button', { name: 'Подтвердить закрытие' }).waitFor()
       await checkLayout(page, `${width} · closure form and preview`)
       await page.getByRole('button', { name: 'Назад' }).click()
+      await page.getByRole('button', { name: 'Выйти без сохранения' }).click()
     }
     await page.getByRole('button', { name: 'Открыть список' }).click()
     const call = page.getByRole('button', { name: 'Позвонить' })
@@ -153,9 +154,15 @@ try {
     await page.getByRole('button', { name: 'Назад' }).click()
     await page.getByRole('button', { name: /Анна Волкова/ }).click()
     await page.getByRole('button', { name: 'Редактировать' }).waitFor()
-    const iconSizes = await page.locator('.profile-actions svg').evaluateAll((icons) =>
-      icons.map((icon) => [icon.getBoundingClientRect().width, icon.getBoundingClientRect().height]))
-    assert.deepEqual(iconSizes, [[24, 24], [24, 24], [24, 24]])
+    await page.getByRole('button', { name: 'Сменить статус', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Сменить статус' }).waitFor()
+    await page.getByRole('button', { name: 'Закрыть' }).click()
+    const confirmation = page.waitForEvent('dialog').then(async (dialog) => {
+      assert.equal(dialog.message(), 'Удалить эту бронь?')
+      await dialog.dismiss()
+    })
+    await page.getByRole('button', { name: 'Удалить бронь', exact: true }).click()
+    await confirmation
     await page.getByText('История изменений', { exact: true }).click()
     await page.getByText('@maria_sokolova', { exact: true }).waitFor()
     await checkLayout(page, `${width} · booking details`)
@@ -180,19 +187,19 @@ try {
     })
     assert.ok(digestBounds, `${width} · digest input stays within notification card`)
     const createdSwitch = page.getByRole('switch', { name: 'Новая бронь', exact: true })
-    assert.equal(await page.getByRole('switch').count(), 4)
-    assert.equal(await createdSwitch.isChecked(), false)
-    await page.getByText('Новая бронь', { exact: true }).click()
+    assert.equal(await page.getByRole('switch').count(), 13)
     assert.equal(await createdSwitch.isChecked(), true)
+    await page.getByText('Новая бронь', { exact: true }).click()
+    assert.equal(await createdSwitch.isChecked(), false)
     await page.getByRole('button', { name: 'Сохранить' }).click()
     await page.getByText('Настройки сохранены.').waitFor()
-    assert.equal(savedSettings.get('/api/v1/venues/restaurant/settings').booking_notifications.created, true)
+    assert.equal(savedSettings.get('/api/v1/venues/restaurant/settings').booking_notifications.created, false)
     await inactiveTab.click()
-    await page.getByRole('group', { name: 'События с бронью' }).waitFor()
-    assert.equal(await createdSwitch.isChecked(), false)
-    await page.getByRole('tab', { name: 'Пицца Паста Гриль' }).click()
-    await page.getByRole('group', { name: 'События с бронью' }).waitFor()
+    await page.getByRole('group', { name: 'Бронирования' }).waitFor()
     assert.equal(await createdSwitch.isChecked(), true)
+    await page.getByRole('tab', { name: 'Пицца Паста Гриль' }).click()
+    await page.getByRole('group', { name: 'Бронирования' }).waitFor()
+    assert.equal(await createdSwitch.isChecked(), false)
     await page.getByText('График работы', { exact: false }).click()
     const weekday = page.getByRole('button', { name: /^Понедельник,/ })
     assert.equal(await page.locator('.schedule-row').count(), 7)
@@ -212,7 +219,7 @@ try {
     await checkLayout(page, `${width} · admin settings`)
     await page.close()
   }
-  console.log('Mobile layout and actions passed at 320, 375, 390 and 430 pixels.')
+  console.log('Mobile layout and actions passed at 320, 360, 375, 390 and 430 pixels.')
 } finally {
   await browser.close()
 }

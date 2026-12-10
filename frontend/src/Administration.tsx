@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ChevronDown, Clock } from 'lucide-react'
 import type { Venue } from './api'
-import { BookingApiError, staffApi, venueApi, type Settings, type Staff } from './bookingApi'
+import { BookingApiError, staffApi, venueApi, type BookingCall, type Settings, type Staff } from './bookingApi'
 import { SettingsConflict, type SettingsReview } from './SettingsConflict'
-import { bookingEvents, days, defaultBookingNotifications, mergeSettings } from './settingsMerge'
+import { useLeaveForm, useProtectForm } from './FormProtection'
+import { useFieldFeedback } from './fieldFeedback'
+import { days, defaultBookingNotifications, mergeSettings, notificationGroups } from './settingsMerge'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Disclosure } from './components/ui/disclosure'
@@ -16,8 +18,8 @@ const roles: Record<Staff['role'], string> = { admin: 'Администрато�
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
 const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
 
-export function Administration({ venue, venues, version }: {
-  venue: Venue; venues: Venue[]; version?: string
+export function Administration({ venue, venues, version, request }: {
+  venue: Venue; venues: Venue[]; version?: string; request: BookingCall
 }) {
   const [selected, selectVenue] = useState(venue.id)
   const [settings, setSettings] = useState<Settings>()
@@ -32,7 +34,11 @@ export function Administration({ venue, venues, version }: {
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const [openDay, setOpenDay] = useState<number>()
-  const api = useMemo(() => venueApi(selected), [selected])
+  const api = useMemo(() => venueApi(selected, request), [selected, request])
+  const staffClient = useMemo(() => staffApi(request), [request])
+  const leave = useLeaveForm()
+  const feedback = useFieldFeedback('settings-error')
+  useProtectForm(Boolean(settings && base && mergeSettings(base, settings, base).changes.length), pending)
 
   useEffect(() => {
     let active = true
@@ -43,12 +49,13 @@ export function Administration({ venue, venues, version }: {
 
   useEffect(() => {
     let active = true
-    staffApi.list().then((data) => { if (active) setStaff(data) },
+    staffClient.list().then((data) => { if (active) setStaff(data) },
       (failure: unknown) => { if (active) setError(message(failure)) })
     return () => { active = false }
-  }, [])
+  }, [staffClient])
 
   function update<K extends keyof Settings>(key: K, value: Settings[K]) {
+    feedback.clear(key)
     setSettings((current) => current && { ...current, [key]: value })
   }
 
@@ -69,7 +76,7 @@ export function Administration({ venue, venues, version }: {
     setReview(snapshot)
     try { setReview({ ...snapshot, remote: await api.settings() }) }
     catch (failure) {
-      setReview({ ...snapshot, loadError: failure instanceof BookingApiError ? failure.message
+      setReview({ ...snapshot, loadError: failure instanceof BookingApiError && failure.status !== 0 ? failure.message
         : 'Не удалось загрузить актуальные настройки. Ваши изменения сохранены в форме.' })
     }
   }
@@ -77,6 +84,7 @@ export function Administration({ venue, venues, version }: {
   async function submitSettings(expected: Settings, draft: Settings) {
     if (saving.current) return
     saving.current = true
+    feedback.clear()
     setError(''); setNotice(''); setPending(true)
     try {
       const saved = await api.saveSettings({ ...draft, version: expected.version })
@@ -86,7 +94,7 @@ export function Administration({ venue, venues, version }: {
         await readLatest({ base: expected, local: draft, choices: {} })
       } else {
         setReview(undefined)
-        setError(message(failure))
+        if (!feedback.capture(failure)) setError(message(failure))
       }
     } finally { saving.current = false; setPending(false) }
   }
@@ -112,9 +120,9 @@ export function Administration({ venue, venues, version }: {
     if (saving.current) return
     setError(''); setNotice(''); setPending(true)
     try {
-      if (telegramId) await staffApi.revoke(telegramId)
-      else { await staffApi.grant(id, role); setId(''); setQuery('') }
-      setStaff(await staffApi.list())
+      if (telegramId) await staffClient.revoke(telegramId)
+      else { await staffClient.grant(id, role); setId(''); setQuery('') }
+      setStaff(await staffClient.list())
       setNotice(telegramId ? 'Доступ отозван.' : 'Доступ обновлён.')
     } catch (failure) { setError(message(failure)) }
     finally { setPending(false) }
@@ -123,11 +131,14 @@ export function Administration({ venue, venues, version }: {
   const search = query.trim().replace(/^@/, '').toLocaleLowerCase('ru')
   const matches = staff.filter((employee) => !search ||
     [employee.display_name, employee.username].some((value) => value?.toLocaleLowerCase('ru').includes(search)))
-  const bookingNotifications = settings?.booking_notifications ?? defaultBookingNotifications
+  const bookingNotifications = { ...defaultBookingNotifications, ...settings?.booking_notifications }
 
-  return <Tabs value={selected} className="flex min-w-0 flex-1 flex-col" onValueChange={(id) => {
+  return <Tabs value={selected} activationMode="manual" className="flex min-w-0 flex-1 flex-col" onValueChange={(id) => {
     if (selected === id || pending || review || saving.current) return
-    setBase(undefined); setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(id)
+    leave(() => {
+      feedback.clear()
+      setBase(undefined); setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(id)
+    })
   }}>
     <TabsList className="venue-switch" aria-label="Заведение">{venues.map((item) =>
       <TabsTrigger key={item.id} value={item.id} disabled={pending}>{item.name}</TabsTrigger>)}</TabsList>
@@ -154,33 +165,44 @@ export function Administration({ venue, venues, version }: {
                 Заведение работает</label>
               {hours && <>
                 <label className="schedule-field">Открытие<Input type="time" required disabled={openDay !== i} value={hours.opens}
+                  {...feedback.props(`hours.${i}.opens`)}
                   onChange={(event) => setHours({ ...hours, opens: event.target.value })} /></label>
+                {feedback.render(`hours.${i}.opens`)}
                 <label className="schedule-field">Закрытие<Input type="time" required disabled={openDay !== i} value={hours.closes}
+                  {...feedback.props(`hours.${i}.closes`)}
                   onChange={(event) => setHours({ ...hours, closes: event.target.value })} /></label>
+                {feedback.render(`hours.${i}.closes`)}
               </>}
             </div>
           </div>
         })}</div>
-        <label className="hours">Шаг времени, мин<Input type="number" min={5} max={120} required value={settings.step || ''}
+        {feedback.render('hours')}
+        <label className="hours">Интервал бронирования, мин<Input type="number" min={5} max={120} required value={settings.step || ''}
+          {...feedback.props('step')}
           onChange={(event) => update('step', Number(event.target.value))} /></label>
+        {feedback.render('step')}
       </Disclosure>
       <div className="panel stack"><h2>Уведомления</h2>
         <label className="notification-field"><span id="digest-time-label">Время сводки</span><span className="native-picker time-picker">
           <span aria-hidden="true">{settings.digest_at || 'Выберите время'}
             <Clock aria-hidden="true" />
           </span>
-          <Input type="time" aria-labelledby="digest-time-label" required value={settings.digest_at}
+          <Input type="time" aria-labelledby="digest-time-label" required value={settings.digest_at} {...feedback.props('digest_at')}
             onChange={(event) => update('digest_at', event.target.value)} />
         </span></label>
-        <label className="notification-field">Напомнить за, мин<Input type="number" min={1} max={1440} required
-          value={settings.reminder_minutes || ''}
+        {feedback.render('digest_at')}
+        <label className="notification-field">За сколько минут напомнить<Input type="number" min={1} max={1440} required
+          value={settings.reminder_minutes || ''} {...feedback.props('reminder_minutes')}
           onChange={(event) => update('reminder_minutes', Number(event.target.value))} /></label>
-        <label className="notification-field">ID чата<Input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
+        {feedback.render('reminder_minutes')}
+        <label className="notification-field">ID чата для уведомлений<Input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
+          {...feedback.props('chat_id')}
           placeholder="-100…" onChange={(event) => update('chat_id', event.target.value || null)} /></label>
-        <fieldset className="booking-event-settings" aria-labelledby="booking-event-heading">
-          <h3 id="booking-event-heading">События с бронью</h3>
-          <p>Сообщения в чат выбранного заведения</p>
-          {bookingEvents.map(([kind, label]) => <label className="booking-event-switch" key={kind}>
+        {feedback.render('chat_id')}
+        {notificationGroups.map(([heading, entries], index) => <fieldset key={heading}
+          className="booking-event-settings" aria-labelledby={`notification-group-${index}`}>
+          <h3 id={`notification-group-${index}`}>{heading}</h3>
+          {entries.map(([kind, label]) => <label className="booking-event-switch" key={kind}>
             <span>{label}</span>
             <input className="sr-only" type="checkbox" role="switch" disabled={pending}
               checked={bookingNotifications[kind]}
@@ -189,7 +211,7 @@ export function Administration({ venue, venues, version }: {
               })} />
             <span className="switch-track" aria-hidden="true" />
           </label>)}
-        </fieldset>
+        </fieldset>)}
       </div>
     </form> : !error && <p role="status">Загружаем настройки…</p>}
     </TabsContent>
@@ -203,7 +225,7 @@ export function Administration({ venue, venues, version }: {
           }}>
           <strong>{employeeName(employee)}</strong>
           {employee.display_name && employee.username && <small>@{employee.username}</small>}
-          <Badge className="mt-1 bg-tint text-muted">{employee.active ? roles[employee.role] : 'Ожидает доступ'}</Badge>
+          <Badge className="mt-1 bg-tint text-muted">{employee.active ? roles[employee.role] : 'Ожидает доступа'}</Badge>
         </Button>
         {employee.active && <Button disabled={pending} onClick={() => {
           if (window.confirm(`Отозвать доступ у ${employeeName(employee)}?`)) void updateStaff(employee.telegram_id)

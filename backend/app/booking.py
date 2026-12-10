@@ -6,8 +6,8 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.access import Employee
@@ -20,19 +20,13 @@ from app.booking_models import (
     VenueRecord,
 )
 from app.db import Staff, engine
+from app.notification_messages import TRANSITIONS, booking_changes, booking_message, plain
+from app.notification_settings import enabled
 
 router = APIRouter(prefix="/api/v1/venues/{venue_id}")
 Status = Literal["new", "confirmed", "arrived", "no_show", "cancelled"]
 ACTIVE = ("new", "confirmed", "arrived")
 REMIND = ("new", "confirmed")
-STATUS_LABELS = {
-    "new": "Новая", "confirmed": "Подтверждена", "arrived": "Гости пришли",
-    "no_show": "Не пришли", "cancelled": "Отменена",
-}
-BOOKING_EVENT_TITLES = {
-    "created": "Новая бронь", "cancelled": "Бронь отменена",
-    "arrived": "Гости пришли", "status_changed": "Изменён статус брони",
-}
 
 
 class Contact(BaseModel):
@@ -61,6 +55,19 @@ class BookingEntry(BookingFields):
     id: UUID
     status: Status
     version: int
+
+
+class ConflictDetail(BaseModel):
+    detail: str
+
+
+class CreationReplayDetail(BaseModel):
+    message: str
+    original: BookingEntry
+
+
+class CreationReplayConflict(BaseModel):
+    detail: CreationReplayDetail
 
 
 class DayLoad(BaseModel):
@@ -171,14 +178,22 @@ def slots(venue: VenueRecord, day: date) -> list[str]:
     return sorted(available)
 
 
-def apply_fields(
-    session: Session, venue: VenueRecord, booking: Reservation, data: BookingFields,
-) -> None:
+def normalize_fields(data: BookingFields) -> BookingFields:
     name = data.name.strip()
     if not name:
         raise HTTPException(422, "Введите ФИО гостя")
     if data.time.tzinfo or data.time.second or data.time.microsecond:
         raise HTTPException(422, "Укажите местное время с точностью до минуты")
+    return BookingFields(
+        date=data.date, time=data.time, name=name, phone=phone_number(data.phone),
+        count=data.count, comment=data.comment.strip(),
+    )
+
+
+def apply_fields(
+    session: Session, venue: VenueRecord, booking: Reservation, data: BookingFields,
+) -> None:
+    data = normalize_fields(data)
     start = datetime.combine(data.date, data.time, ZoneInfo(venue.timezone)).astimezone(UTC)
     previous = getattr(booking, "starts_at", None)
     if start != previous and data.time.strftime("%H:%M") not in slots(venue, data.date):
@@ -189,10 +204,10 @@ def apply_fields(
     ).limit(1)) is not None:
         raise HTTPException(409, "Бронирование закрыто на это время. Выберите другое время.")
     booking.starts_at = start
-    booking.name = name
-    booking.phone = phone_number(data.phone)
+    booking.name = data.name
+    booking.phone = data.phone
     booking.count = data.count
-    booking.comment = data.comment.strip()
+    booking.comment = data.comment
 
 
 def audit(
@@ -210,52 +225,40 @@ def queue_reminder(session: Session, venue: VenueRecord, booking: Reservation) -
         return
     key = f"booking:{booking.id}:{booking.schedule_version}"
     if session.get(NotificationJob, key) is None:
+        planned_at = booking.starts_at - timedelta(minutes=venue.reminder_minutes)
         session.add(NotificationJob(
             key=key, venue_id=venue.id, reservation_id=booking.id,
             schedule_version=booking.schedule_version,
-            due_at=booking.starts_at - timedelta(minutes=venue.reminder_minutes),
+            due_at=planned_at, planned_at=planned_at,
             attempts=0, finished=False,
         ))
 
 
 def queue_booking_event(
-    session: Session, venue: VenueRecord, entry: BookingEntry, previous_status: Status | None,
+    session: Session, venue: VenueRecord, entry: BookingEntry, before: BookingEntry | None,
+    *, deleted: bool = False,
 ) -> None:
-    if previous_status is None:
-        kind = "created"
-    elif previous_status == entry.status:
-        return
-    elif entry.status == "cancelled":
-        kind = "cancelled"
-    elif entry.status == "arrived":
-        kind = "arrived"
+    flags = venue.booking_notifications
+    changes = booking_changes(before, entry) if before and enabled(flags, "changed") else []
+    if deleted or before is None:
+        kind = "deleted" if deleted else "created"
     else:
-        kind = "status_changed"
-    if not venue.chat_id or not venue.booking_notifications.get(kind, False):
+        transition = TRANSITIONS[entry.status] if before.status != entry.status else None
+        kind = transition if transition and enabled(flags, transition) else "changed" if changes else ""
+    if not venue.chat_id or not enabled(flags, kind):
         return
+    key = booking_event_key(entry.id, entry.version, deleted=deleted)
+    now = datetime.now(UTC)
     session.add(NotificationJob(
-        key=booking_event_key(entry.id, entry.version), venue_id=venue.id, reservation_id=entry.id,
-        due_at=datetime.now(UTC), attempts=0, finished=False, event_kind=kind,
-        # Older workers can still deliver jobs written during a rolling update or rollback.
-        event_text=booking_event_text(venue, entry, kind, previous_status),
+        key=key, venue_id=venue.id, reservation_id=entry.id,
+        due_at=now, planned_at=now, attempts=0, finished=False, event_kind=kind,
+        includes_changes=bool(changes),
+        event_text=plain(booking_message(venue.name, entry, kind, changes=changes)),
     ))
 
 
-def booking_event_key(booking_id: UUID, version: int) -> str:
-    return f"event:{booking_id}:{version}"
-
-
-def booking_event_text(
-    venue: VenueRecord, entry: BookingEntry, kind: str, previous_status: str | None,
-) -> str:
-    title = BOOKING_EVENT_TITLES[kind]
-    message = (
-        f"{title} · {venue.name}\n{entry.date:%d.%m.%Y} · {entry.time:%H:%M}\n"
-        f"{entry.name} · гостей: {entry.count}"
-    )
-    if previous_status is not None:
-        message += f"\n{STATUS_LABELS[previous_status]} → {STATUS_LABELS[entry.status]}"
-    return message
+def booking_event_key(booking_id: UUID, version: int, *, deleted: bool = False) -> str:
+    return f"{'delete' if deleted else 'event'}:{booking_id}:{version}"
 
 
 @router.get("/calendar")
@@ -340,15 +343,51 @@ def guest(venue_id: str, query: Contact, actor: Employee) -> GuestHistory:
         )
 
 
-@router.post("/reservations", status_code=201)
+def replay_creation(
+    session: Session, venue: VenueRecord, existing: Reservation, data: NewBooking, actor: int,
+) -> BookingEntry:
+    if existing.venue_id != venue.id or existing.created_by != actor or existing.deleted:
+        raise HTTPException(409, "Повторный запрос относится к другой брони")
+    snapshot = session.scalar(select(AuditEvent.after).where(
+        AuditEvent.reservation_id == existing.id,
+        AuditEvent.action == "created",
+        AuditEvent.actor == actor,
+    ).order_by(AuditEvent.id).limit(1))
+    try:
+        original = BookingEntry.model_validate(snapshot)
+    except ValidationError as error:
+        raise HTTPException(409, "Не удалось подтвердить первоначальные данные брони") from error
+    if original.id != existing.id or original.version != 1:
+        raise HTTPException(409, "Не удалось подтвердить первоначальные данные брони")
+    if normalize_fields(data) != BookingFields.model_validate(original.model_dump()):
+        detail = CreationReplayDetail(
+            message="Предыдущий запрос был успешно сохранён, но данные в форме отличаются от первоначальных",
+            original=original,
+        )
+        raise HTTPException(409, detail.model_dump(mode="json"),
+                            headers={"X-Booking-Error": "creation_replay_conflict"})
+    return serialize(venue, existing)
+
+
+@router.post("/reservations", status_code=201, responses={
+    409: {
+        "model": ConflictDetail | CreationReplayConflict,
+        "description": "Closed booking period or conflicting request ID",
+        "headers": {"X-Booking-Error": {
+            "description": "Present when the original and repeated creation requests differ",
+            "schema": {"type": "string", "const": "creation_replay_conflict"},
+        }},
+    },
+})
 def create(venue_id: str, data: NewBooking, actor: Employee) -> BookingEntry:
     with Session(engine) as session, session.begin():
+        # A request UUID is unique across venues. The venue lock alone cannot serialize
+        # simultaneous attempts that use the same UUID in different venues.
+        session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(data.id), 0))))
         venue = venue_in(session, venue_id, lock=True)
         existing = session.get(Reservation, data.id)
         if existing:
-            if existing.venue_id != venue_id or existing.created_by != actor or existing.deleted:
-                raise HTTPException(409, "Повторный запрос относится к другой брони")
-            return serialize(venue, existing)
+            return replay_creation(session, venue, existing, data, actor)
         booking = Reservation(
             id=data.id, venue_id=venue_id, status="new", created_by=actor,
             created_at=datetime.now(UTC), version=1, schedule_version=1, deleted=False,
@@ -393,18 +432,29 @@ def update_booking(
     audit(session, actor, booking, "updated", before.model_dump(mode="json"),
           result.model_dump(mode="json"))
     queue_reminder(session, venue, booking)
-    queue_booking_event(session, venue, result, before.status)
+    queue_booking_event(session, venue, result, before)
     return result
 
 
-@router.patch("/reservations/{booking_id}")
+@router.patch("/reservations/{booking_id}", responses={
+    409: {
+        "model": ConflictDetail,
+        "description": "Booking version conflict or closed booking period",
+        "headers": {"X-Booking-Error": {
+            "description": "Present when the supplied booking version is stale",
+            "schema": {"type": "string", "const": "version_conflict"},
+        }},
+    },
+})
 def change(venue_id: str, booking_id: UUID, data: BookingChange, actor: Employee) -> BookingEntry:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
         return update_booking(session, venue, booking_in(session, venue_id, booking_id), actor, data)
 
 
-@router.delete("/reservations/{booking_id}", status_code=204)
+@router.delete("/reservations/{booking_id}", status_code=204, responses={
+    409: {"model": ConflictDetail, "description": "Booking version conflict"},
+})
 def remove(venue_id: str, booking_id: UUID, version: int, actor: Employee) -> None:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
@@ -412,8 +462,9 @@ def remove(venue_id: str, booking_id: UUID, version: int, actor: Employee) -> No
         if booking.version != version:
             raise HTTPException(409, "Бронь уже изменилась. Откройте её заново")
         booking.deleted = True
-        audit(session, actor, booking, "deleted", serialize(venue, booking).model_dump(mode="json"),
-              {"deleted": True})
+        entry = serialize(venue, booking)
+        audit(session, actor, booking, "deleted", entry.model_dump(mode="json"), {"deleted": True})
+        queue_booking_event(session, venue, entry, None, deleted=True)
 
 
 @router.get("/reservations/{booking_id}/history")

@@ -5,7 +5,7 @@ import { Button } from './components/ui/button'
 
 export type Review = {
   base: Booking; local: Fields; remote?: Booking; choices: Choices
-  automaticName: boolean; loadError?: string; deleted?: boolean
+  automaticName: boolean; loadError?: string; deleted?: boolean; replay?: boolean
 }
 
 export function BookingConflict({ review, pending, choose, confirm, close, retry, leave }: {

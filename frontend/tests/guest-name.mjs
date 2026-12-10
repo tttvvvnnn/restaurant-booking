@@ -16,7 +16,7 @@ const booking = { id: 'sample-guest', date, time: '18:30', phone: first, name: i
 async function run(width) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true })
   const phone = page.getByLabel('Телефон', { exact: true })
-  const name = page.getByLabel('ФИО', { exact: true })
+  const name = page.getByLabel('Имя гостя', { exact: true })
   const useName = page.getByRole('button', { name: 'Использовать имя из базы' })
   let requests = 0, patchCount = 0, latest = booking
   let releaseSlow
@@ -111,6 +111,7 @@ async function run(width) {
     assert.equal(await page.getByText('Визитов:', { exact: false }).count(), 0)
 
     await page.getByRole('button', { name: 'Назад' }).click()
+    await page.getByRole('button', { name: 'Выйти без сохранения' }).click()
     await page.getByRole('button', { name: new RegExp(irina) }).click()
     await page.getByRole('button', { name: 'Редактировать' }).click()
     await useName.waitFor()
@@ -139,7 +140,7 @@ async function run(width) {
     await expectName(anna)
     latest = { ...latest, phone: second, version: latest.version + 1 }
     await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-    const contact = page.getByRole('group', { name: 'Телефон и ФИО' })
+    const contact = page.getByRole('group', { name: 'Телефон и имя гостя' })
     await contact.waitFor()
     assert.ok(await page.getByRole('button', { name: 'Сохранить изменения' }).isDisabled())
     await contact.getByRole('radio', { name: /Ваше изменение/ }).check()

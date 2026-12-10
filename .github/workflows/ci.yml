@@ -48,11 +48,16 @@ jobs:
           uv run --locked alembic upgrade head
           uv run --locked pytest
           uv run --locked python export_openapi.py > openapi.json
-      - name: Check TypeScript and build the frontend
+      - name: Generate TypeScript API types
         working-directory: frontend
         run: |
           npm ci
           npm run api:generate
+      - name: Verify generated API contracts match Git
+        run: bash .github/scripts/check-api-contract.sh
+      - name: Check TypeScript and build the frontend
+        working-directory: frontend
+        run: |
           npm run lint
           npm run typecheck
           npm test
@@ -71,6 +76,9 @@ jobs:
           node tests/mobile.mjs
           node tests/booking-conflict.mjs
           node tests/guest-name.mjs
+          node tests/ui-reliability.mjs
+          node tests/booking-visuals.mjs
+          node tests/notification-settings.mjs
           cd ../backend
           # Keep synthetic venues created by pytest out of the browser fixtures.
           docker exec "${{ job.services.postgres.id }}" createdb -U booking booking_browser
@@ -81,6 +89,7 @@ jobs:
           done
           export TEST_SESSION_A=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88001))')
           export TEST_SESSION_B=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88002))')
+          export TEST_SESSION_EXPIRED=$(uv run --locked python -c 'from unittest.mock import patch; from app.access import serializer; patch("time.time", return_value=1).start(); print(serializer().dumps(88002))')
           uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8417 &
           api=$!
           cd ../frontend
@@ -88,6 +97,9 @@ jobs:
           curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8417/api/health/ready
           node tests/booking-conflict-postgres.mjs
           node tests/settings-conflict-postgres.mjs
+          node tests/booking-creation-replay-postgres.mjs
+          node tests/live-bookings-postgres.mjs
+          node tests/access-postgres.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: api-contract

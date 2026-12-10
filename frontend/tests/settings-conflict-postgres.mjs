@@ -26,13 +26,16 @@ async function run(width) {
     ...snapshot,
     hours: Array.from({ length: 7 }, () => ({ opens: '12:00', closes: '23:00' })),
     reminder_minutes: 30, digest_at: '10:00', step: 15,
-    booking_notifications: { created: false, status_changed: false, cancelled: false, arrived: false },
+    booking_notifications: {
+      ...snapshot.booking_notifications, created: false, cancelled: false, arrived: false,
+      no_show: false, closure_changed: true,
+    },
   })
   const page = await browser.newPage({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })
   const button = name => page.getByRole('button', { name, exact: true })
   const note = page.getByText('Настройки сохранены.', { exact: true })
   const readFail = page.getByRole('button', { name: 'Повторить загрузку' })
-  const remind = page.getByLabel('Напомнить за, мин')
+  const remind = page.getByLabel('За сколько минут напомнить')
   const sheet = page.getByRole('dialog', { name: 'Настройки были изменены' })
   let failRead = false
   let patchCount = 0
@@ -85,9 +88,11 @@ async function run(width) {
     await remind.fill('60')
     await settings('restaurant', {
       ...baseline, hours: baseline.hours.map((day, i) => i === 4 ? { ...day, closes: '01:00' } : day),
-      booking_notifications: { ...baseline.booking_notifications, created: true },
+      booking_notifications: { ...baseline.booking_notifications, created: true, no_show: true },
     }, 0)
-    await page.getByText('Отмена брони', { exact: true }).click()
+    await page.getByText('Бронь отменена', { exact: true }).click()
+    await page.getByText('Мероприятие изменено', { exact: true }).click()
+    assert.equal(await page.getByRole('switch', { name: 'Мероприятие изменено' }).isChecked(), false)
     await saveForm()
     await sheet.getByText('Обе правки можно сохранить').waitFor()
     assert.equal((await settings()).reminder_minutes, 30)
@@ -102,6 +107,8 @@ async function run(width) {
     assert.equal(combined.reminder_minutes, 60)
     assert.equal(combined.hours[4].closes, '01:00')
     assert.ok(combined.booking_notifications.created && combined.booking_notifications.cancelled)
+    assert.ok(combined.booking_notifications.no_show)
+    assert.equal(combined.booking_notifications.closure_changed, false)
 
     await page.getByText('График работы', { exact: false }).click()
     await changeFriday('22:00')
@@ -140,6 +147,8 @@ async function run(width) {
 
     await remind.fill('72')
     await page.getByRole('tab', { name: 'ПивБар' }).click()
+    await page.getByRole('dialog', { name: 'Несохранённые изменения' })
+      .getByRole('button', { name: 'Выйти без сохранения' }).click()
     await remind.fill(String(originalBar.reminder_minutes + 1))
     await saveForm('tap')
     await note.waitFor()

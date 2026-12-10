@@ -56,7 +56,7 @@ async function run(width) {
     await edit(page)
     const colleague = await context.newPage()
     await edit(colleague)
-    await colleague.getByLabel('Гостей',{exact:true}).fill('7')
+    await colleague.getByLabel('Количество гостей',{exact:true}).fill('7')
     await colleague.getByRole('button',{name:'Сохранить',exact:true}).click()
     await colleague.getByText('Бронь сохранена').waitFor()
     await colleague.close()
@@ -82,7 +82,7 @@ async function run(width) {
 
     booking={...base}
     await edit(page)
-    await page.getByLabel('Гостей',{exact:true}).fill('6')
+    await page.getByLabel('Количество гостей',{exact:true}).fill('6')
     booking={...booking,count:7,status:'arrived',version:2}
     await button('Сохранить').click()
     await page.getByRole('radio').first().waitFor()
@@ -117,9 +117,9 @@ async function run(width) {
     assert.equal(writes,beforeRetry)
     await button('Вернуться к редактированию').click()
     const priorReads=reads
-    for (reject of [403,422,409]) {
+    for (reject of [422,409]) {
       await button('Сохранить').click()
-      await page.getByText('Действие недоступно',{exact:true}).waitFor()
+      await page.getByText('Не удалось выполнить действие. Попробуйте снова.',{exact:true}).waitFor()
       assert.equal(reads,priorReads)
       assert.equal(await page.getByRole('dialog').count(),0)
     }
@@ -129,6 +129,17 @@ async function run(width) {
     await shot('deleted')
     await button('К списку бронирований').click()
     assert.equal(booking,null)
+
+    booking={...base}; reject=403
+    await edit(page)
+    await page.locator('textarea').fill('Локальная заметка')
+    const beforeDenial=reads
+    await button('Сохранить').click()
+    await page.getByText('У вас нет доступа к этому действию.',{exact:true}).waitFor()
+    assert.equal(reads,beforeDenial)
+    assert.equal(await page.getByRole('dialog').count(),0)
+    await button('Открыть список').click()
+    await page.getByRole('button', {name:/Тестовый гость/}).waitFor()
   } catch (error) {
     console.error(await page.locator('body').ariaSnapshot())
     throw error

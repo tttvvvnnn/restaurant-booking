@@ -1,4 +1,5 @@
 import type { components } from './api-schema'
+import { actionError, describeApiError, networkError } from './apiErrors'
 
 type Models = components['schemas']
 export type Booking = Models['BookingEntry']
@@ -14,61 +15,115 @@ export type ClosureFields = Models['ClosureFields']
 export type ClosureConflict = Models['ClosureConflict']
 
 export class BookingApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string | null) {
+  constructor(message: string, readonly status: number, readonly code: string | null,
+    readonly fields: Record<string, string> = {}) {
     super(message)
   }
 }
 
-async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch('/api/v1' + path, {
-    method,
-    cache: 'no-store',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => null)
-    const message = response.status === 401 ? 'Сеанс истёк. Откройте приложение заново из бота.'
-      : typeof data?.detail === 'string' ? data.detail : 'Не удалось выполнить действие.'
-    throw new BookingApiError(message, response.status, response.headers.get('X-Booking-Error'))
+export class BookingCreationReplayError extends BookingApiError {
+  constructor(readonly detail: Models['CreationReplayDetail']) {
+    super(detail.message, 409, 'creation_replay_conflict')
   }
-  return response.status === 204 ? undefined as T : response.json()
 }
 
-export function venueApi(id: string) {
+type Denial = (status: 401 | 403) => void
+export type BookingCall = <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal) => Promise<T>
+
+async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal,
+  denied?: Denial): Promise<T> {
+  const checkActive = () => {
+    if (signal?.aborted) throw new BookingApiError(networkError, 0, null)
+  }
+  checkActive()
+  let response: Response
+  try {
+    response = await fetch('/api/v1' + path, {
+      method, signal,
+      cache: 'no-store',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new BookingApiError(networkError, 0, null)
+  }
+  checkActive()
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      denied?.(response.status)
+      throw new BookingApiError(describeApiError(response.status, undefined).message, response.status, null)
+    }
+    const data = await response.json().catch(() => null)
+    checkActive()
+    const code = response.headers.get('X-Booking-Error')
+    if (response.status === 409 && code === 'creation_replay_conflict' &&
+      typeof data?.detail?.message === 'string' && data.detail.original) {
+      throw new BookingCreationReplayError(data.detail)
+    }
+    const { message, fields } = describeApiError(response.status, data?.detail)
+    throw new BookingApiError(message, response.status, code, fields)
+  }
+  if (response.status === 204) return undefined as T
+  const data = await response.json().catch(() => {
+    throw new BookingApiError(actionError, response.status, null)
+  }) as T
+  checkActive()
+  return data
+}
+
+export function protectedBookingCall(session: AbortSignal, denied: Denial): BookingCall {
+  return async <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal) => {
+    if (!signal) return call<T>(path, method, body, session, denied)
+    const request = new AbortController()
+    const abort = () => request.abort()
+    if (session.aborted || signal.aborted) abort()
+    session.addEventListener('abort', abort)
+    signal.addEventListener('abort', abort)
+    try { return await call<T>(path, method, body, request.signal, denied) }
+    finally {
+      session.removeEventListener('abort', abort)
+      signal.removeEventListener('abort', abort)
+    }
+  }
+}
+
+export function venueApi(id: string, request: BookingCall = call) {
   const base = '/venues/' + encodeURIComponent(id)
   return {
-    calendar: (month: string) => call<DayLoad[]>(base + '/calendar?month=' + month),
-    day: (date: string) => call<Booking[]>(base + '/reservations?date=' + date),
-    slots: (date: string) => call<string[]>(base + '/slots?date=' + date),
-    search: (phone: string) => call<Booking[]>(base + '/reservations/search', 'POST', { phone }),
-    guest: (phone: string) => call<Guest>(base + '/guests/lookup', 'POST', { phone }),
-    booking: (id: string) => call<Booking>(base + '/reservations/' + id),
-    history: (id: string) => call<History[]>(base + '/reservations/' + id + '/history'),
-    create: (id: string, fields: Fields) => call<Booking>(
-      base + '/reservations', 'POST', { ...fields, id },
+    calendar: (month: string, signal?: AbortSignal) => request<DayLoad[]>(base + '/calendar?month=' + month, 'GET', undefined, signal),
+    day: (date: string, signal?: AbortSignal) => request<Booking[]>(base + '/reservations?date=' + date, 'GET', undefined, signal),
+    slots: (date: string) => request<string[]>(base + '/slots?date=' + date),
+    search: (phone: string, signal?: AbortSignal) => request<Booking[]>(base + '/reservations/search', 'POST', { phone } satisfies Models['Contact'], signal),
+    guest: (phone: string) => request<Guest>(base + '/guests/lookup', 'POST', { phone } satisfies Models['Contact']),
+    booking: (id: string) => request<Booking>(base + '/reservations/' + id),
+    history: (id: string) => request<History[]>(base + '/reservations/' + id + '/history'),
+    create: (id: string, fields: Fields) => request<Booking>(
+      base + '/reservations', 'POST', { ...fields, id } satisfies Models['NewBooking'],
     ),
-    update: (booking: Booking, change: { fields?: Fields; status?: Status }) => call<Booking>(
-      base + '/reservations/' + booking.id, 'PATCH', { version: booking.version, ...change },
+    update: (booking: Booking, change: { fields?: Fields; status?: Status }) => request<Booking>(
+      base + '/reservations/' + booking.id, 'PATCH', { version: booking.version, ...change } satisfies Models['BookingChange'],
     ),
-    remove: (booking: Booking) => call<void>(
+    remove: (booking: Booking) => request<void>(
       base + '/reservations/' + booking.id + '?version=' + booking.version, 'DELETE',
     ),
-    settings: () => call<Settings>(base + '/settings'),
-    saveSettings: (settings: Settings) => call<Settings>(base + '/settings', 'PATCH', settings),
-    closures: (month: string) => call<Closure[]>(base + '/closures?month=' + month),
-    previewClosure: (fields: ClosureFields) => call<ClosureConflict[]>(base + '/closures/preview', 'POST', fields),
-    saveClosure: (fields: ClosureFields, acknowledged: string[], item?: Closure) => call<Closure>(
-      base + '/closures' + (item ? '/' + item.id : ''), item ? 'PATCH' : 'POST',
-      { ...fields, acknowledged, ...(item && { version: item.version }) },
-    ),
-    reopen: (item: Closure) => call<void>(base + '/closures/' + item.id + '?version=' + item.version, 'DELETE'),
-    closureHistory: (id: string) => call<History[]>(base + '/closures/' + id + '/history'),
+    settings: () => request<Settings>(base + '/settings'),
+    saveSettings: (settings: Settings) => request<Settings>(base + '/settings', 'PATCH', settings),
+    closures: (month: string, signal?: AbortSignal) => request<Closure[]>(base + '/closures?month=' + month, 'GET', undefined, signal),
+    previewClosure: (fields: ClosureFields) => request<ClosureConflict[]>(base + '/closures/preview', 'POST', fields),
+    saveClosure: (fields: ClosureFields, acknowledged: string[], item?: Closure) => {
+      const payload = { ...fields, acknowledged } satisfies Models['ConfirmClosure']
+      return item
+        ? request<Closure>(base + '/closures/' + item.id, 'PATCH',
+          { ...payload, version: item.version } satisfies Models['ChangeClosure'])
+        : request<Closure>(base + '/closures', 'POST', payload)
+    },
+    reopen: (item: Closure) => request<void>(base + '/closures/' + item.id + '?version=' + item.version, 'DELETE'),
+    closureHistory: (id: string) => request<History[]>(base + '/closures/' + id + '/history'),
   }
 }
 
-export const staffApi = {
-  list: () => call<Staff[]>('/staff'),
-  grant: (id: string, role: Staff['role']) => call<void>('/staff/' + id, 'PUT', { role }),
-  revoke: (id: string) => call<void>('/staff/' + id, 'DELETE'),
-}
+export const staffApi = (request: BookingCall) => ({
+  list: () => request<Staff[]>('/staff'),
+  grant: (id: string, role: Staff['role']) => request<void>('/staff/' + id, 'PUT', { role }),
+  revoke: (id: string) => request<void>('/staff/' + id, 'DELETE'),
+})

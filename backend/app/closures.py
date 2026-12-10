@@ -9,9 +9,25 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import Administrator, Employee
-from app.booking import ACTIVE, HistoryEntry, closures_between, local_start, utc_boundary, venue_in
-from app.booking_models import BookingClosure, ClosureAudit, Reservation, VenueRecord
+from app.booking import (
+    ACTIVE,
+    ConflictDetail,
+    HistoryEntry,
+    closures_between,
+    local_start,
+    utc_boundary,
+    venue_in,
+)
+from app.booking_models import (
+    BookingClosure,
+    ClosureAudit,
+    NotificationJob,
+    Reservation,
+    VenueRecord,
+)
 from app.db import Staff, engine
+from app.notification_messages import CLOSURE_FIELDS
+from app.notification_settings import enabled
 
 router = APIRouter(prefix="/api/v1/venues/{venue_id}/closures")
 WARNING_WINDOW = timedelta(hours=1)
@@ -104,6 +120,19 @@ def audit(session: Session, item: BookingClosure, actor: int, action: str,
     ))
 
 
+def closure_event_key(closure_id: UUID, version: int) -> str:
+    return f"closure:{closure_id}:{version}"
+
+
+def queue_closure_event(session: Session, venue: VenueRecord, item: BookingClosure, kind: str) -> None:
+    if venue.chat_id and enabled(venue.booking_notifications, kind):
+        now = datetime.now(UTC)
+        session.add(NotificationJob(
+            key=closure_event_key(item.id, item.version), venue_id=venue.id, event_kind=kind,
+            due_at=now, planned_at=now, attempts=0, finished=False,
+        ))
+
+
 def save(session: Session, venue: VenueRecord, item: BookingClosure, data: ConfirmClosure,
          actor: int, before: dict[str, object]) -> ClosureEntry:
     start, end = interval(venue, data)
@@ -119,8 +148,10 @@ def save(session: Session, venue: VenueRecord, item: BookingClosure, data: Confi
         session.add(item)
     session.flush()
     entry = serialize(venue, item)
-    audit(session, item, actor, "updated" if before else "created", before,
-          entry.model_dump(mode="json"))
+    after = entry.model_dump(mode="json")
+    audit(session, item, actor, "updated" if before else "created", before, after)
+    if not before or any(before.get(field) != after[field] for field in CLOSURE_FIELDS):
+        queue_closure_event(session, venue, item, "closure_changed" if before else "closure_created")
     return entry
 
 
@@ -145,7 +176,9 @@ def preview(venue_id: str, data: ClosureFields, actor: Administrator) -> list[Cl
         return conflicts(session, venue, *interval(venue, data))
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, responses={
+    409: {"model": ConflictDetail, "description": "Overlapping closure or changed booking list"},
+})
 def create(venue_id: str, data: ConfirmClosure, actor: Administrator) -> ClosureEntry:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
@@ -153,7 +186,9 @@ def create(venue_id: str, data: ConfirmClosure, actor: Administrator) -> Closure
         return save(session, venue, item, data, actor, {})
 
 
-@router.patch("/{closure_id}")
+@router.patch("/{closure_id}", responses={
+    409: {"model": ConflictDetail, "description": "Stale version, overlapping closure or changed booking list"},
+})
 def change(venue_id: str, closure_id: UUID, data: ChangeClosure,
            actor: Administrator) -> ClosureEntry:
     with Session(engine) as session, session.begin():
@@ -166,7 +201,9 @@ def change(venue_id: str, closure_id: UUID, data: ChangeClosure,
         return save(session, venue, item, data, actor, before)
 
 
-@router.delete("/{closure_id}", status_code=204)
+@router.delete("/{closure_id}", status_code=204, responses={
+    409: {"model": ConflictDetail, "description": "Closure version conflict"},
+})
 def reopen(venue_id: str, closure_id: UUID, version: int, actor: Administrator) -> None:
     with Session(engine) as session, session.begin():
         venue = venue_in(session, venue_id, lock=True)
@@ -177,6 +214,7 @@ def reopen(venue_id: str, closure_id: UUID, version: int, actor: Administrator) 
         item.active = False
         item.version += 1
         audit(session, item, actor, "reopened", before, {})
+        queue_closure_event(session, venue, item, "closure_reopened")
 
 
 @router.get("/{closure_id}/history")
