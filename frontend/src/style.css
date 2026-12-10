@@ -183,6 +183,20 @@ button:disabled { cursor: wait; }
 .booking-details > span { border-inline-start: 1px solid var(--line); padding-inline-start: var(--gap); overflow-wrap: anywhere; }
 .booking-time { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
 .booking-details small { display: block; font-weight: 400; color: var(--muted); }
+.booking-row-phone { display: block; margin-top: .2rem; font-weight: 400; overflow-wrap: anywhere; }
+.booking-row-comment { display: flex; align-items: flex-start; gap: .5rem; margin-top: .65rem; padding: .55rem .65rem; border-radius: .6rem; background: var(--tint); color: var(--accent); }
+.booking-row-comment svg { flex: none; margin-top: .1rem; }
+.booking-row-comment span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.load-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .65rem; margin-bottom: .65rem; font-size: .83rem; }
+.load-error > svg { color: var(--muted); }
+.load-error p, .refresh-warning p { margin: 0; }
+.load-error button { justify-self: start; }
+.refresh-warning { background: #fff1d2; color: #70460d; display: grid; gap: .6rem; }
+.booking-skeleton { display: grid; grid-template-columns: 3rem 1fr; gap: .75rem; min-height: 72px; }
+.booking-skeleton span { display: block; height: .7rem; margin-top: .25rem; border-radius: .45rem; background: var(--tint); }
+.booking-skeleton div span + span { width: 65%; }
+.field-problem { color: var(--danger); display: block; margin-top: -.4rem; overflow-wrap: anywhere; }
+:is(input, select, textarea)[aria-invalid="true"], .native-picker:has(input[aria-invalid="true"]) > span { border-color: var(--danger); }
 .booking-actions, .profile-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .55rem; margin-top: .65rem; }
 .booking-actions button { padding-inline: .35rem; font-size: .9rem; overflow-wrap: anywhere; }
 .profile-actions { grid-template-columns: repeat(3,minmax(0,1fr)); padding-top: var(--gap); border-top: 1px solid var(--soft-line); }
@@ -195,6 +209,7 @@ button:disabled { cursor: wait; }
 .status.arrived { background: #cfe5d6; color: #214a3b; }
 .status.no_show { background: #f0ddd5; color: #70352b; }
 .status.cancelled { background: #e7e5df; color: #494640; }
+.booking-profile, .guest-panel { min-width: 0; overflow-wrap: anywhere; }
 .booking-profile h2 { font-size: 1.45rem; }
 .booking-profile p { margin: 0; }
 .booking-profile > .status { justify-self: start; }

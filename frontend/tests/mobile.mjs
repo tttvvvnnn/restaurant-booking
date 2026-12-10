@@ -43,7 +43,7 @@ async function checkLayout(page, label) {
 }
 
 try {
-  for (const width of [320, 375, 390, 430]) {
+  for (const width of [320, 360, 375, 390, 430]) {
     const page = await browser.newPage({
       viewport: { width, height: 844 }, isMobile: true, hasTouch: true,
       reducedMotion: width === 320 ? 'reduce' : 'no-preference',
@@ -106,6 +106,7 @@ try {
       await page.getByRole('button', { name: 'Подтвердить закрытие' }).waitFor()
       await checkLayout(page, `${width} · closure form and preview`)
       await page.getByRole('button', { name: 'Назад' }).click()
+      await page.getByRole('button', { name: 'Выйти без сохранения' }).click()
     }
     await page.getByRole('button', { name: 'Открыть список' }).click()
     const call = page.getByRole('button', { name: 'Позвонить' })
@@ -212,7 +213,7 @@ try {
     await checkLayout(page, `${width} · admin settings`)
     await page.close()
   }
-  console.log('Mobile layout and actions passed at 320, 375, 390 and 430 pixels.')
+  console.log('Mobile layout and actions passed at 320, 360, 375, 390 and 430 pixels.')
 } finally {
   await browser.close()
 }

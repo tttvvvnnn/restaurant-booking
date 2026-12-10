@@ -13,6 +13,8 @@ declare global {
       platform?: string; openLink?: (url: string) => void; setHeaderColor?: (color: string) => void
       setBackgroundColor?: (color: string) => void; setBottomBarColor?: (color: string) => void
       isVersionAtLeast?: (version: string) => boolean
+      enableClosingConfirmation?: () => void
+      disableClosingConfirmation?: () => void
     } }
   }
 }

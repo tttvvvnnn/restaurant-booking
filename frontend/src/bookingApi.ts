@@ -1,4 +1,5 @@
 import type { components } from './api-schema'
+import { actionError, describeApiError, networkError } from './apiErrors'
 
 type Models = components['schemas']
 export type Booking = Models['BookingEntry']
@@ -14,7 +15,8 @@ export type ClosureFields = Models['ClosureFields']
 export type ClosureConflict = Models['ClosureConflict']
 
 export class BookingApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string | null) {
+  constructor(message: string, readonly status: number, readonly code: string | null,
+    readonly fields: Record<string, string> = {}) {
     super(message)
   }
 }
@@ -25,13 +27,18 @@ export class BookingCreationReplayError extends BookingApiError {
   }
 }
 
-async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch('/api/v1' + path, {
-    method,
-    cache: 'no-store',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch('/api/v1' + path, {
+      method, signal,
+      cache: 'no-store',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new BookingApiError(networkError, 0, null)
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     const code = response.headers.get('X-Booking-Error')
@@ -39,20 +46,21 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
       typeof data?.detail?.message === 'string' && data.detail.original) {
       throw new BookingCreationReplayError(data.detail)
     }
-    const message = response.status === 401 ? 'Сеанс истёк. Откройте приложение заново из бота.'
-      : typeof data?.detail === 'string' ? data.detail : 'Не удалось выполнить действие.'
-    throw new BookingApiError(message, response.status, code)
+    const { message, fields } = describeApiError(response.status, data?.detail)
+    throw new BookingApiError(message, response.status, code, fields)
   }
-  return response.status === 204 ? undefined as T : response.json()
+  if (response.status === 204) return undefined as T
+  try { return await response.json() as T }
+  catch { throw new BookingApiError(actionError, response.status, null) }
 }
 
 export function venueApi(id: string) {
   const base = '/venues/' + encodeURIComponent(id)
   return {
-    calendar: (month: string) => call<DayLoad[]>(base + '/calendar?month=' + month),
-    day: (date: string) => call<Booking[]>(base + '/reservations?date=' + date),
+    calendar: (month: string, signal?: AbortSignal) => call<DayLoad[]>(base + '/calendar?month=' + month, 'GET', undefined, signal),
+    day: (date: string, signal?: AbortSignal) => call<Booking[]>(base + '/reservations?date=' + date, 'GET', undefined, signal),
     slots: (date: string) => call<string[]>(base + '/slots?date=' + date),
-    search: (phone: string) => call<Booking[]>(base + '/reservations/search', 'POST', { phone } satisfies Models['Contact']),
+    search: (phone: string, signal?: AbortSignal) => call<Booking[]>(base + '/reservations/search', 'POST', { phone } satisfies Models['Contact'], signal),
     guest: (phone: string) => call<Guest>(base + '/guests/lookup', 'POST', { phone } satisfies Models['Contact']),
     booking: (id: string) => call<Booking>(base + '/reservations/' + id),
     history: (id: string) => call<History[]>(base + '/reservations/' + id + '/history'),
@@ -67,7 +75,7 @@ export function venueApi(id: string) {
     ),
     settings: () => call<Settings>(base + '/settings'),
     saveSettings: (settings: Settings) => call<Settings>(base + '/settings', 'PATCH', settings),
-    closures: (month: string) => call<Closure[]>(base + '/closures?month=' + month),
+    closures: (month: string, signal?: AbortSignal) => call<Closure[]>(base + '/closures?month=' + month, 'GET', undefined, signal),
     previewClosure: (fields: ClosureFields) => call<ClosureConflict[]>(base + '/closures/preview', 'POST', fields),
     saveClosure: (fields: ClosureFields, acknowledged: string[], item?: Closure) => {
       const request = { ...fields, acknowledged } satisfies Models['ConfirmClosure']

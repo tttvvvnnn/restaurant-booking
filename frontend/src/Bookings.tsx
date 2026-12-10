@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { CalendarDays as CalendarIcon, ChevronLeft, ChevronRight, Pencil as EditIcon, Phone as PhoneIcon, Search as SearchIcon, Settings as SettingsIcon, TriangleAlert, X as CloseIcon } from 'lucide-react'
+import { CalendarDays as CalendarIcon, ChevronLeft, ChevronRight, CloudOff, MessageSquare, Pencil as EditIcon, Phone as PhoneIcon, RefreshCw, Search as SearchIcon, Settings as SettingsIcon, TriangleAlert, X as CloseIcon } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { Venue } from './api'
 import { venueApi, type Booking, type Closure, type DayLoad, type Fields, type Guest, type History, type Status } from './bookingApi'
@@ -17,6 +17,10 @@ import { Button } from './components/ui/button'
 import { Disclosure } from './components/ui/disclosure'
 import { Input, NativeSelect, Textarea } from './components/ui/fields'
 import { Sheet, SheetTitle } from './components/ui/sheet'
+import { FormProtection, useLeaveForm, useProtectForm } from './FormProtection'
+import { bookingClock, bookingDateLabel as dateLabel, bookingHistoryDate } from './bookingDates'
+import { useLiveData } from './useLiveData'
+import { fieldMessages } from './apiErrors'
 
 const statuses: Record<Status, string> = {
   new: 'Новая', confirmed: 'Подтверждена', arrived: 'Гости пришли',
@@ -26,8 +30,6 @@ const statusEntries = Object.entries(statuses) as [Status, string][]
 type Api = ReturnType<typeof venueApi>
 const clock = (time: string) => time.slice(0, 5)
 const message = (error: unknown) => error instanceof Error ? error.message : 'Произошла ошибка.'
-const dateLabel = (value: string) => new Date(value + 'T12:00:00Z')
-  .toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })
 const dayKey = (date: Date) => date.toISOString().slice(0, 10)
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
@@ -91,18 +93,20 @@ export function VenuePicker({ venues, onPick }: { venues: Venue[]; onPick: (venu
   </div></>
 }
 
-export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
+type BookingsProps = {
   venue: Venue; venues: Venue[]; admin: boolean; initialId?: string; version?: string
   onBack: () => void
-}) {
+}
+
+export function Bookings(props: BookingsProps) {
+  return <FormProtection><BookingWorkspace {...props} /></FormProtection>
+}
+
+function BookingWorkspace({ venue, venues, admin, initialId, version, onBack }: BookingsProps) {
   const api = useMemo(() => venueApi(venue.id), [venue.id])
   const [screen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure'>('calendar')
   const [day, setDay] = useState(today)
   const [month, setMonth] = useState(day.slice(0, 7))
-  const [loads, setLoads] = useState<DayLoad[]>([])
-  const [entries, setEntries] = useState<Booking[]>([])
-  const [closureData, setClosureData] = useState<{ month: string; items: Closure[] }>()
-  const [closureError, setClosureError] = useState('')
   const [editingClosure, setEditingClosure] = useState<Closure>()
   const [booking, setBooking] = useState<Booking>()
   const [replayOpened, setReplayOpened] = useState(false)
@@ -113,9 +117,18 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
   const [revealedId, setRevealedId] = useState<string>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [refresh, reload] = useState(0)
   const [savedNotice, setSavedNotice] = useState(false)
+  const leave = useLeaveForm()
+  const browsing = screen === 'day' || screen === 'calendar'
+  const calendarData = useLiveData(screen === 'calendar' ? month : undefined,
+    useCallback(signal => api.calendar(month, signal), [api, month]))
+  const dayData = useLiveData(screen === 'day' ? (search ? 'search:' + search : day) : undefined,
+    useCallback(signal => search ? api.search(search, signal) : api.day(day, signal), [api, search, day]))
+  const closuresData = useLiveData(browsing ? month : undefined,
+    useCallback(signal => api.closures(month, signal), [api, month]))
+  const activeData = screen === 'calendar' ? calendarData : dayData
+  const fresh = activeData.result?.updatedAt
+  const refresh = () => { activeData.refresh(); closuresData.refresh() }
   useEffect(() => {
     if (!savedNotice) return
     const timer = window.setTimeout(() => setSavedNotice(false), 3500)
@@ -135,37 +148,10 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
     return () => { active = false }
   }, [api, initialId])
 
-  useEffect(() => {
-    let active = true
-    if (screen === 'calendar') {
-      api.calendar(month).then((data) => {
-        if (active) { setLoads(data); setLoading(false) }
-      }, (failure: unknown) => { if (active) { setError(message(failure)); setLoading(false) } })
-    } else if (screen === 'day') {
-      const request = search ? api.search(search) : api.day(day)
-      request.then((data) => {
-        if (active) { setEntries(data); setLoading(false) }
-      }, (failure: unknown) => {
-        if (active) { setEntries([]); setError(message(failure)); setLoading(false) }
-      })
-    }
-    return () => { active = false }
-  }, [api, screen, month, day, search, refresh])
-
-  useEffect(() => {
-    if (screen !== 'calendar' && screen !== 'day') return
-    let active = true
-    api.closures(month).then((items) => {
-      if (active) { setClosureData({ month, items }); setClosureError('') }
-    }, () => { if (active) setClosureError('Не удалось загрузить закрытия бронирования.') })
-    return () => { active = false }
-  }, [api, month, screen, refresh])
-
   function navigate(target: typeof screen) {
     setSavedNotice(false)
     setReplayOpened(false)
     setError('')
-    setLoading(target === 'calendar' || target === 'day')
     setScreen(target)
     setRevealedId(undefined)
   }
@@ -174,7 +160,6 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
     const [year, index] = month.split('-').map(Number)
     const next = dayKey(new Date(Date.UTC(year, index - 1 + offset, 1)))
     setError('')
-    setLoading(true)
     setMonth(next.slice(0, 7))
     setDay(next)
   }
@@ -187,18 +172,16 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
   function saveSearch(event: FormEvent) {
     event.preventDefault()
     const query = searchPhone.trim()
-    setLoading(true)
     setError('')
     setSearch(query)
     setRevealedId(undefined)
-    reload((value) => value + 1)
+    if (query === search) dayData.refresh()
   }
 
   function clearSearch() {
     setSearchPhone('')
     setError('')
     if (search) {
-      setLoading(true)
       setSearch('')
     }
   }
@@ -209,41 +192,51 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
     setError('')
     try {
       const result = await api.update(statusFor, { status })
-      setEntries((current) => current.map((entry) => entry.id === result.id ? result : entry))
+      dayData.update(current => current.map(entry => entry.id === result.id ? result : entry))
       if (booking?.id === result.id) setBooking(result)
       setStatusFor(undefined)
     } catch (failure) {
       setStatusFor(undefined)
       setError(message(failure))
-      if (screen === 'day') reload((value) => value + 1)
-    } finally { setPending(false) }
+    } finally { dayData.refresh(true); setPending(false) }
   }
 
   const [year, index] = month.split('-').map(Number)
   const monthDate = new Date(Date.UTC(year, index - 1, 1))
   const blanks = (monthDate.getUTCDay() + 6) % 7
   const days = new Date(Date.UTC(year, index, 0)).getUTCDate()
-  const currentLoad = loads.find((load) => load.date === day)
-  const active = entries.filter((entry) => ['new', 'confirmed', 'arrived'].includes(entry.status))
-  const closures = closureData?.month === month ? closureData.items : []
+  const loads = calendarData.result?.data
+  const entries = dayData.result?.data
+  const currentLoad = loads?.find((load) => load.date === day)
+  const active = entries?.filter((entry) => ['new', 'confirmed', 'arrived'].includes(entry.status)) ?? []
+  const closures = closuresData.result?.data ?? []
   const dayClosures = closuresOnDay(closures, day)
   const dayClosed = fullyClosed(dayClosures, day)
 
   return <>
     <header className="screen-header">
-      <Button className="icon-button" aria-label="Назад" onClick={() => {
+      <Button className="icon-button" aria-label="Назад" onClick={() => leave(() => {
         if (screen === 'calendar') onBack()
         else navigate(screen === 'form' ? 'day' : 'calendar')
-      }}><ChevronLeft aria-hidden="true" /></Button>
+      })}><ChevronLeft aria-hidden="true" /></Button>
       <h1>{screen === 'calendar' ? venue.name : screen === 'day' ? (search ? 'Поиск броней' : `Брони на ${dateLabel(day)}`)
         : screen === 'settings' ? 'Настройки' : screen === 'closure'
           ? (editingClosure ? 'Изменить закрытие' : 'Закрыть бронирование') : booking || replayOpened ? 'Бронь' : 'Новая бронь'}</h1>
       {admin && screen === 'calendar' && <Button className="icon-button" aria-label="Настройки"
         onClick={() => navigate('settings')}><SettingsIcon aria-hidden="true" /></Button>}
+      {browsing && <Button className="icon-button" aria-label="Обновить" onClick={refresh}>
+        <RefreshCw aria-hidden="true" /></Button>}
     </header>
     {error && <p className="error" role="alert">{error}</p>}
     {savedNotice && screen === 'day' && <p className="merge-note booking-saved" role="status">Бронь сохранена</p>}
-    {closureError && (screen === 'calendar' || screen === 'day') && <p className="error" role="alert">{closureError}</p>}
+    {browsing && closuresData.result?.error && <div className="panel refresh-warning" role="alert">
+      <p>Не удалось загрузить данные о мероприятиях.</p>
+      <Button variant="outline" onClick={() => closuresData.refresh()}>Повторить загрузку</Button>
+    </div>}
+    {browsing && activeData.result?.error && fresh !== undefined && <div className="panel refresh-warning" role="alert">
+      <p>Не удалось обновить данные. Показаны брони на {bookingClock(fresh)}.</p>
+      <Button variant="outline" onClick={() => activeData.refresh()}>Повторить обновление</Button>
+    </div>}
     {screen === 'calendar' && <>
       <div className="calendar-panel panel">
       <div className="month"><Button variant="ghost" className="icon-button" aria-label="Предыдущий месяц" onClick={() => changeMonth(-1)}>
@@ -253,18 +246,18 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         })}</strong>
         <Button variant="ghost" className="icon-button" aria-label="Следующий месяц" onClick={() => changeMonth(1)}>
           <ChevronRight aria-hidden="true" /></Button></div>
-      <div className="calendar" aria-busy={loading}>
+      <div className="calendar" aria-busy={!calendarData.result}>
         {weekdays.map((weekday) => <span className="weekday" key={weekday}>{weekday}</span>)}
         {Array.from({ length: blanks }, (_, i) => <span key={`blank-${i}`} />)}
         {Array.from({ length: days }, (_, i) => {
           const date = month + '-' + String(i + 1).padStart(2, '0')
-          const load = loads.find((item) => item.date === date)
+          const load = loads?.find((item) => item.date === date)
           const events = closuresOnDay(closures, date)
           const closureLabel = events.length ? (fullyClosed(events, date) ? 'Закрыто' : 'Событие') : ''
-          return <Button key={date} data-load={loadLevel(load?.reservations ?? 0)}
+          return <Button key={date} data-load={loads ? loadLevel(load?.reservations ?? 0) : undefined}
             data-closure={closureLabel || undefined}
             aria-pressed={date === day} aria-current={date === today() ? 'date' : undefined}
-            aria-label={`${dateLabel(date)}, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}${closureLabel ? ', ' + closureLabel : ''}`}
+            aria-label={`${dateLabel(date)}${loads ? `, броней ${load?.reservations ?? 0}, гостей ${load?.guests ?? 0}` : ''}${closureLabel ? ', ' + closureLabel : ''}`}
             onClick={() => setDay(date)}>{i + 1}
             {load && <small>{load.reservations}/{load.guests}</small>}
             {closureLabel && <small className="closure-calendar-label">{closureLabel}</small>}
@@ -276,8 +269,11 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         <li><span data-load="high" />6+</li>
       </ul>
       </div>
+      {!loads && calendarData.result?.error && <LoadError title="Не удалось загрузить календарь" retry={() => calendarData.refresh()} />}
       <div className="panel stack calendar-summary"><div><strong>{dateLabel(day)}</strong>
-        <small>{loading ? 'Загрузка…' : `Броней: ${currentLoad?.reservations ?? 0} · Гостей: ${currentLoad?.guests ?? 0}`}</small></div>
+        {loads ? <div className="load-summary muted"><small>Броней: {currentLoad?.reservations ?? 0} · Гостей: {currentLoad?.guests ?? 0}</small>
+          {fresh !== undefined && <small>Обновлено в {bookingClock(fresh)}</small>}</div>
+          : !calendarData.result && <small role="status">Загружаем брони…</small>}</div>
         {dayClosures.map((item) => <div key={item.id} className="closure-summary">
           <strong>{dayClosed ? 'Закрыто' : 'Мероприятие'} · {formatClosure(item, day)}</strong>
           <small>{item.title}</small>
@@ -294,7 +290,10 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         <small>Обычные брони закрыты</small>
         {admin && <Button variant="outline" onClick={() => editClosure(item)}>Изменить закрытие</Button>}
       </section>)}
-      {!loading && !search && <p className="muted day-count">Броней: {active.length} · Гостей: {active.reduce((count, item) => count + item.count, 0)}</p>}
+      {!search && entries && <div className="load-summary muted">
+        <span>Броней: {active.length} · Гостей: {active.reduce((count, item) => count + item.count, 0)}</span>
+        {fresh !== undefined && <span>Обновлено в {bookingClock(fresh)}</span>}
+      </div>}
       <form className="phone-search" onSubmit={saveSearch}>
         <div className="search-field">
           <SearchIcon />
@@ -306,8 +305,13 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
         <Button variant="primary" className="primary" type="submit">Найти</Button>
         <small id="phone-search-help" className="muted">Полный номер или последние 4 цифры</small>
       </form>
-      {search && !loading && !error && <p role="status"><strong>Найдено: {entries.length}</strong></p>}
-      {loading ? <p role="status">Загружаем брони…</p> : entries.length ? entries.map((entry) =>
+      {search && entries && <div className="load-summary muted"><span>Найдено: {entries.length}</span>
+        {fresh !== undefined && <span>Обновлено в {bookingClock(fresh)}</span>}</div>}
+      {!dayData.result ? <><p role="status">Загружаем брони…</p>
+        {[0, 1].map(index => <div key={index} className="panel booking-skeleton" aria-hidden="true"><span /><div><span /><span /></div></div>)}</>
+      : !entries ? <LoadError title="Не удалось загрузить брони" retry={() => dayData.refresh()}
+        text={search && dayData.result.error === 'Введите полный номер или последние 4 цифры' ? dayData.result.error : undefined} />
+      : entries.length ? entries.map((entry) =>
         <BookingRow key={entry.id} entry={entry} showDate={Boolean(search)}
           overlap={search ? undefined : closureWarning(entry, closures)}
           revealed={revealedId === entry.id}
@@ -315,7 +319,10 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
           onOpen={() => { setBooking(entry); navigate('form') }}
           onCall={() => { setRevealedId(undefined); setCallFor(entry.phone) }}
           onStatus={() => { setRevealedId(undefined); setStatusFor(entry) }}
-        />) : !error && <p className="muted">{search ? 'Совпадений нет' : 'Броней нет'}</p>}
+        />) : <section className="panel stack">
+          <h2>{search ? 'Ничего не найдено' : 'Бронирований нет'}</h2>
+          <p>{search ? 'Проверьте номер телефона и попробуйте снова.' : 'На выбранную дату пока нет броней.'}</p>
+        </section>}
       <div className="bottom-action"><Button variant="primary" className="primary" disabled={dayClosed} onClick={() => { setBooking(undefined); navigate('form') }}>
         Новая бронь</Button></div>
     </>}
@@ -329,11 +336,21 @@ export function Bookings({ venue, venues, admin, initialId, version, onBack }: {
       }} />}
     {screen === 'settings' && admin && <Administration venue={venue} venues={venues} version={version} />}
     {screen === 'closure' && admin && <ClosureEditor key={editingClosure?.id ?? 'new'} api={api} day={day}
-      initial={editingClosure} done={() => navigate('calendar')} onReopened={() => reload((value) => value + 1)} />}
+      initial={editingClosure} done={() => navigate('calendar')} onReopened={() => closuresData.refresh(true)} />}
     {statusFor && <StatusSheet entry={statusFor} pending={pending}
       onClose={() => setStatusFor(undefined)} onSelect={saveStatus} />}
     {callFor && <CallSheet key={callFor} phone={callFor} onClose={() => setCallFor(undefined)} />}
   </>
+}
+
+function LoadError({ title, retry, text = 'Проверьте соединение и попробуйте снова.' }: {
+  title: string; retry: () => void; text?: string
+}) {
+  return <section className="panel stack load-error" role="alert">
+    <CloudOff size={25} aria-hidden="true" />
+    <h2>{title}</h2><p>{text}</p>
+    <Button variant="outline" onClick={retry}>Повторить загрузку</Button>
+  </section>
 }
 
 function BookingRow({ entry, showDate, overlap, revealed, reveal, onOpen, onCall, onStatus }: {
@@ -412,11 +429,15 @@ function BookingRow({ entry, showDate, overlap, revealed, reveal, onOpen, onCall
         event.preventDefault()
         event.stopPropagation()
       }}>
-      {showDate && <small className="muted">{dateLabel(entry.date)}</small>}
+      {showDate && <small className="muted">{dateLabel(entry.date, true)}</small>}
       <Button className="booking-details" onClick={onOpen}>
         <strong className="booking-time">{clock(entry.time)}</strong>
-        <span><strong>{entry.name}</strong><small>Гостей: {entry.count}</small></span>
+        <span><strong>{entry.name}</strong><small>Гостей: {entry.count}</small>
+          <span className="booking-row-phone">{displayPhone(entry.phone)}</span></span>
       </Button>
+      {entry.comment?.trim() && <div className="booking-row-comment">
+        <MessageSquare size={18} aria-hidden="true" /><span>{entry.comment}</span>
+      </div>}
       {overlap === 0 && <p className="closure-direct">Бронь в закрытом интервале</p>}
       {overlap !== undefined && overlap > 0 && <div className="closure-warning">
         <strong><TriangleAlert size={16} aria-hidden="true" />Возможное пересечение</strong>
@@ -480,6 +501,16 @@ function StatusSheet({ entry, pending, onClose, onSelect }: {
   </Sheet>
 }
 
+const blankBooking = (date: string): Fields => ({ date, time: '', phone: '+7', name: '', count: 2, comment: '' })
+const bookingFields = ['date', 'time', 'phone', 'name', 'count', 'comment'] as const
+function invalidBookingFields(fields: Fields) {
+  return {
+    date: !fields.date, time: !fields.time, phone: !normalizeBookingPhone(fields.phone),
+    name: !fields.name.trim(), count: !Number.isInteger(fields.count) || fields.count < 1 || fields.count > 999,
+    comment: (fields.comment?.length ?? 0) > 2000,
+  }
+}
+
 function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen, done }: {
   api: Api; venue: Venue; initial?: Booking; day: string
   onStatus: (booking: Booking) => void
@@ -488,8 +519,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
   done: (date: string, saved?: boolean) => void
 }) {
   const [draft, setDraft] = useState<{ fields: Fields; automaticName: boolean }>(() => ({
-    fields: initial ? editFields(initial)
-      : { date: day, time: '', phone: '+7', name: '', count: 2, comment: '' },
+    fields: initial ? editFields(initial) : blankBooking(day),
     automaticName: false,
   }))
   const { fields, automaticName } = draft
@@ -502,6 +532,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
   const [history, setHistory] = useState<History[]>([])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState(!initial)
   const [base, setBase] = useState(initial)
   const [review, setReview] = useState<Review>()
@@ -509,6 +540,8 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
   const nameEdits = useRef(0)
   const [requestId] = useState(() => crypto.randomUUID())
   const bookingId = base?.id
+  const original = base ? editFields(base) : blankBooking(day)
+  useProtectForm(editing && mergeFields(original, fields, original).changes.length > 0, pending)
 
   useEffect(() => {
     let active = true
@@ -547,6 +580,10 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
   }, [api, editing, phone])
 
   function update<K extends keyof Fields>(key: K, value: Fields[K]) {
+    const invalid = invalidBookingFields({ ...fields, [key]: value })
+    if (!invalid[key] || key === 'date') {
+      setFieldErrors(current => ({ ...current, ...(invalid[key] ? {} : { [key]: '' }), ...(key === 'date' ? { time: '' } : {}) }))
+    }
     if (key === 'name') nameEdits.current++
     const phoneChanged = key === 'phone' && normalizeBookingPhone(String(value)) !== phone
     if (phoneChanged) setLookup(undefined)
@@ -568,7 +605,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
       setReview({ ...snapshot, remote, loadError: undefined })
     } catch (failure) {
       if (failure instanceof BookingApiError && failure.status === 404) setReview({ ...snapshot, deleted: true })
-      else setReview({ ...snapshot, loadError: failure instanceof BookingApiError ? failure.message
+      else setReview({ ...snapshot, loadError: failure instanceof BookingApiError && failure.status !== 0 ? failure.message
         : snapshot.replay ? 'Не удалось загрузить сохранённую бронь. Ваш черновик остался в форме.'
           : 'Не удалось загрузить актуальную бронь. Ваши изменения сохранены в форме.' })
     }
@@ -579,6 +616,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
     saving.current = true
     setPending(true)
     setError('')
+    setFieldErrors({})
     try {
       const result = expected ? await api.update(expected, { fields: draft }) : await api.create(requestId, draft)
       done(result.date, Boolean(expected))
@@ -592,14 +630,21 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
         setReview({ base: expected, local: draft, choices: {}, automaticName, deleted: true })
       } else {
         setReview(undefined)
-        setError(failure instanceof TypeError ? 'Не удалось сохранить бронь. Проверьте соединение и повторите.' : message(failure))
+        const fields = failure instanceof BookingApiError ? failure.fields : {}
+        const mapped = Object.fromEntries(bookingFields.filter(key => fields[key]).map(key => [key, fields[key]]))
+        if (Object.keys(mapped).length) setFieldErrors(mapped)
+        if (!Object.keys(mapped).length || Object.keys(fields).some(key => !mapped[key])) setError(message(failure))
       }
     } finally { saving.current = false; setPending(false) }
   }
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!review) void save(base, fields, automaticName)
+    if (review || saving.current) return
+    const errors = Object.fromEntries(Object.entries(invalidBookingFields(fields)).filter(([, value]) => value)
+      .map(([key]) => [key, fieldMessages[key]]))
+    if (Object.keys(errors).length) { setError(''); setFieldErrors(errors); return }
+    void save(base, fields, automaticName)
   }
 
   function confirmMerge() {
@@ -640,6 +685,11 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
   }
 
   const times = [...new Set([...(fields.time ? [fields.time] : []), ...slots])].sort()
+  const feedback = (field: typeof bookingFields[number]) => fieldErrors[field] ? {
+    'aria-invalid': true, 'aria-describedby': `booking-error-${field}`,
+  } : {}
+  const fieldError = (field: typeof bookingFields[number]) => fieldErrors[field] &&
+    <small id={`booking-error-${field}`} className="field-problem" role="alert">{fieldErrors[field]}</small>
   return <>
     {initial && !editing && <section className="panel booking-profile stack">
       <h2>{initial.name}</h2>
@@ -657,20 +707,20 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
       </div>
       {error && <p className="error" role="alert">{error}</p>}
     </section>}
-    {editing && <form className="stack edit-form" onSubmit={submit}>
+    {editing && <form className="stack edit-form" onSubmit={submit} noValidate>
       <fieldset className="booking-edit-fields stack" disabled={pending || Boolean(review)}>
       <label><span id="booking-date-label">Дата</span><span className="native-picker">
         <span aria-hidden="true"><CalendarIcon />{fields.date
-          ? dateLabel(fields.date) + ' ' + fields.date.slice(0, 4)
+          ? dateLabel(fields.date, true)
           : 'Выберите дату'}</span>
-        <Input type="date" aria-labelledby="booking-date-label" required value={fields.date}
+        <Input type="date" aria-labelledby="booking-date-label" required value={fields.date} {...feedback('date')}
           onChange={(event) => update('date', event.target.value)} />
-      </span></label>
-      <label>Время<NativeSelect required value={fields.time} onChange={(event) => update('time', event.target.value)}>
+      </span></label>{fieldError('date')}
+      <label>Время<NativeSelect required value={fields.time} {...feedback('time')} onChange={(event) => update('time', event.target.value)}>
         <option value="">Выберите время</option>{times.map((item) => <option key={item}>{item}</option>)}
-      </NativeSelect></label>
-      <label>Телефон<Input type="tel" required maxLength={32} value={fields.phone}
-        onChange={(event) => update('phone', event.target.value)} /></label>
+      </NativeSelect></label>{fieldError('time')}
+      <label>Телефон<Input type="tel" required maxLength={32} value={fields.phone} {...feedback('phone')}
+        onChange={(event) => update('phone', event.target.value)} /></label>{fieldError('phone')}
       {guest && (guest.visits > 0 || guest.no_shows.length > 0 || guest.comments.length > 0) &&
         <div className="panel stack guest-panel">
           {guest.name && <strong>{guest.name}</strong>}
@@ -678,26 +728,27 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
           {guest.no_shows.length >= 2 && <Badge className="status no_show">Часто не приходит</Badge>}
           {!!guest.no_shows.length && <Disclosure title="Когда не пришли">
             <ul>{guest.no_shows.map((item) => <li key={item.id}>
-              {venue.name} · {dateLabel(item.date)} · {clock(item.time)}
+              {venue.name} · {dateLabel(item.date, true)} · {clock(item.time)}
             </li>)}</ul></Disclosure>}
           {!!guest.comments.length && <Disclosure title="Прошлые комментарии">
             <ul>{guest.comments.map((item) => <li key={item.id}>
-              {dateLabel(item.date)} · {item.comment}
+              {dateLabel(item.date, true)} · {item.comment}
             </li>)}</ul></Disclosure>}
         </div>}
-      <label>ФИО<Input required maxLength={160} value={fields.name}
-        onChange={(event) => update('name', event.target.value)} /></label>
+      <label>ФИО<Input required maxLength={160} value={fields.name} {...feedback('name')}
+        onChange={(event) => update('name', event.target.value)} /></label>{fieldError('name')}
       {suggestedName && <div className="panel guest-name-suggestion">
         <p role="status">В базе найдено другое имя: <strong>{suggestedName}</strong></p>
         <Button type="button" variant="outline" onClick={() => {
           nameEdits.current++
+          setFieldErrors(current => ({ ...current, name: '' }))
           setDraft((current) => ({ fields: { ...current.fields, name: suggestedName }, automaticName: true }))
         }}>Использовать имя из базы</Button>
       </div>}
-      <label>Гостей<Input type="number" required min={1} max={999} value={fields.count || ''}
-        onChange={(event) => update('count', Number(event.target.value))} /></label>
-      <label>Комментарий<Textarea maxLength={2000} value={fields.comment ?? ''}
-        onChange={(event) => update('comment', event.target.value)} /></label>
+      <label>Гостей<Input type="number" required min={1} max={999} value={fields.count || ''} {...feedback('count')}
+        onChange={(event) => update('count', Number(event.target.value))} /></label>{fieldError('count')}
+      <label>Комментарий<Textarea maxLength={2000} value={fields.comment ?? ''} {...feedback('comment')}
+        onChange={(event) => update('comment', event.target.value)} /></label>{fieldError('comment')}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="bottom-action"><Button type="submit" variant="primary" className="primary" disabled={pending}>
         {pending ? 'Сохраняем…' : 'Сохранить'}</Button></div>
@@ -716,9 +767,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onReplayOpen,
             event.after.status !== event.before.status ? statuses[event.after.status as Status] : 'Бронь изменена'}</h3>
         <strong>{event.actor_name || 'Сотрудник'}</strong>
         {event.actor_username && <small>@{event.actor_username}</small>}
-        <time dateTime={event.occurred_at}>{new Date(event.occurred_at).toLocaleString('ru-RU', {
-          day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
-        })}</time>
+        <time dateTime={event.occurred_at}>{bookingHistoryDate(event.occurred_at)}</time>
       </li>)}</ul></Disclosure>}
   </>
 }

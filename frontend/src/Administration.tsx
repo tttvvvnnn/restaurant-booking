@@ -4,6 +4,8 @@ import { ChevronDown, Clock } from 'lucide-react'
 import type { Venue } from './api'
 import { BookingApiError, staffApi, venueApi, type Settings, type Staff } from './bookingApi'
 import { SettingsConflict, type SettingsReview } from './SettingsConflict'
+import { useLeaveForm, useProtectForm } from './FormProtection'
+import { useFieldFeedback } from './fieldFeedback'
 import { bookingEvents, days, defaultBookingNotifications, mergeSettings } from './settingsMerge'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -33,6 +35,9 @@ export function Administration({ venue, venues, version }: {
   const [pending, setPending] = useState(false)
   const [openDay, setOpenDay] = useState<number>()
   const api = useMemo(() => venueApi(selected), [selected])
+  const leave = useLeaveForm()
+  const feedback = useFieldFeedback('settings-error')
+  useProtectForm(Boolean(settings && base && mergeSettings(base, settings, base).changes.length), pending)
 
   useEffect(() => {
     let active = true
@@ -49,6 +54,7 @@ export function Administration({ venue, venues, version }: {
   }, [])
 
   function update<K extends keyof Settings>(key: K, value: Settings[K]) {
+    feedback.clear(key)
     setSettings((current) => current && { ...current, [key]: value })
   }
 
@@ -69,7 +75,7 @@ export function Administration({ venue, venues, version }: {
     setReview(snapshot)
     try { setReview({ ...snapshot, remote: await api.settings() }) }
     catch (failure) {
-      setReview({ ...snapshot, loadError: failure instanceof BookingApiError ? failure.message
+      setReview({ ...snapshot, loadError: failure instanceof BookingApiError && failure.status !== 0 ? failure.message
         : 'Не удалось загрузить актуальные настройки. Ваши изменения сохранены в форме.' })
     }
   }
@@ -77,6 +83,7 @@ export function Administration({ venue, venues, version }: {
   async function submitSettings(expected: Settings, draft: Settings) {
     if (saving.current) return
     saving.current = true
+    feedback.clear()
     setError(''); setNotice(''); setPending(true)
     try {
       const saved = await api.saveSettings({ ...draft, version: expected.version })
@@ -86,7 +93,7 @@ export function Administration({ venue, venues, version }: {
         await readLatest({ base: expected, local: draft, choices: {} })
       } else {
         setReview(undefined)
-        setError(message(failure))
+        if (!feedback.capture(failure)) setError(message(failure))
       }
     } finally { saving.current = false; setPending(false) }
   }
@@ -127,7 +134,10 @@ export function Administration({ venue, venues, version }: {
 
   return <Tabs value={selected} className="flex min-w-0 flex-1 flex-col" onValueChange={(id) => {
     if (selected === id || pending || review || saving.current) return
-    setBase(undefined); setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(id)
+    leave(() => {
+      feedback.clear()
+      setBase(undefined); setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(id)
+    })
   }}>
     <TabsList className="venue-switch" aria-label="Заведение">{venues.map((item) =>
       <TabsTrigger key={item.id} value={item.id} disabled={pending}>{item.name}</TabsTrigger>)}</TabsList>
@@ -154,29 +164,40 @@ export function Administration({ venue, venues, version }: {
                 Заведение работает</label>
               {hours && <>
                 <label className="schedule-field">Открытие<Input type="time" required disabled={openDay !== i} value={hours.opens}
+                  {...feedback.props(`hours.${i}.opens`)}
                   onChange={(event) => setHours({ ...hours, opens: event.target.value })} /></label>
+                {feedback.render(`hours.${i}.opens`)}
                 <label className="schedule-field">Закрытие<Input type="time" required disabled={openDay !== i} value={hours.closes}
+                  {...feedback.props(`hours.${i}.closes`)}
                   onChange={(event) => setHours({ ...hours, closes: event.target.value })} /></label>
+                {feedback.render(`hours.${i}.closes`)}
               </>}
             </div>
           </div>
         })}</div>
+        {feedback.render('hours')}
         <label className="hours">Шаг времени, мин<Input type="number" min={5} max={120} required value={settings.step || ''}
+          {...feedback.props('step')}
           onChange={(event) => update('step', Number(event.target.value))} /></label>
+        {feedback.render('step')}
       </Disclosure>
       <div className="panel stack"><h2>Уведомления</h2>
         <label className="notification-field"><span id="digest-time-label">Время сводки</span><span className="native-picker time-picker">
           <span aria-hidden="true">{settings.digest_at || 'Выберите время'}
             <Clock aria-hidden="true" />
           </span>
-          <Input type="time" aria-labelledby="digest-time-label" required value={settings.digest_at}
+          <Input type="time" aria-labelledby="digest-time-label" required value={settings.digest_at} {...feedback.props('digest_at')}
             onChange={(event) => update('digest_at', event.target.value)} />
         </span></label>
+        {feedback.render('digest_at')}
         <label className="notification-field">Напомнить за, мин<Input type="number" min={1} max={1440} required
-          value={settings.reminder_minutes || ''}
+          value={settings.reminder_minutes || ''} {...feedback.props('reminder_minutes')}
           onChange={(event) => update('reminder_minutes', Number(event.target.value))} /></label>
+        {feedback.render('reminder_minutes')}
         <label className="notification-field">ID чата<Input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
+          {...feedback.props('chat_id')}
           placeholder="-100…" onChange={(event) => update('chat_id', event.target.value || null)} /></label>
+        {feedback.render('chat_id')}
         <fieldset className="booking-event-settings" aria-labelledby="booking-event-heading">
           <h3 id="booking-event-heading">События с бронью</h3>
           <p>Сообщения в чат выбранного заведения</p>

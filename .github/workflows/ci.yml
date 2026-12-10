@@ -76,6 +76,7 @@ jobs:
           node tests/mobile.mjs
           node tests/booking-conflict.mjs
           node tests/guest-name.mjs
+          node tests/ui-reliability.mjs
           cd ../backend
           # Keep synthetic venues created by pytest out of the browser fixtures.
           docker exec "${{ job.services.postgres.id }}" createdb -U booking booking_browser
@@ -94,6 +95,7 @@ jobs:
           node tests/booking-conflict-postgres.mjs
           node tests/settings-conflict-postgres.mjs
           node tests/booking-creation-replay-postgres.mjs
+          node tests/live-bookings-postgres.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: api-contract

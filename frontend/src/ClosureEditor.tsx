@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type { Closure, ClosureConflict, ClosureFields, History, venueApi } from './bookingApi'
 import { Button } from './components/ui/button'
 import { Disclosure } from './components/ui/disclosure'
 import { Input, Textarea } from './components/ui/fields'
+import { useProtectForm } from './FormProtection'
+import { bookingHistoryDate } from './bookingDates'
+import { useFieldFeedback } from './fieldFeedback'
 
 const actionLabels: Record<string, string> = {
   created: 'Бронирование закрыто', updated: 'Период изменён', reopened: 'Бронирование открыто',
@@ -56,6 +59,11 @@ export function ClosureEditor({ api, day, initial, done, onReopened }: {
   const [pending, setPending] = useState(false)
   const [reopened, setReopened] = useState(false)
   const initialId = initial?.id
+  const feedback = useFieldFeedback('closure-error')
+  const draft = JSON.stringify([title.trim(), comment.trim(), allDay, startDate, endDate,
+    ...(allDay ? [] : [startTime, endTime])])
+  const originalDraft = useRef(draft)
+  useProtectForm(!reopened && draft !== originalDraft.current, pending)
 
   useEffect(() => {
     if (!initialId) return
@@ -93,6 +101,7 @@ export function ClosureEditor({ api, day, initial, done, onReopened }: {
     }
     setPending(true)
     setError('')
+    feedback.clear()
     try {
       if (!preview) setPreview(await api.previewClosure(data))
       else {
@@ -100,7 +109,7 @@ export function ClosureEditor({ api, day, initial, done, onReopened }: {
         done()
       }
     } catch (failure) {
-      setError(describeError(failure))
+      if (!feedback.capture(failure)) setError(describeError(failure))
       setPreview(undefined)
     } finally { setPending(false) }
   }
@@ -119,8 +128,9 @@ export function ClosureEditor({ api, day, initial, done, onReopened }: {
 
   return <>
     {!reopened && <form className="panel stack closure-editor" onSubmit={submit} onChange={resetPreview}>
-      <label>Название мероприятия<Input required maxLength={160} value={title}
-        disabled={pending} onChange={(event) => setTitle(event.target.value)} /></label>
+      <label>Название мероприятия<Input required maxLength={160} value={title} {...feedback.props('title')}
+        disabled={pending} onChange={(event) => { feedback.clear('title'); setTitle(event.target.value) }} /></label>
+      {feedback.render('title')}
       <div className="closure-mode" role="group" aria-label="Период закрытия">
         <Button type="button" aria-pressed={!allDay} disabled={pending} onClick={() => mode(false)}>Интервал</Button>
         <Button type="button" aria-pressed={allDay} disabled={pending} onClick={() => mode(true)}>Весь день</Button>
@@ -129,27 +139,34 @@ export function ClosureEditor({ api, day, initial, done, onReopened }: {
         <label><span id="closure-start-label">Начало</span><span className="native-picker">
           <span aria-hidden="true">{displayBoundary(startDate, startTime, allDay)}</span>
           <Input type={allDay ? 'date' : 'datetime-local'} aria-labelledby="closure-start-label" required
+            {...feedback.props('starts_at')}
             value={allDay ? startDate : (startDate && startTime ? `${startDate}T${startTime}` : '')}
             disabled={pending} onChange={(event) => {
               const date = event.target.value.slice(0, 10)
+              feedback.clear('starts_at')
               setStartDate(date)
               if (!allDay) setStartTime(event.target.value.slice(11, 16))
               if (date > endDate) setEndDate(date)
             }} />
         </span></label>
+        {feedback.render('starts_at')}
         <label><span id="closure-end-label">Окончание</span><span className="native-picker">
           <span aria-hidden="true">{displayBoundary(endDate, endTime, allDay)}</span>
           <Input type={allDay ? 'date' : 'datetime-local'} aria-labelledby="closure-end-label" required
+            {...feedback.props('ends_at')}
             min={allDay ? startDate : (startDate && startTime ? `${startDate}T${startTime}` : undefined)}
             value={allDay ? endDate : (endDate && endTime ? `${endDate}T${endTime}` : '')}
             disabled={pending} onChange={(event) => {
+              feedback.clear('ends_at')
               setEndDate(event.target.value.slice(0, 10))
               if (!allDay) setEndTime(event.target.value.slice(11, 16))
             }} />
         </span></label>
+        {feedback.render('ends_at')}
       </div>
-      <label>Комментарий (необязательно)<Textarea value={comment} maxLength={2000} disabled={pending}
-        onChange={(event) => setComment(event.target.value)} /></label>
+      <label>Комментарий (необязательно)<Textarea value={comment} maxLength={2000} disabled={pending} {...feedback.props('comment')}
+        onChange={(event) => { feedback.clear('comment'); setComment(event.target.value) }} /></label>
+      {feedback.render('comment')}
       {preview && <div className="stack" aria-live="polite">
         <div><h3>Брони в закрываемом интервале</h3>
           {inside.length ? <ul>{inside.map((item) => <li key={item.id}>
@@ -172,7 +189,7 @@ export function ClosureEditor({ api, day, initial, done, onReopened }: {
       {historyError && <p className="error">{historyError}</p>}
       <ul className="history-list">{history.map((event) => <li key={event.occurred_at}>
         <strong>{actionLabels[event.action]}</strong><br />{event.actor_name || (event.actor_username && '@' + event.actor_username) || 'Сотрудник'}
-        <time dateTime={event.occurred_at}>{new Date(event.occurred_at).toLocaleString('ru-RU')}</time>
+        <time dateTime={event.occurred_at}>{bookingHistoryDate(event.occurred_at)}</time>
       </li>)}</ul>
     </Disclosure>}
     {reopened && <Button variant="primary" onClick={done}>К календарю</Button>}

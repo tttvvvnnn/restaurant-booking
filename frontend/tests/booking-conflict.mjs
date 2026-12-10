@@ -119,7 +119,8 @@ async function run(width) {
     const priorReads=reads
     for (reject of [403,422,409]) {
       await button('Сохранить').click()
-      await page.getByText('Действие недоступно',{exact:true}).waitFor()
+      await page.getByText(reject === 403 ? 'У вас нет доступа к этому действию.'
+        : 'Не удалось выполнить действие. Попробуйте снова.',{exact:true}).waitFor()
       assert.equal(reads,priorReads)
       assert.equal(await page.getByRole('dialog').count(),0)
     }

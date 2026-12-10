@@ -111,6 +111,7 @@ async function run(width) {
     assert.equal(await page.getByText('Визитов:', { exact: false }).count(), 0)
 
     await page.getByRole('button', { name: 'Назад' }).click()
+    await page.getByRole('button', { name: 'Выйти без сохранения' }).click()
     await page.getByRole('button', { name: new RegExp(irina) }).click()
     await page.getByRole('button', { name: 'Редактировать' }).click()
     await useName.waitFor()
