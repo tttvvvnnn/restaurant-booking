@@ -26,7 +26,10 @@ async function run(width) {
     ...snapshot,
     hours: Array.from({ length: 7 }, () => ({ opens: '12:00', closes: '23:00' })),
     reminder_minutes: 30, digest_at: '10:00', step: 15,
-    booking_notifications: { created: false, status_changed: false, cancelled: false, arrived: false },
+    booking_notifications: {
+      ...snapshot.booking_notifications, created: false, cancelled: false, arrived: false,
+      no_show: false, closure_changed: true,
+    },
   })
   const page = await browser.newPage({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })
   const button = name => page.getByRole('button', { name, exact: true })
@@ -89,6 +92,7 @@ async function run(width) {
     }, 0)
     await page.getByText('Бронь отменена', { exact: true }).click()
     await page.getByText('Мероприятие изменено', { exact: true }).click()
+    assert.equal(await page.getByRole('switch', { name: 'Мероприятие изменено' }).isChecked(), false)
     await saveForm()
     await sheet.getByText('Обе правки можно сохранить').waitFor()
     assert.equal((await settings()).reminder_minutes, 30)
