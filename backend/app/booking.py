@@ -25,9 +25,13 @@ router = APIRouter(prefix="/api/v1/venues/{venue_id}")
 Status = Literal["new", "confirmed", "arrived", "no_show", "cancelled"]
 ACTIVE = ("new", "confirmed", "arrived")
 REMIND = ("new", "confirmed")
-STATUS_LABELS: dict[Status, str] = {
+STATUS_LABELS = {
     "new": "Новая", "confirmed": "Подтверждена", "arrived": "Гости пришли",
     "no_show": "Не пришли", "cancelled": "Отменена",
+}
+BOOKING_EVENT_TITLES = {
+    "created": "Новая бронь", "cancelled": "Бронь отменена",
+    "arrived": "Гости пришли", "status_changed": "Изменён статус брони",
 }
 
 
@@ -218,27 +222,40 @@ def queue_booking_event(
     session: Session, venue: VenueRecord, entry: BookingEntry, previous_status: Status | None,
 ) -> None:
     if previous_status is None:
-        kind, title = "created", "Новая бронь"
+        kind = "created"
     elif previous_status == entry.status:
         return
     elif entry.status == "cancelled":
-        kind, title = "cancelled", "Бронь отменена"
+        kind = "cancelled"
     elif entry.status == "arrived":
-        kind, title = "arrived", "Гости пришли"
+        kind = "arrived"
     else:
-        kind, title = "status_changed", "Изменён статус брони"
+        kind = "status_changed"
     if not venue.chat_id or not venue.booking_notifications.get(kind, False):
         return
+    session.add(NotificationJob(
+        key=booking_event_key(entry.id, entry.version), venue_id=venue.id, reservation_id=entry.id,
+        due_at=datetime.now(UTC), attempts=0, finished=False, event_kind=kind,
+        # Older workers can still deliver jobs written during a rolling update or rollback.
+        event_text=booking_event_text(venue, entry, kind, previous_status),
+    ))
+
+
+def booking_event_key(booking_id: UUID, version: int) -> str:
+    return f"event:{booking_id}:{version}"
+
+
+def booking_event_text(
+    venue: VenueRecord, entry: BookingEntry, kind: str, previous_status: str | None,
+) -> str:
+    title = BOOKING_EVENT_TITLES[kind]
     message = (
         f"{title} · {venue.name}\n{entry.date:%d.%m.%Y} · {entry.time:%H:%M}\n"
         f"{entry.name} · гостей: {entry.count}"
     )
     if previous_status is not None:
         message += f"\n{STATUS_LABELS[previous_status]} → {STATUS_LABELS[entry.status]}"
-    session.add(NotificationJob(
-        key=f"event:{entry.id}:{entry.version}", venue_id=venue.id, reservation_id=entry.id,
-        due_at=datetime.now(UTC), attempts=0, finished=False, event_kind=kind, event_text=message,
-    ))
+    return message
 
 
 @router.get("/calendar")

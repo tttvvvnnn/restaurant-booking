@@ -18,8 +18,18 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.booking import ACTIVE, REMIND, day_entries, local_start
-from app.booking_models import NotificationJob, Reservation, VenueRecord
+from app.booking import (
+    ACTIVE,
+    BOOKING_EVENT_TITLES,
+    REMIND,
+    STATUS_LABELS,
+    booking_event_key,
+    booking_event_text,
+    day_entries,
+    local_start,
+    serialize,
+)
+from app.booking_models import AuditEvent, NotificationJob, Reservation, VenueRecord
 from app.db import engine
 
 logger = logging.getLogger(__name__)
@@ -90,6 +100,37 @@ def reminder_markup(
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
+def current_event_text(
+    session: Session, venue: VenueRecord, job: NotificationJob, now: datetime,
+) -> str | None:
+    kind = job.event_kind
+    if kind is None or kind not in BOOKING_EVENT_TITLES or not venue.booking_notifications.get(kind, False):
+        return None
+    booking = session.get(Reservation, job.reservation_id) if job.reservation_id else None
+    if booking is None or booking.deleted or booking.venue_id != venue.id:
+        return None
+    if kind == "created":
+        if booking.status not in REMIND or booking.starts_at <= now:
+            return None
+        return booking_event_text(venue, serialize(venue, booking), kind, None)
+
+    # Field edits keep the latest transition valid. A newer transition retires it even
+    # when the booking has since returned to the old target status.
+    transition = session.scalar(select(AuditEvent).where(
+        AuditEvent.reservation_id == booking.id,
+        AuditEvent.action == "updated",
+        AuditEvent.before["status"].as_string() != AuditEvent.after["status"].as_string(),
+    ).order_by(AuditEvent.id.desc()).limit(1))
+    if transition is None or transition.after.get("status") != booking.status:
+        return None
+    previous_status = transition.before.get("status")
+    version = transition.after.get("version")
+    if (not isinstance(previous_status, str) or previous_status not in STATUS_LABELS or
+        not isinstance(version, int) or job.key != booking_event_key(booking.id, version)):
+        return None
+    return booking_event_text(venue, serialize(venue, booking), kind, previous_status)
+
+
 def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
     now = datetime.now(UTC)
     with Session(engine) as session, session.begin():
@@ -102,10 +143,11 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
             return None
         claim_id = uuid4()
         if job.event_kind is not None:
-            if not job.event_text or not venue.booking_notifications.get(job.event_kind, False):
+            event_text = current_event_text(session, venue, job, now)
+            if event_text is None:
                 job.finished = True
                 return None
-            delivery = Delivery(claim_id, venue.chat_id, job.event_text)
+            delivery = Delivery(claim_id, venue.chat_id, event_text)
         elif job.digest_date is not None:
             today = now.astimezone(ZoneInfo(venue.timezone)).date()
             if job.digest_date != today:

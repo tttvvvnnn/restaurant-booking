@@ -70,8 +70,15 @@ async function run(width) {
         const rect = el.getBoundingClientRect()
         const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
         const footer = el.closest('.bottom-action')
-        return { width: innerWidth, height: innerHeight, scrollY, documentHeight: document.documentElement.scrollHeight,
-          viewport: { top: visualViewport?.offsetTop, height: visualViewport?.height, scale: visualViewport?.scale },
+        const clientWidth = document.documentElement.clientWidth
+        const overflow = [...document.querySelectorAll('main *')].flatMap(target => {
+          const box = target.getBoundingClientRect()
+          return box.right > clientWidth + 1 ? [[describe(target), box.right]] : []
+        }).slice(0, 15)
+        return { width: innerWidth, height: innerHeight, clientWidth, scrollY, overflow,
+          documentHeight: document.documentElement.scrollHeight,
+          viewport: { left: visualViewport?.offsetLeft, top: visualViewport?.offsetTop,
+            height: visualViewport?.height, scale: visualViewport?.scale },
           button: rect.toJSON(), footer: footer?.getBoundingClientRect().toJSON(),
           footerPosition: footer && getComputedStyle(footer).position, hit: describe(hit),
           active: describe(document.activeElement) }

@@ -106,4 +106,5 @@ class NotificationJob(Base):
     digest_chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_offset: Mapped[int | None]
     event_kind: Mapped[str | None] = mapped_column(String(16))
+    # Compatibility snapshot for previous workers; current workers render from reservation and audit.
     event_text: Mapped[str | None] = mapped_column(Text)
