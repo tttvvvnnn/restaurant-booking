@@ -6,7 +6,7 @@ import { BookingApiError, staffApi, venueApi, type BookingCall, type Settings, t
 import { SettingsConflict, type SettingsReview } from './SettingsConflict'
 import { useLeaveForm, useProtectForm } from './FormProtection'
 import { useFieldFeedback } from './fieldFeedback'
-import { bookingEvents, days, defaultBookingNotifications, mergeSettings } from './settingsMerge'
+import { days, defaultBookingNotifications, mergeSettings, notificationGroups } from './settingsMerge'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Disclosure } from './components/ui/disclosure'
@@ -131,9 +131,9 @@ export function Administration({ venue, venues, version, request }: {
   const search = query.trim().replace(/^@/, '').toLocaleLowerCase('ru')
   const matches = staff.filter((employee) => !search ||
     [employee.display_name, employee.username].some((value) => value?.toLocaleLowerCase('ru').includes(search)))
-  const bookingNotifications = settings?.booking_notifications ?? defaultBookingNotifications
+  const bookingNotifications = { ...defaultBookingNotifications, ...settings?.booking_notifications }
 
-  return <Tabs value={selected} className="flex min-w-0 flex-1 flex-col" onValueChange={(id) => {
+  return <Tabs value={selected} activationMode="manual" className="flex min-w-0 flex-1 flex-col" onValueChange={(id) => {
     if (selected === id || pending || review || saving.current) return
     leave(() => {
       feedback.clear()
@@ -177,7 +177,7 @@ export function Administration({ venue, venues, version, request }: {
           </div>
         })}</div>
         {feedback.render('hours')}
-        <label className="hours">Шаг времени, мин<Input type="number" min={5} max={120} required value={settings.step || ''}
+        <label className="hours">Интервал бронирования, мин<Input type="number" min={5} max={120} required value={settings.step || ''}
           {...feedback.props('step')}
           onChange={(event) => update('step', Number(event.target.value))} /></label>
         {feedback.render('step')}
@@ -191,18 +191,18 @@ export function Administration({ venue, venues, version, request }: {
             onChange={(event) => update('digest_at', event.target.value)} />
         </span></label>
         {feedback.render('digest_at')}
-        <label className="notification-field">Напомнить за, мин<Input type="number" min={1} max={1440} required
+        <label className="notification-field">За сколько минут напомнить<Input type="number" min={1} max={1440} required
           value={settings.reminder_minutes || ''} {...feedback.props('reminder_minutes')}
           onChange={(event) => update('reminder_minutes', Number(event.target.value))} /></label>
         {feedback.render('reminder_minutes')}
-        <label className="notification-field">ID чата<Input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
+        <label className="notification-field">ID чата для уведомлений<Input inputMode="text" pattern="-[1-9][0-9]{0,15}" value={settings.chat_id ?? ''}
           {...feedback.props('chat_id')}
           placeholder="-100…" onChange={(event) => update('chat_id', event.target.value || null)} /></label>
         {feedback.render('chat_id')}
-        <fieldset className="booking-event-settings" aria-labelledby="booking-event-heading">
-          <h3 id="booking-event-heading">События с бронью</h3>
-          <p>Сообщения в чат выбранного заведения</p>
-          {bookingEvents.map(([kind, label]) => <label className="booking-event-switch" key={kind}>
+        {notificationGroups.map(([heading, entries], index) => <fieldset key={heading}
+          className="booking-event-settings" aria-labelledby={`notification-group-${index}`}>
+          <h3 id={`notification-group-${index}`}>{heading}</h3>
+          {entries.map(([kind, label]) => <label className="booking-event-switch" key={kind}>
             <span>{label}</span>
             <input className="sr-only" type="checkbox" role="switch" disabled={pending}
               checked={bookingNotifications[kind]}
@@ -211,7 +211,7 @@ export function Administration({ venue, venues, version, request }: {
               })} />
             <span className="switch-track" aria-hidden="true" />
           </label>)}
-        </fieldset>
+        </fieldset>)}
       </div>
     </form> : !error && <p role="status">Загружаем настройки…</p>}
     </TabsContent>
@@ -225,7 +225,7 @@ export function Administration({ venue, venues, version, request }: {
           }}>
           <strong>{employeeName(employee)}</strong>
           {employee.display_name && employee.username && <small>@{employee.username}</small>}
-          <Badge className="mt-1 bg-tint text-muted">{employee.active ? roles[employee.role] : 'Ожидает доступ'}</Badge>
+          <Badge className="mt-1 bg-tint text-muted">{employee.active ? roles[employee.role] : 'Ожидает доступа'}</Badge>
         </Button>
         {employee.active && <Button disabled={pending} onClick={() => {
           if (window.confirm(`Отозвать доступ у ${employeeName(employee)}?`)) void updateStaff(employee.telegram_id)

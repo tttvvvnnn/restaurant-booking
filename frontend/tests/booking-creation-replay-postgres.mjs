@@ -23,7 +23,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECU
 async function run(width) {
   const page = await browser.newPage({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })
   const button = name => page.getByRole('button', { name, exact: true })
-  const count = page.getByLabel('Гостей', { exact: true })
+  const count = page.getByLabel('Количество гостей', { exact: true })
   const comment = page.locator('textarea')
   const replay = page.getByRole('dialog', { name: 'Бронь уже создана' })
   const merge = page.getByRole('dialog', { name: 'Бронь была изменена' })
@@ -79,7 +79,7 @@ async function run(width) {
     await page.locator('input[type=date]').fill('2038-12-03')
     await page.locator('.edit-form select').selectOption('18:30')
     await page.getByLabel('Телефон', { exact: true }).fill('+70000000123')
-    await page.getByLabel('ФИО', { exact: true }).fill('Тестовый гость')
+    await page.getByLabel('Имя гостя', { exact: true }).fill('Тестовый гость')
     await count.fill('4')
     await comment.fill('У окна')
     loseResponse = true

@@ -34,6 +34,8 @@ const message = (error: unknown) => error instanceof Error ? error.message : 'П
 const dayKey = (date: Date) => date.toISOString().slice(0, 10)
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+const plural = new Intl.PluralRules('ru')
+const noShowNoun: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'неявка', few: 'неявки' }
 
 function closuresOnDay(closures: Closure[], day: string) {
   return closures.filter((item) => item.starts_at.slice(0, 10) <= day && item.ends_at.slice(0, 16) > day + 'T00:00')
@@ -97,7 +99,7 @@ export function VenuePicker({ venues, request, onPick }: {
 }
 
 type BookingsProps = {
-  venue: Venue; venues: Venue[]; admin: boolean; initialId?: string; version?: string
+  venue: Venue; venues: Venue[]; admin: boolean; initialId?: string; initialDay?: string; version?: string
   request: BookingCall; accessNotice: string
   onBack: () => void
 }
@@ -106,11 +108,11 @@ export function Bookings(props: BookingsProps) {
   return <FormProtection><BookingWorkspace {...props} /></FormProtection>
 }
 
-function BookingWorkspace({ venue, venues, admin, initialId, version, request, accessNotice, onBack }: BookingsProps) {
+function BookingWorkspace({ venue, venues, admin, initialId, initialDay, version, request, accessNotice, onBack }: BookingsProps) {
   const api = useMemo(() => venueApi(venue.id, request), [venue.id, request])
-  const [workspaceScreen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure'>('calendar')
+  const [workspaceScreen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure'>(initialDay ? 'day' : 'calendar')
   const screen = !admin && (workspaceScreen === 'settings' || workspaceScreen === 'closure') ? 'calendar' : workspaceScreen
-  const [day, setDay] = useState(today)
+  const [day, setDay] = useState(() => initialDay ?? today())
   const [month, setMonth] = useState(day.slice(0, 7))
   const [editingClosure, setEditingClosure] = useState<Closure>()
   const [booking, setBooking] = useState<Booking>()
@@ -307,7 +309,7 @@ function BookingWorkspace({ venue, venues, admin, initialId, version, request, a
       {!search && dayClosures.map((item) => <section key={item.id} className="panel stack closure-banner">
         <h2>{item.title}</h2><span>{formatClosure(item, day)}</span>
         {item.comment && <span>{item.comment}</span>}
-        <small>Обычные брони закрыты</small>
+        <small>Бронирование на этот период недоступно</small>
         {admin && <Button variant="outline" onClick={() => editClosure(item)}>Изменить закрытие</Button>}
       </section>)}
       {!search && entries && <div className="panel stack day-summary">
@@ -774,8 +776,10 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onEdit, onRep
         <div className="panel stack guest-panel">
           {guest.name && <strong>{guest.name}</strong>}
           <span>Визитов: {guest.visits} · Неявок: {guest.no_shows.length}</span>
-          {guest.no_shows.length >= 2 && <Badge className="status no_show">Часто не приходит</Badge>}
-          {!!guest.no_shows.length && <Disclosure title="Когда не пришли">
+          {guest.no_shows.length >= 2 && <Badge className="status no_show">
+            {guest.no_shows.length} {noShowNoun[plural.select(guest.no_shows.length)] ?? 'неявок'}
+          </Badge>}
+          {!!guest.no_shows.length && <Disclosure title="История неявок">
             <ul>{guest.no_shows.map((item) => <li key={item.id}>
               {venue.name} · {dateLabel(item.date, true)} · {clock(item.time)}
             </li>)}</ul></Disclosure>}
@@ -784,7 +788,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onEdit, onRep
               {dateLabel(item.date, true)} · {item.comment}
             </li>)}</ul></Disclosure>}
         </div>}
-      <label>ФИО<Input required maxLength={160} value={fields.name} {...feedback('name')}
+      <label>Имя гостя<Input required maxLength={160} value={fields.name} {...feedback('name')}
         onChange={(event) => update('name', event.target.value)} /></label>{fieldError('name')}
       {suggestedName && <div className="panel guest-name-suggestion">
         <p role="status">В базе найдено другое имя: <strong>{suggestedName}</strong></p>
@@ -794,7 +798,7 @@ function BookingForm({ api, venue, initial, day, onStatus, onCall, onEdit, onRep
           setDraft((current) => ({ fields: { ...current.fields, name: suggestedName }, automaticName: true }))
         }}>Использовать имя из базы</Button>
       </div>}
-      <label>Гостей<Input type="number" required min={1} max={999} value={fields.count || ''} {...feedback('count')}
+      <label>Количество гостей<Input type="number" required min={1} max={999} value={fields.count || ''} {...feedback('count')}
         onChange={(event) => update('count', Number(event.target.value))} /></label>{fieldError('count')}
       <label>Комментарий<Textarea maxLength={2000} value={fields.comment ?? ''} {...feedback('comment')}
         onChange={(event) => update('comment', event.target.value)} /></label>{fieldError('comment')}

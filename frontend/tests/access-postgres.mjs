@@ -73,7 +73,7 @@ async function employee() {
     await page.goto(origin + '/?tgWebAppStartParam=restaurant_' + booking.id)
     const lookup = page.waitForResponse(response => response.ok() && response.url().endsWith('/guests/lookup'))
     await button('Редактировать').click()
-    await page.getByLabel('ФИО', { exact: true }).waitFor()
+    await page.getByLabel('Имя гостя', { exact: true }).waitFor()
     await lookup
   }
   function holdDay() {
@@ -129,7 +129,7 @@ try {
 
   const conflict = await employee()
   await conflict.edit()
-  await conflict.page.getByLabel('Гостей', { exact: true }).fill('6')
+  await conflict.page.getByLabel('Количество гостей', { exact: true }).fill('6')
   await admin(reservations + '/' + booking.id, 'PATCH', 200, { version: 1, fields: { ...booking, count: 7 } })
   await conflict.button('Сохранить').click()
   const dialog = conflict.page.getByRole('dialog', { name: 'Бронь была изменена' })

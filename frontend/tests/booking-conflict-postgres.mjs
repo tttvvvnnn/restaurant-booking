@@ -30,7 +30,7 @@ try {
     pages.push(page)
   }
   const [a,b] = pages
-  await a.getByLabel('Гостей',{exact:true}).fill('7')
+  await a.getByLabel('Количество гостей',{exact:true}).fill('7')
   await a.getByRole('button',{name:'Сохранить',exact:true}).click()
   await a.getByText('Бронь сохранена').waitFor()
   await b.getByLabel('Комментарий',{exact:true}).fill('Стол у окна')

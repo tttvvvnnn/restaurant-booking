@@ -194,7 +194,7 @@ def test_creation_replay_compares_original_and_never_queues_twice(replay_booking
         assert actions[1].occurred_at == last_edit_at <= actions[2].occurred_at
         assert set(db.scalars(select(NotificationJob.key).where(
             NotificationJob.reservation_id == booking_id,
-        ))) == set(initial_jobs)
+        ))) == {*initial_jobs, f"event:{booking_id}:2", f"delete:{booking_id}:2"}
 
 
 def test_same_uuid_is_serialized_across_venues_and_missing_audit_rejected(replay_bookings) -> None:

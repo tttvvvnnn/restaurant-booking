@@ -32,7 +32,7 @@ async function run(width) {
   const button = name => page.getByRole('button', { name, exact: true })
   const note = page.getByText('Настройки сохранены.', { exact: true })
   const readFail = page.getByRole('button', { name: 'Повторить загрузку' })
-  const remind = page.getByLabel('Напомнить за, мин')
+  const remind = page.getByLabel('За сколько минут напомнить')
   const sheet = page.getByRole('dialog', { name: 'Настройки были изменены' })
   let failRead = false
   let patchCount = 0
@@ -87,7 +87,7 @@ async function run(width) {
       ...baseline, hours: baseline.hours.map((day, i) => i === 4 ? { ...day, closes: '01:00' } : day),
       booking_notifications: { ...baseline.booking_notifications, created: true },
     }, 0)
-    await page.getByText('Отмена брони', { exact: true }).click()
+    await page.getByText('Бронь отменена', { exact: true }).click()
     await saveForm()
     await sheet.getByText('Обе правки можно сохранить').waitFor()
     assert.equal((await settings()).reminder_minutes, 30)

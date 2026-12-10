@@ -78,6 +78,7 @@ jobs:
           node tests/guest-name.mjs
           node tests/ui-reliability.mjs
           node tests/booking-visuals.mjs
+          node tests/notification-settings.mjs
           cd ../backend
           # Keep synthetic venues created by pytest out of the browser fixtures.
           docker exec "${{ job.services.postgres.id }}" createdb -U booking booking_browser

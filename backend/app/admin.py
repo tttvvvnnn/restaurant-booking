@@ -3,13 +3,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import ColumnElement, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.access import Administrator, Role
 from app.booking import ConflictDetail, venue_in
 from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.db import Staff, engine
+from app.notification_messages import TRANSITIONS
+from app.notification_settings import LEGACY_TRANSITIONS, BookingNotifications
 
 router = APIRouter(prefix="/api/v1")
 Clock = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
@@ -19,13 +21,6 @@ StaffId = Annotated[int, Path(gt=0, lt=2**52)]
 class Hours(BaseModel):
     opens: Clock
     closes: Clock
-
-
-class BookingNotifications(BaseModel):
-    created: bool = False
-    status_changed: bool = False
-    cancelled: bool = False
-    arrived: bool = False
 
 
 class Settings(BaseModel):
@@ -93,6 +88,11 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
             )
         if data.booking_notifications is None:
             data.booking_notifications = current.booking_notifications
+        elif current.booking_notifications is not None:
+            data.booking_notifications = BookingNotifications.model_validate({
+                **current.booking_notifications.model_dump(),
+                **data.booking_notifications.model_dump(exclude_unset=True),
+            })
         if data == current:
             return current
 
@@ -106,13 +106,24 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
                 and data.booking_notifications != current.booking_notifications):
             flags = data.booking_notifications.model_dump()
             disabled = [kind for kind, enabled in flags.items() if not enabled]
-            venue.booking_notifications = flags
+            # Keep the older worker's combined flag usable when rolling back a release.
+            legacy = any(flags[kind] for kind in LEGACY_TRANSITIONS)
+            venue.booking_notifications = {**flags, "status_changed": legacy}
+            if not legacy:
+                disabled.append("status_changed")
             if disabled:
+                scope: ColumnElement[bool] = NotificationJob.event_kind.in_(disabled)
+                legacy_statuses = [status for status, kind in TRANSITIONS.items() if
+                                   kind in LEGACY_TRANSITIONS and kind in disabled]
+                if legacy_statuses and legacy:
+                    scope = or_(scope, (NotificationJob.event_kind == "status_changed") &
+                                NotificationJob.reservation_id.in_(
+                                    select(Reservation.id).where(Reservation.status.in_(legacy_statuses)),
+                                ))
                 session.execute(update(NotificationJob).where(
                     NotificationJob.venue_id == venue_id,
                     NotificationJob.finished.is_(False),
-                    NotificationJob.event_kind.in_(disabled),
-                    NotificationJob.claim_id.is_(None),
+                    scope,
                 ).values(finished=True))
         if data.reminder_minutes != current.reminder_minutes:
             jobs = session.scalars(select(NotificationJob).where(

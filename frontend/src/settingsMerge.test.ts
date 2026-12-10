@@ -29,9 +29,11 @@ describe('settings review', () => {
     expect(result.merged.hours[4]).toEqual(friday)
   })
   it('combines notification switches separately and accepts equal concurrent changes', () => {
-    const local = { ...base, step: 25, booking_notifications: { ...defaultBookingNotifications, created: true } }
-    const remote = { ...base, step: 25, version: 2, booking_notifications: { ...defaultBookingNotifications, cancelled: true } }
+    const local = { ...base, step: 25, booking_notifications: { ...defaultBookingNotifications, confirmed: true, digest: false } }
+    const remote = { ...base, step: 25, version: 2, booking_notifications: { ...defaultBookingNotifications, closure_created: false, no_show: true } }
     const result = mergeSettings(base, local, remote)
-    expect(result).toMatchObject({ ready: true, merged: { step: 25, booking_notifications: { created: true, cancelled: true } } })
+    expect(result).toMatchObject({ ready: true, merged: { step: 25, booking_notifications: {
+      confirmed: true, digest: false, closure_created: false, no_show: true, reminder: true, new_again: false,
+    } } })
   })
 })

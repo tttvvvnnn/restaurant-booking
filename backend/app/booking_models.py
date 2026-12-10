@@ -103,6 +103,7 @@ class NotificationJob(Base):
     claim_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_messages: Mapped[list[dict[str, int]] | None] = mapped_column(JSON)
     digest_chunks: Mapped[list[str] | None] = mapped_column(JSON)
+    digest_html_chunks: Mapped[list[str] | None] = mapped_column(JSON)
     digest_chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_offset: Mapped[int | None]
     event_kind: Mapped[str | None] = mapped_column(String(16))

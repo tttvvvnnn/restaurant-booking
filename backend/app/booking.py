@@ -20,19 +20,13 @@ from app.booking_models import (
     VenueRecord,
 )
 from app.db import Staff, engine
+from app.notification_messages import TRANSITIONS, booking_changes, booking_message, plain
+from app.notification_settings import enabled
 
 router = APIRouter(prefix="/api/v1/venues/{venue_id}")
 Status = Literal["new", "confirmed", "arrived", "no_show", "cancelled"]
 ACTIVE = ("new", "confirmed", "arrived")
 REMIND = ("new", "confirmed")
-STATUS_LABELS = {
-    "new": "Новая", "confirmed": "Подтверждена", "arrived": "Гости пришли",
-    "no_show": "Не пришли", "cancelled": "Отменена",
-}
-BOOKING_EVENT_TITLES = {
-    "created": "Новая бронь", "cancelled": "Бронь отменена",
-    "arrived": "Гости пришли", "status_changed": "Изменён статус брони",
-}
 
 
 class Contact(BaseModel):
@@ -240,43 +234,28 @@ def queue_reminder(session: Session, venue: VenueRecord, booking: Reservation) -
 
 
 def queue_booking_event(
-    session: Session, venue: VenueRecord, entry: BookingEntry, previous_status: Status | None,
+    session: Session, venue: VenueRecord, entry: BookingEntry, before: BookingEntry | None,
+    *, deleted: bool = False,
 ) -> None:
-    if previous_status is None:
-        kind = "created"
-    elif previous_status == entry.status:
-        return
-    elif entry.status == "cancelled":
-        kind = "cancelled"
-    elif entry.status == "arrived":
-        kind = "arrived"
+    flags = venue.booking_notifications
+    changes = booking_changes(before, entry) if before and enabled(flags, "changed") else []
+    if deleted or before is None:
+        kind = "deleted" if deleted else "created"
     else:
-        kind = "status_changed"
-    if not venue.chat_id or not venue.booking_notifications.get(kind, False):
+        transition = TRANSITIONS[entry.status] if before.status != entry.status else None
+        kind = transition if transition and enabled(flags, transition) else "changed" if changes else ""
+    if not venue.chat_id or not enabled(flags, kind):
         return
+    key = booking_event_key(entry.id, entry.version, deleted=deleted)
     session.add(NotificationJob(
-        key=booking_event_key(entry.id, entry.version), venue_id=venue.id, reservation_id=entry.id,
+        key=key, venue_id=venue.id, reservation_id=entry.id,
         due_at=datetime.now(UTC), attempts=0, finished=False, event_kind=kind,
-        # Older workers can still deliver jobs written during a rolling update or rollback.
-        event_text=booking_event_text(venue, entry, kind, previous_status),
+        event_text=plain(booking_message(venue.name, entry, kind, changes=changes)),
     ))
 
 
-def booking_event_key(booking_id: UUID, version: int) -> str:
-    return f"event:{booking_id}:{version}"
-
-
-def booking_event_text(
-    venue: VenueRecord, entry: BookingEntry, kind: str, previous_status: str | None,
-) -> str:
-    title = BOOKING_EVENT_TITLES[kind]
-    message = (
-        f"{title} · {venue.name}\n{entry.date:%d.%m.%Y} · {entry.time:%H:%M}\n"
-        f"{entry.name} · гостей: {entry.count}"
-    )
-    if previous_status is not None:
-        message += f"\n{STATUS_LABELS[previous_status]} → {STATUS_LABELS[entry.status]}"
-    return message
+def booking_event_key(booking_id: UUID, version: int, *, deleted: bool = False) -> str:
+    return f"{'delete' if deleted else 'event'}:{booking_id}:{version}"
 
 
 @router.get("/calendar")
@@ -450,7 +429,7 @@ def update_booking(
     audit(session, actor, booking, "updated", before.model_dump(mode="json"),
           result.model_dump(mode="json"))
     queue_reminder(session, venue, booking)
-    queue_booking_event(session, venue, result, before.status)
+    queue_booking_event(session, venue, result, before)
     return result
 
 
@@ -480,8 +459,9 @@ def remove(venue_id: str, booking_id: UUID, version: int, actor: Employee) -> No
         if booking.version != version:
             raise HTTPException(409, "Бронь уже изменилась. Откройте её заново")
         booking.deleted = True
-        audit(session, actor, booking, "deleted", serialize(venue, booking).model_dump(mode="json"),
-              {"deleted": True})
+        entry = serialize(venue, booking)
+        audit(session, actor, booking, "deleted", entry.model_dump(mode="json"), {"deleted": True})
+        queue_booking_event(session, venue, entry, None, deleted=True)
 
 
 @router.get("/reservations/{booking_id}/history")

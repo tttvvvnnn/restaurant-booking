@@ -3,11 +3,13 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from html import escape
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.enums import ParseMode
 from aiogram.exceptions import (
     TelegramAPIError,
     TelegramBadRequest,
@@ -15,22 +17,40 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
 )
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from sqlalchemy import or_, select
+from pydantic import ValidationError
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.booking import (
     ACTIVE,
-    BOOKING_EVENT_TITLES,
     REMIND,
-    STATUS_LABELS,
+    BookingEntry,
     booking_event_key,
-    booking_event_text,
     day_entries,
-    local_start,
     serialize,
 )
-from app.booking_models import AuditEvent, NotificationJob, Reservation, VenueRecord
+from app.booking_models import (
+    AuditEvent,
+    BookingClosure,
+    ClosureAudit,
+    NotificationJob,
+    Reservation,
+    VenueRecord,
+)
+from app.closures import ClosureEntry, closure_event_key
 from app.db import engine
+from app.notification_messages import (
+    BOOKING_FIELDS,
+    CLOSURE_FIELDS,
+    TITLES,
+    TRANSITIONS,
+    booking_changes,
+    booking_message,
+    closure_message,
+    digest_messages,
+    plain,
+)
+from app.notification_settings import enabled
 
 logger = logging.getLogger(__name__)
 CLAIM_DURATION = timedelta(seconds=60)
@@ -50,7 +70,7 @@ def schedule_digests(now: datetime) -> None:
         ids = list(session.scalars(select(VenueRecord.id).order_by(VenueRecord.id)))
         for venue_id in ids:
             venue = session.get(VenueRecord, venue_id, with_for_update=True)
-            if not venue or not venue.chat_id:
+            if not venue or not venue.chat_id or not enabled(venue.booking_notifications, "digest"):
                 continue
             today = now.astimezone(ZoneInfo(venue.timezone)).date()
             due = datetime.combine(today, venue.digest_at, ZoneInfo(venue.timezone))
@@ -71,7 +91,14 @@ def candidates(now: datetime) -> list[tuple[str, str]]:
             .join(VenueRecord, VenueRecord.id == NotificationJob.venue_id)
             .where(NotificationJob.finished.is_(False), NotificationJob.due_at <= now,
                    or_(NotificationJob.claim_until.is_(None), NotificationJob.claim_until <= now),
-                   VenueRecord.chat_id.is_not(None))
+                   VenueRecord.chat_id.is_not(None),
+                   or_(
+                       NotificationJob.event_kind.is_not(None),
+                       and_(NotificationJob.digest_date.is_not(None),
+                            VenueRecord.booking_notifications["digest"].as_boolean().is_not(False)),
+                       and_(NotificationJob.digest_date.is_(None),
+                            VenueRecord.booking_notifications["reminder"].as_boolean().is_not(False)),
+                   ))
             .order_by(NotificationJob.due_at).limit(30)
         )
         return [(key, venue_id) for key, venue_id in rows]
@@ -79,56 +106,129 @@ def candidates(now: datetime) -> list[tuple[str, str]]:
 
 def digest_chunks(session: Session, venue: VenueRecord, today: date) -> list[str]:
     entries = [b for b in day_entries(session, venue, today) if b.status in ACTIVE]
-    title = f"{venue.name} · {today:%d.%m.%Y}"
-    if not entries:
-        return [title + "\nСегодня бронирований нет"]
-    rows = [f"{local_start(venue, b):%H:%M} · {b.name} · гостей: {b.count}" for b in entries]
-    header = f"{title}\nБронирований: {len(entries)} · гостей: {sum(b.count for b in entries)}"
-    return ["\n".join([header, *rows[offset:offset + 16]]) for offset in range(0, len(rows), 16)]
+    return digest_messages(venue.name, today, [serialize(venue, b) for b in entries])
 
 
 def reminder_markup(
-    username: str, venue: VenueRecord, booking: Reservation,
+    username: str, venue: VenueRecord, booking: Reservation, now: datetime,
 ) -> InlineKeyboardMarkup:
     buttons = [InlineKeyboardButton(
         text="Открыть бронь", url=f"https://t.me/{username}?startapp={venue.id}_{booking.id}",
     )]
-    if booking.status == "new":
+    if booking.status == "new" and not booking.deleted and booking.starts_at > now:
         buttons.append(InlineKeyboardButton(
             text="Подтвердить", callback_data=f"confirm:{booking.id}:{booking.schedule_version}",
         ))
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
-def current_event_text(
-    session: Session, venue: VenueRecord, job: NotificationJob, now: datetime,
-) -> str | None:
+def current_booking_event(
+    session: Session, venue: VenueRecord, job: NotificationJob, now: datetime, username: str,
+) -> tuple[str, InlineKeyboardMarkup | None] | None:
     kind = job.event_kind
-    if kind is None or kind not in BOOKING_EVENT_TITLES or not venue.booking_notifications.get(kind, False):
+    if kind is None or (kind != "status_changed" and kind not in TITLES):
         return None
     booking = session.get(Reservation, job.reservation_id) if job.reservation_id else None
-    if booking is None or booking.deleted or booking.venue_id != venue.id:
+    if booking is None or booking.venue_id != venue.id or booking.deleted != (kind == "deleted"):
         return None
-    if kind == "created":
-        if booking.status not in REMIND or booking.starts_at <= now:
+    flags = venue.booking_notifications
+    entry = serialize(venue, booking)
+    if kind == "deleted":
+        if not enabled(flags, kind) or job.key != booking_event_key(booking.id, booking.version, deleted=True):
             return None
-        return booking_event_text(venue, serialize(venue, booking), kind, None)
+        deletion = session.scalar(select(AuditEvent).where(
+            AuditEvent.reservation_id == booking.id, AuditEvent.action == "deleted",
+            AuditEvent.before["version"].as_integer() == booking.version,
+            AuditEvent.after["deleted"].as_boolean().is_(True),
+        ).order_by(AuditEvent.id.desc()).limit(1))
+        if deletion is None:
+            return None
+        try:
+            snapshot = BookingEntry.model_validate(deletion.before)
+        except ValidationError:
+            return None
+        if snapshot.id != booking.id:
+            return None
+        return booking_message(venue.name, snapshot, kind), None
+    if kind == "created":
+        if (not enabled(flags, kind) or job.key != booking_event_key(booking.id, 1)
+                or booking.status not in REMIND or booking.starts_at <= now):
+            return None
+        return booking_message(venue.name, entry, kind), reminder_markup(username, venue, booking, now)
 
-    # Field edits keep the latest transition valid. A newer transition retires it even
-    # when the booking has since returned to the old target status.
-    transition = session.scalar(select(AuditEvent).where(
-        AuditEvent.reservation_id == booking.id,
-        AuditEvent.action == "updated",
-        AuditEvent.before["status"].as_string() != AuditEvent.after["status"].as_string(),
+    fields = (*BOOKING_FIELDS, "status") if kind == "changed" else ("status",)
+    event = session.scalar(select(AuditEvent).where(
+        AuditEvent.reservation_id == booking.id, AuditEvent.action == "updated",
+        or_(*(AuditEvent.before[field].as_string().is_distinct_from(AuditEvent.after[field].as_string())
+              for field in fields)),
     ).order_by(AuditEvent.id.desc()).limit(1))
-    if transition is None or transition.after.get("status") != booking.status:
+    if event is None:
         return None
-    previous_status = transition.before.get("status")
-    version = transition.after.get("version")
-    if (not isinstance(previous_status, str) or previous_status not in STATUS_LABELS or
-        not isinstance(version, int) or job.key != booking_event_key(booking.id, version)):
+    try:
+        before = BookingEntry.model_validate(event.before)
+        after = BookingEntry.model_validate(event.after)
+    except ValidationError:
         return None
-    return booking_event_text(venue, serialize(venue, booking), kind, previous_status)
+    if (before.id != booking.id or after.id != booking.id or after.status != booking.status
+            or job.key != booking_event_key(booking.id, after.version)):
+        return None
+    transition = TRANSITIONS[after.status] if before.status != after.status else None
+    if kind == "status_changed":
+        if transition is None:
+            return None
+        kind = transition
+    if not enabled(flags, kind) or (kind != "changed" and transition != kind):
+        return None
+    changes = booking_changes(before, after) if enabled(flags, "changed") and not booking_changes(after, entry) else []
+    if kind == "changed" and not changes:
+        return None
+    markup = reminder_markup(username, venue, booking, now) if kind in (
+        "changed", "confirmed", "new_again",
+    ) else None
+    return booking_message(venue.name, entry, kind, changes=changes), markup
+
+
+def current_closure_event(session: Session, venue: VenueRecord, job: NotificationJob) -> str | None:
+    kind = job.event_kind
+    if kind not in ("closure_created", "closure_changed", "closure_reopened") or not enabled(
+        venue.booking_notifications, kind,
+    ):
+        return None
+    try:
+        prefix, raw_id, _ = job.key.split(":")
+        closure_id = UUID(raw_id)
+    except ValueError:
+        return None
+    closure = session.get(BookingClosure, closure_id)
+    if (prefix != "closure" or closure is None or closure.venue_id != venue.id
+            or closure.active != (kind != "closure_reopened")):
+        return None
+    event = session.scalar(select(ClosureAudit).where(
+        ClosureAudit.closure_id == closure.id,
+        or_(ClosureAudit.action != "updated",
+            *(ClosureAudit.before[field].as_string().is_distinct_from(
+                ClosureAudit.after[field].as_string()) for field in CLOSURE_FIELDS)),
+    ).order_by(ClosureAudit.id.desc()).limit(1))
+    if event is None or event.action != {
+        "closure_created": "created", "closure_changed": "updated", "closure_reopened": "reopened",
+    }[kind]:
+        return None
+    try:
+        snapshot = ClosureEntry.model_validate(event.before if not closure.active else event.after)
+        before = ClosureEntry.model_validate(event.before) if kind == "closure_changed" else None
+    except ValidationError:
+        return None
+    version = snapshot.version if closure.active else snapshot.version + 1
+    if snapshot.id != closure.id or job.key != closure_event_key(closure.id, version):
+        return None
+    overlaps = 0
+    if kind == "closure_created":
+        overlaps = session.scalar(select(func.count()).select_from(Reservation).where(
+            Reservation.venue_id == venue.id, Reservation.deleted.is_(False),
+            Reservation.status.in_(ACTIVE), Reservation.starts_at >= closure.starts_at,
+            Reservation.starts_at < closure.ends_at,
+        )) or 0
+    return closure_message(venue.name, snapshot, kind, before=before, overlaps=overlaps)
 
 
 def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
@@ -143,41 +243,65 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
             return None
         claim_id = uuid4()
         if job.event_kind is not None:
-            event_text = current_event_text(session, venue, job, now)
-            if event_text is None:
+            event: tuple[str, InlineKeyboardMarkup | None] | None
+            if job.event_kind.startswith("closure_"):
+                closure_text = current_closure_event(session, venue, job)
+                event = (closure_text, None) if closure_text is not None else None
+            else:
+                event = current_booking_event(session, venue, job, now, username)
+            if event is None:
                 job.finished = True
                 return None
-            delivery = Delivery(claim_id, venue.chat_id, event_text)
+            delivery = Delivery(claim_id, venue.chat_id, *event)
         elif job.digest_date is not None:
+            if not enabled(venue.booking_notifications, "digest"):
+                return None
             today = now.astimezone(ZoneInfo(venue.timezone)).date()
             if job.digest_date != today:
                 job.finished = True
                 job.digest_chunks = None
+                job.digest_html_chunks = None
                 return None
             due = datetime.combine(today, venue.digest_at, ZoneInfo(venue.timezone))
             if due > now:
                 job.due_at = due
                 return None
             if job.digest_chunks is None or job.digest_chat_id != venue.chat_id:
-                job.digest_chunks = digest_chunks(session, venue, today)
+                job.digest_html_chunks = digest_chunks(session, venue, today)
+                job.digest_chunks = [plain(chunk) for chunk in job.digest_html_chunks]
                 job.digest_chat_id = venue.chat_id
                 job.digest_offset = 0
             offset = job.digest_offset or 0
             chunks = job.digest_chunks
+            html = job.digest_html_chunks
+            if offset >= len(chunks):
+                job.finished = True
+                job.digest_chunks = None
+                job.digest_html_chunks = None
+                return None
+            markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                text="Открыть бронирования",
+                url=f"https://t.me/{username}?startapp={venue.id}_day_{job.digest_date}",
+            )]])
             delivery = Delivery(
-                claim_id, venue.chat_id, chunks[offset], more=offset + 1 < len(chunks),
+                claim_id, venue.chat_id,
+                html[offset] if html and [plain(chunk) for chunk in html] == chunks
+                else escape(chunks[offset], quote=False),
+                markup, more=offset + 1 < len(chunks),
             )
         else:
+            if not enabled(venue.booking_notifications, "reminder"):
+                return None
             booking = session.get(Reservation, job.reservation_id) if job.reservation_id else None
-            if (booking is None or booking.deleted or booking.status not in REMIND or
+            if (booking is None or booking.venue_id != venue.id or booking.deleted or booking.status not in REMIND or
                 booking.schedule_version != job.schedule_version or booking.starts_at <= now):
                 job.finished = True
                 return None
             delivery = Delivery(
                 claim_id, venue.chat_id,
-                f"{venue.name} · {local_start(venue, booking):%d.%m %H:%M}\n"
-                f"{booking.name} · гостей: {booking.count}",
-                reminder_markup(username, venue, booking),
+                booking_message(venue.name, serialize(venue, booking), "reminder",
+                                today=now.astimezone(ZoneInfo(venue.timezone)).date()),
+                reminder_markup(username, venue, booking, now),
             )
         job.claim_id = claim_id
         job.claim_until = now + CLAIM_DURATION
@@ -208,6 +332,7 @@ def record_delivery(
         else:
             job.finished = True
             job.digest_chunks = None
+            job.digest_html_chunks = None
         return delivery.more
 
 
@@ -218,7 +343,7 @@ async def process(bot: Bot, username: str, key: str, venue_id: str) -> None:
             return
         try:
             message = await bot.send_message(
-                delivery.chat_id, delivery.text, reply_markup=delivery.markup,
+                delivery.chat_id, delivery.text, parse_mode=ParseMode.HTML, reply_markup=delivery.markup,
             )
         except (TelegramForbiddenError, TelegramBadRequest):
             await asyncio.to_thread(record_delivery, key, delivery, rejected=True)

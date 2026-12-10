@@ -364,19 +364,64 @@ export interface components {
             arrived: boolean;
             /**
              * Cancelled
-             * @default false
+             * @default true
              */
             cancelled: boolean;
             /**
-             * Created
+             * Changed
+             * @default true
+             */
+            changed: boolean;
+            /**
+             * Closure Changed
+             * @default true
+             */
+            closure_changed: boolean;
+            /**
+             * Closure Created
+             * @default true
+             */
+            closure_created: boolean;
+            /**
+             * Closure Reopened
+             * @default true
+             */
+            closure_reopened: boolean;
+            /**
+             * Confirmed
              * @default false
+             */
+            confirmed: boolean;
+            /**
+             * Created
+             * @default true
              */
             created: boolean;
             /**
-             * Status Changed
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /**
+             * Digest
+             * @default true
+             */
+            digest: boolean;
+            /**
+             * New Again
              * @default false
              */
-            status_changed: boolean;
+            new_again: boolean;
+            /**
+             * No Show
+             * @default false
+             */
+            no_show: boolean;
+            /**
+             * Reminder
+             * @default true
+             */
+            reminder: boolean;
         };
         /** ChangeClosure */
         ChangeClosure: {

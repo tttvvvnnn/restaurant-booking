@@ -56,7 +56,7 @@ async function run(width) {
     await edit(page)
     const colleague = await context.newPage()
     await edit(colleague)
-    await colleague.getByLabel('Гостей',{exact:true}).fill('7')
+    await colleague.getByLabel('Количество гостей',{exact:true}).fill('7')
     await colleague.getByRole('button',{name:'Сохранить',exact:true}).click()
     await colleague.getByText('Бронь сохранена').waitFor()
     await colleague.close()
@@ -82,7 +82,7 @@ async function run(width) {
 
     booking={...base}
     await edit(page)
-    await page.getByLabel('Гостей',{exact:true}).fill('6')
+    await page.getByLabel('Количество гостей',{exact:true}).fill('6')
     booking={...booking,count:7,status:'arrived',version:2}
     await button('Сохранить').click()
     await page.getByRole('radio').first().waitFor()

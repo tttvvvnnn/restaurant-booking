@@ -62,6 +62,7 @@ function App() {
   const [data, setData] = useState<VenueList>()
   const [venue, setVenue] = useState<Venue>()
   const [bookingId, setBookingId] = useState<string>()
+  const [initialDay, setInitialDay] = useState<string>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [request, setRequest] = useState<BookingCall>()
@@ -76,6 +77,7 @@ function App() {
     setRequest(undefined)
     setData(undefined)
     setBookingId(undefined)
+    setInitialDay(undefined)
     setAccess(next)
     setAccessNotice('')
     if (next === 'expired' || next === 'revoked') setVenue(undefined)
@@ -131,9 +133,17 @@ function App() {
         const start = telegram?.initDataUnsafe?.start_param ??
           new URLSearchParams(location.search).get('tgWebAppStartParam') ?? ''
         const match = /^(restaurant|beer-bar)_([0-9a-f-]{36})$/i.exec(start)
+        const dayLink = /^(restaurant|beer-bar)_day_(\d{4}-\d{2}-\d{2})$/.exec(start)
         if (match) {
           setVenue(result.venues.find((item) => item.id === match[1]))
           setBookingId(match[2])
+        } else if (dayLink) {
+          const date = new Date(`${dayLink[2]}T00:00:00Z`)
+          if (dayLink[2] >= '0001-01-01' && Number.isFinite(date.getTime()) &&
+              date.toISOString().slice(0, 10) === dayLink[2]) {
+            setVenue(result.venues.find((item) => item.id === dayLink[1]))
+            setInitialDay(dayLink[2])
+          }
         }
       },
       (reason: unknown) => {
@@ -159,8 +169,8 @@ function App() {
       {venue && data && request ? (
         <Bookings key={venue.id} venue={venue} venues={data.venues}
           request={request} accessNotice={accessNotice}
-          admin={data.role === 'admin'} initialId={bookingId} version={data.version ?? undefined}
-          onBack={() => { setVenue(undefined); setBookingId(undefined); setAccessNotice('') }} />
+          admin={data.role === 'admin'} initialId={bookingId} initialDay={initialDay} version={data.version ?? undefined}
+          onBack={() => { setVenue(undefined); setBookingId(undefined); setInitialDay(undefined); setAccessNotice('') }} />
       ) : error ? (
             <div role="alert">
               <p>{error}</p>

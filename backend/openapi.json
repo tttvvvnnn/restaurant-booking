@@ -166,18 +166,63 @@
             "type": "boolean"
           },
           "cancelled": {
-            "default": false,
+            "default": true,
             "title": "Cancelled",
             "type": "boolean"
           },
-          "created": {
+          "changed": {
+            "default": true,
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "closure_changed": {
+            "default": true,
+            "title": "Closure Changed",
+            "type": "boolean"
+          },
+          "closure_created": {
+            "default": true,
+            "title": "Closure Created",
+            "type": "boolean"
+          },
+          "closure_reopened": {
+            "default": true,
+            "title": "Closure Reopened",
+            "type": "boolean"
+          },
+          "confirmed": {
             "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "created": {
+            "default": true,
             "title": "Created",
             "type": "boolean"
           },
-          "status_changed": {
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "digest": {
+            "default": true,
+            "title": "Digest",
+            "type": "boolean"
+          },
+          "new_again": {
             "default": false,
-            "title": "Status Changed",
+            "title": "New Again",
+            "type": "boolean"
+          },
+          "no_show": {
+            "default": false,
+            "title": "No Show",
+            "type": "boolean"
+          },
+          "reminder": {
+            "default": true,
+            "title": "Reminder",
             "type": "boolean"
           }
         },

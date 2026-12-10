@@ -2,7 +2,7 @@ import type { Fields } from './bookingApi'
 import { normalizeBookingPhone } from './bookingPhone'
 
 export const labels = {
-  schedule: 'Дата и время', name: 'ФИО', phone: 'Телефон', contact: 'Телефон и ФИО',
+  schedule: 'Дата и время', name: 'Имя гостя', phone: 'Телефон', contact: 'Телефон и имя гостя',
   count: 'Количество гостей', comment: 'Комментарий',
 }
 export type Field = keyof typeof labels
