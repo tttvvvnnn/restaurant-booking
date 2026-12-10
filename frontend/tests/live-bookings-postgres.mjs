@@ -9,7 +9,7 @@ const sessions = [process.env.TEST_SESSION_A, process.env.TEST_SESSION_B]
 assert.ok(sessions.every(Boolean))
 const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
 const target = {
-  id: randomUUID(), date, time: '18:30', phone: '+70000000001', name: 'Тестовый гость', count: 4,
+  id: randomUUID(), date, time: '18:30', phone: '+70000004987', name: 'Тестовый гость', count: 4,
   comment: 'Синтетический комментарий.\n'.repeat(30),
 }
 
@@ -91,13 +91,14 @@ try {
   await row().getByRole('button', { name: 'Гости пришли', exact: true }).waitFor()
 
   const search = page.getByRole('textbox', { name: 'Поиск по телефону' })
-  await search.fill('0001')
+  const suffix = target.phone.slice(-4)
+  await search.fill(suffix)
   await button('Найти').click()
   await row().getByRole('button', { name: 'Гости пришли', exact: true }).waitFor()
   await other('/' + target.id + '?version=4', 'DELETE', undefined, 204)
   await page.clock.fastForward(30_001)
   await page.getByRole('heading', { name: 'Ничего не найдено' }).waitFor()
-  assert.equal(await search.inputValue(), '0001')
+  assert.equal(await search.inputValue(), suffix)
   await button('Очистить поиск').click()
   await page.getByText(/Обновлено в/).waitFor()
   assert.equal(await row().count(), 0)
