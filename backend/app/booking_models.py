@@ -97,6 +97,9 @@ class NotificationJob(Base):
     schedule_version: Mapped[int | None]
     digest_date: Mapped[date | None]
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    planned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retry_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(24))
     attempts: Mapped[int]
     finished: Mapped[bool]
     claim_id: Mapped[UUID | None]
@@ -107,5 +110,18 @@ class NotificationJob(Base):
     digest_chat_id: Mapped[int | None] = mapped_column(BigInteger)
     digest_offset: Mapped[int | None]
     event_kind: Mapped[str | None] = mapped_column(String(16))
+    includes_changes: Mapped[bool | None]
     # Compatibility snapshot for previous workers; current workers render from reservation and audit.
     event_text: Mapped[str | None] = mapped_column(Text)
+
+
+class NotificationWorker(Base):
+    __tablename__ = "notification_worker"
+
+    name: Mapped[str] = mapped_column(String(24), primary_key=True)
+    instance: Mapped[UUID]
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cycle_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    progress_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String(24))

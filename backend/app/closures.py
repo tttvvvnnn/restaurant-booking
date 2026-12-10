@@ -126,9 +126,10 @@ def closure_event_key(closure_id: UUID, version: int) -> str:
 
 def queue_closure_event(session: Session, venue: VenueRecord, item: BookingClosure, kind: str) -> None:
     if venue.chat_id and enabled(venue.booking_notifications, kind):
+        now = datetime.now(UTC)
         session.add(NotificationJob(
             key=closure_event_key(item.id, item.version), venue_id=venue.id, event_kind=kind,
-            due_at=datetime.now(UTC), attempts=0, finished=False,
+            due_at=now, planned_at=now, attempts=0, finished=False,
         ))
 
 

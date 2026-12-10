@@ -447,3 +447,88 @@ def test_confirm_button_preserves_security_and_idempotency(event_booking) -> Non
     with Session(engine) as session:
         assert session.get_one(Reservation, booking_id).version == 2
         assert session.get_one(NotificationJob, f"event:{booking_id}:2").venue_id == venue_id
+
+
+@pytest.mark.parametrize(("second", "confirmed", "expected"), [
+    ("confirmed", False, ["changed"]),
+    ("confirmed", True, ["changed", "confirmed"]),
+    ("arrived", True, ["changed", "arrived"]),
+    ("comment", False, ["changed"]),
+    ("time", False, ["later"]),
+    ("cancelled", False, ["cancelled"]),
+    ("deleted", False, ["deleted"]),
+])
+def test_edits_and_transitions_are_independently_current(event_booking, second, confirmed, expected) -> None:
+    client, venue, base, booking_id, fields = event_booking
+    settings = client.get(base + "/settings").json()
+    settings["booking_notifications"]["confirmed"] = confirmed
+    assert client.patch(base + "/settings", json=settings).status_code == 200
+    path = f"{base}/reservations/{booking_id}"
+    edited = {**fields, **({"count": 7} if second == "arrived" else {"time": "19:00"})}
+    assert client.patch(path, json={"version": 1, "fields": edited}).status_code == 200
+    if second == "deleted":
+        assert client.delete(path + "?version=2").status_code == 204
+        following = f"delete:{booking_id}:2"
+    else:
+        body = {"fields": {**edited, "comment": "private-comment"}} if second == "comment" else (
+            {"fields": {**edited, "time": "20:00"}} if second == "time" else {"status": second}
+        )
+        assert client.patch(path, json={"version": 2, **body}).status_code == 200
+        following = f"event:{booking_id}:3"
+    transport = Mock(spec=Bot, send_message=AsyncMock(return_value=SimpleNamespace(message_id=925)))
+    for key in (f"event:{booking_id}:2", following, following, f"event:{booking_id}:2"):
+        asyncio.run(process(transport, "booking_test_bot", key, venue))
+    messages = [call.args[1] for call in transport.send_message.await_args_list]
+    assert len(messages) == len(expected)
+    for name, message in zip(expected, messages):
+        assert "private-comment" not in message and "+7000" not in message
+        if name == "changed":
+            assert "Бронь изменена" in message
+            assert ("<s>2</s> → <b>7</b>" if second == "arrived" else "<s>18:15</s> → <b>19:00</b>") in message
+        elif name == "later":
+            assert "<s>19:00</s> → <b>20:00</b>" in message
+        else:
+            assert {"confirmed": "Бронь подтверждена", "arrived": "Гости пришли",
+                    "cancelled": "Бронь отменена", "deleted": "Бронь удалена"}[name] in message
+    if second == "confirmed":
+        for call in transport.send_message.await_args_list:
+            assert [b.text for b in call.kwargs["reply_markup"].inline_keyboard[0]] == ["Открыть бронь"]
+
+
+@pytest.mark.parametrize("disabled", [None, "confirmed", "changed"])
+def test_combined_job_survives_disabling_one_category(event_booking, disabled) -> None:
+    client, venue, base, booking_id, fields = event_booking
+    response = client.patch(f"{base}/reservations/{booking_id}", json={
+        "version": 1, "fields": {**fields, "time": "19:00"}, "status": "confirmed",
+    })
+    assert response.status_code == 200
+    if disabled:
+        settings = client.get(base + "/settings").json()
+        settings["booking_notifications"][disabled] = False
+        assert client.patch(base + "/settings", json=settings).status_code == 200
+    transport = Mock(spec=Bot, send_message=AsyncMock(return_value=SimpleNamespace(message_id=926)))
+    key = f"event:{booking_id}:2"
+    for _ in range(2):
+        asyncio.run(process(transport, "booking_test_bot", key, venue))
+    transport.send_message.assert_awaited_once()
+    message = transport.send_message.await_args.args[1]
+    assert ("Бронь изменена" if disabled == "confirmed" else "Бронь подтверждена") in message
+    assert ("<s>18:15</s> → <b>19:00</b>" in message) == (disabled != "changed")
+
+
+def test_retry_of_old_edit_skips_values_after_second_move(event_booking) -> None:
+    client, venue, base, booking_id, fields = event_booking
+    path = f"{base}/reservations/{booking_id}"
+    assert client.patch(path, json={"version": 1, "fields": {**fields, "time": "19:00"}}).status_code == 200
+    transport = Mock(spec=Bot, send_message=AsyncMock(side_effect=[
+        TimeoutError(), SimpleNamespace(message_id=927),
+    ]))
+    old = f"event:{booking_id}:2"
+    asyncio.run(process(transport, "booking_test_bot", old, venue))
+    assert client.patch(path, json={"version": 2, "fields": {**fields, "time": "20:00"}}).status_code == 200
+    with Session(engine) as session, session.begin():
+        session.get_one(NotificationJob, old).due_at = datetime.now(UTC)
+    asyncio.run(process(transport, "booking_test_bot", old, venue))
+    asyncio.run(process(transport, "booking_test_bot", f"event:{booking_id}:3", venue))
+    assert transport.send_message.await_count == 2
+    assert "<s>19:00</s> → <b>20:00</b>" in transport.send_message.await_args.args[1]

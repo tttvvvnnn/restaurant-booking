@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from html import escape
+from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -14,11 +15,14 @@ from aiogram.exceptions import (
     TelegramAPIError,
     TelegramBadRequest,
     TelegramForbiddenError,
+    TelegramNetworkError,
     TelegramRetryAfter,
 )
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.utils.token import TokenValidationError
 from pydantic import ValidationError
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.booking import (
@@ -39,6 +43,13 @@ from app.booking_models import (
 )
 from app.closures import ClosureEntry, closure_event_key
 from app.db import engine
+from app.notification_health import (
+    FAILURE_THRESHOLD,
+    event_log,
+    progress,
+    save_progress,
+    start_worker,
+)
 from app.notification_messages import (
     BOOKING_FIELDS,
     CLOSURE_FIELDS,
@@ -54,6 +65,7 @@ from app.notification_settings import enabled
 
 logger = logging.getLogger(__name__)
 CLAIM_DURATION = timedelta(seconds=60)
+DeliveryError = Literal["network", "timeout", "rate_limit", "forbidden", "bad_request", "telegram"]
 
 
 @dataclass(frozen=True)
@@ -63,6 +75,28 @@ class Delivery:
     text: str
     markup: InlineKeyboardMarkup | None = None
     more: bool = False
+
+
+def latest_edit(session: Session, booking: Reservation, *fields: str) -> AuditEvent | None:
+    return session.scalar(select(AuditEvent).where(
+        AuditEvent.reservation_id == booking.id, AuditEvent.action == "updated",
+        or_(*(AuditEvent.before[field].as_string().is_distinct_from(AuditEvent.after[field].as_string())
+              for field in fields)),
+    ).order_by(AuditEvent.id.desc()).limit(1))
+
+
+def event_entries(job: NotificationJob, booking: Reservation,
+                  event: AuditEvent | None) -> tuple[BookingEntry, BookingEntry] | None:
+    if event is None:
+        return None
+    try:
+        before = BookingEntry.model_validate(event.before)
+        after = BookingEntry.model_validate(event.after)
+    except ValidationError:
+        return None
+    if before.id == after.id == booking.id and job.key == booking_event_key(booking.id, after.version):
+        return before, after
+    return None
 
 
 def schedule_digests(now: datetime) -> None:
@@ -80,7 +114,7 @@ def schedule_digests(now: datetime) -> None:
             if session.get(NotificationJob, key) is None:
                 session.add(NotificationJob(
                     key=key, venue_id=venue.id, digest_date=today,
-                    due_at=due, attempts=0, finished=False,
+                    due_at=due, planned_at=due, attempts=0, finished=False,
                 ))
 
 
@@ -91,6 +125,7 @@ def candidates(now: datetime) -> list[tuple[str, str]]:
             .join(VenueRecord, VenueRecord.id == NotificationJob.venue_id)
             .where(NotificationJob.finished.is_(False), NotificationJob.due_at <= now,
                    or_(NotificationJob.claim_until.is_(None), NotificationJob.claim_until <= now),
+                   or_(NotificationJob.retry_until.is_(None), NotificationJob.retry_until <= now),
                    VenueRecord.chat_id.is_not(None),
                    or_(
                        NotificationJob.event_kind.is_not(None),
@@ -156,31 +191,23 @@ def current_booking_event(
             return None
         return booking_message(venue.name, entry, kind), reminder_markup(username, venue, booking, now)
 
-    fields = (*BOOKING_FIELDS, "status") if kind == "changed" else ("status",)
-    event = session.scalar(select(AuditEvent).where(
-        AuditEvent.reservation_id == booking.id, AuditEvent.action == "updated",
-        or_(*(AuditEvent.before[field].as_string().is_distinct_from(AuditEvent.after[field].as_string())
-              for field in fields)),
-    ).order_by(AuditEvent.id.desc()).limit(1))
-    if event is None:
-        return None
-    try:
-        before = BookingEntry.model_validate(event.before)
-        after = BookingEntry.model_validate(event.after)
-    except ValidationError:
-        return None
-    if (before.id != booking.id or after.id != booking.id or after.status != booking.status
-            or job.key != booking_event_key(booking.id, after.version)):
-        return None
-    transition = TRANSITIONS[after.status] if before.status != after.status else None
-    if kind == "status_changed":
-        if transition is None:
-            return None
+    changes: list[str] = []
+    if job.includes_changes is not False and enabled(flags, "changed"):
+        edit = event_entries(job, booking, latest_edit(session, booking, *BOOKING_FIELDS))
+        if edit is not None and not booking_changes(edit[1], entry):
+            changes = booking_changes(edit[0], edit[1])
+    transition = None
+    if kind != "changed":
+        status = event_entries(job, booking, latest_edit(session, booking, "status"))
+        if status is not None and status[1].status == entry.status:
+            target = TRANSITIONS[entry.status]
+            if kind in (target, "status_changed") and enabled(flags, target):
+                transition = target
+    if transition is not None:
         kind = transition
-    if not enabled(flags, kind) or (kind != "changed" and transition != kind):
-        return None
-    changes = booking_changes(before, after) if enabled(flags, "changed") and not booking_changes(after, entry) else []
-    if kind == "changed" and not changes:
+    elif changes and booking.status != "cancelled":
+        kind = "changed"
+    else:
         return None
     markup = reminder_markup(username, venue, booking, now) if kind in (
         "changed", "confirmed", "new_again",
@@ -188,7 +215,8 @@ def current_booking_event(
     return booking_message(venue.name, entry, kind, changes=changes), markup
 
 
-def current_closure_event(session: Session, venue: VenueRecord, job: NotificationJob) -> str | None:
+def current_closure_event(session: Session, venue: VenueRecord, job: NotificationJob,
+                          *, include_overlap: bool = True) -> str | None:
     kind = job.event_kind
     if kind not in ("closure_created", "closure_changed", "closure_reopened") or not enabled(
         venue.booking_notifications, kind,
@@ -222,13 +250,57 @@ def current_closure_event(session: Session, venue: VenueRecord, job: Notificatio
     if snapshot.id != closure.id or job.key != closure_event_key(closure.id, version):
         return None
     overlaps = 0
-    if kind == "closure_created":
+    if kind == "closure_created" and include_overlap:
         overlaps = session.scalar(select(func.count()).select_from(Reservation).where(
             Reservation.venue_id == venue.id, Reservation.deleted.is_(False),
             Reservation.status.in_(ACTIVE), Reservation.starts_at >= closure.starts_at,
             Reservation.starts_at < closure.ends_at,
         )) or 0
     return closure_message(venue.name, snapshot, kind, before=before, overlaps=overlaps)
+
+
+def current_reminder(session: Session, venue: VenueRecord, job: NotificationJob,
+                     now: datetime) -> Reservation | None:
+    booking = session.get(Reservation, job.reservation_id) if job.reservation_id else None
+    if (booking is not None and booking.venue_id == venue.id and not booking.deleted
+            and booking.status in REMIND and booking.schedule_version == job.schedule_version
+            and booking.starts_at > now):
+        return booking
+    return None
+
+
+def planned_delivery(session: Session, venue: VenueRecord, job: NotificationJob) -> datetime:
+    if job.digest_date is not None:
+        return datetime.combine(job.digest_date, venue.digest_at, ZoneInfo(venue.timezone))
+    if job.planned_at is not None:
+        return job.planned_at
+    if job.event_kind is None and job.reservation_id:
+        booking = session.get(Reservation, job.reservation_id)
+        if booking is not None:
+            return booking.starts_at - timedelta(minutes=venue.reminder_minutes)
+    if job.event_kind:
+        try:
+            prefix, raw_id, raw_version = job.key.split(":")
+            identity, version = UUID(raw_id), int(raw_version)
+        except ValueError:
+            return job.due_at
+        if prefix == "closure":
+            snapshot = ClosureAudit.before if job.event_kind == "closure_reopened" else ClosureAudit.after
+            offset = int(job.event_kind == "closure_reopened")
+            when = session.scalar(select(ClosureAudit.occurred_at).where(
+                ClosureAudit.closure_id == identity, snapshot["version"].as_integer() == version - offset,
+                ClosureAudit.action == {
+                    "closure_reopened": "reopened", "closure_created": "created", "closure_changed": "updated",
+                }.get(job.event_kind),
+            ).order_by(ClosureAudit.id.desc()).limit(1))
+        else:
+            snapshot = AuditEvent.before if prefix == "delete" else AuditEvent.after
+            when = session.scalar(select(AuditEvent.occurred_at).where(
+                AuditEvent.reservation_id == identity, snapshot["version"].as_integer() == version,
+                AuditEvent.action == ("deleted" if prefix == "delete" else "created" if version == 1 else "updated"),
+            ).order_by(AuditEvent.id.desc()).limit(1))
+        return when if when is not None else job.due_at
+    return job.due_at
 
 
 def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
@@ -239,6 +311,7 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
             return None
         job = session.get(NotificationJob, key, with_for_update=True)
         if (not job or job.venue_id != venue_id or job.finished or job.due_at > now or
+            (job.retry_until is not None and job.retry_until > now) or
             (job.claim_until is not None and job.claim_until > now)):
             return None
         claim_id = uuid4()
@@ -292,9 +365,8 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
         else:
             if not enabled(venue.booking_notifications, "reminder"):
                 return None
-            booking = session.get(Reservation, job.reservation_id) if job.reservation_id else None
-            if (booking is None or booking.venue_id != venue.id or booking.deleted or booking.status not in REMIND or
-                booking.schedule_version != job.schedule_version or booking.starts_at <= now):
+            booking = current_reminder(session, venue, job, now)
+            if booking is None:
                 job.finished = True
                 return None
             delivery = Delivery(
@@ -305,12 +377,14 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
             )
         job.claim_id = claim_id
         job.claim_until = now + CLAIM_DURATION
+        if job.planned_at is None:
+            job.planned_at = planned_delivery(session, venue, job)
         return delivery
 
 
 def record_delivery(
     key: str, delivery: Delivery, *, message_id: int | None = None,
-    retry_after: int = 0, rejected: bool = False,
+    retry_after: int = 0, category: DeliveryError | None = None, worker: UUID | None = None,
 ) -> bool:
     with Session(engine) as session, session.begin():
         job = session.get(NotificationJob, key, with_for_update=True)
@@ -318,12 +392,31 @@ def record_delivery(
             return False
         job.claim_id = None
         job.claim_until = None
+        now = datetime.now(UTC)
+        if worker is not None:
+            progress(session, worker, now, state="processing", delivered=message_id is not None)
+        previous_error = job.last_error
+        planned = job.planned_at or job.due_at
+        age_seconds = max(0, int((now - planned).total_seconds()))
         if message_id is None:
             job.attempts += 1
+            job.last_error = category
+            rejected = category in ("forbidden", "bad_request")
             delay = 900 if rejected else max(retry_after, min(300, 10 * job.attempts))
-            job.due_at = max(job.due_at, datetime.now(UTC) + timedelta(seconds=delay))
+            job.due_at = max(job.due_at, now + timedelta(seconds=delay))
+            job.retry_until = now + timedelta(seconds=retry_after) if category == "rate_limit" else None
+            if previous_error != category or job.attempts in (1, FAILURE_THRESHOLD):
+                event_log(logger, logging.WARNING if rejected or job.attempts >= FAILURE_THRESHOLD else logging.INFO,
+                          "delivery_failure", venue=job.venue_id, category=category or "telegram",
+                          attempts=job.attempts, age_seconds=age_seconds)
             return False
 
+        if previous_error:
+            event_log(logger, logging.INFO, "delivery_recovered", venue=job.venue_id,
+                      category=previous_error, attempts=job.attempts, age_seconds=age_seconds)
+        job.attempts = 0
+        job.last_error = None
+        job.retry_until = None
         job.sent_messages = [*(job.sent_messages or []), {
             "chat_id": delivery.chat_id, "message_id": message_id,
         }]
@@ -336,43 +429,109 @@ def record_delivery(
         return delivery.more
 
 
-async def process(bot: Bot, username: str, key: str, venue_id: str) -> None:
+def error_category(error: TelegramAPIError | TimeoutError) -> DeliveryError:
+    if isinstance(error, TelegramRetryAfter):
+        return "rate_limit"
+    if isinstance(error, TelegramForbiddenError):
+        return "forbidden"
+    if isinstance(error, TelegramBadRequest):
+        return "bad_request"
+    if isinstance(error, TimeoutError) or isinstance(error.__cause__, TimeoutError):
+        return "timeout"
+    if isinstance(error, TelegramNetworkError):
+        return "timeout" if error.message == "Request timeout error" else "network"
+    return "telegram"
+
+
+async def process(bot: Bot, username: str, key: str, venue_id: str, worker: UUID | None = None) -> None:
     while True:
         delivery = await asyncio.to_thread(claim_delivery, username, key, venue_id)
         if delivery is None:
             return
         try:
-            message = await bot.send_message(
-                delivery.chat_id, delivery.text, parse_mode=ParseMode.HTML, reply_markup=delivery.markup,
-            )
-        except (TelegramForbiddenError, TelegramBadRequest):
-            await asyncio.to_thread(record_delivery, key, delivery, rejected=True)
-            logger.warning("Telegram rejected a notification to venue %s", venue_id)
-            return
+            async with asyncio.timeout(15):
+                message = await bot.send_message(
+                    delivery.chat_id, delivery.text, parse_mode=ParseMode.HTML, reply_markup=delivery.markup,
+                )
         except (TelegramAPIError, TimeoutError) as error:
             delay = error.retry_after if isinstance(error, TelegramRetryAfter) else 0
-            await asyncio.to_thread(record_delivery, key, delivery, retry_after=delay)
-            logger.warning("Telegram notification will retry for venue %s", venue_id)
+            await asyncio.to_thread(record_delivery, key, delivery, retry_after=delay,
+                                    category=error_category(error), worker=worker)
             return
         else:
             more = await asyncio.to_thread(
-                record_delivery, key, delivery, message_id=message.message_id,
+                record_delivery, key, delivery, message_id=message.message_id, worker=worker,
             )
             if not more:
                 return
 
 
+async def run_cycle(bot: Bot, username: str, worker: UUID) -> None:
+    now = datetime.now(UTC)
+    await asyncio.to_thread(save_progress, worker, now, "processing")
+    await asyncio.to_thread(schedule_digests, now)
+    for key, venue_id in await asyncio.to_thread(candidates, now):
+        await process(bot, username, key, venue_id, worker)
+        await asyncio.to_thread(save_progress, worker, datetime.now(UTC), "processing")
+    await asyncio.to_thread(save_progress, worker, datetime.now(UTC), "idle", cycled=True)
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    async with Bot(os.environ["BOT_TOKEN"], session=AiohttpSession(timeout=10)) as bot:
-        username = (await bot.get_me()).username
-        if not username:
-            raise RuntimeError("The Telegram bot needs a username")
-        while True:
+    token = os.environ.get("BOT_TOKEN")
+    if not token:
+        event_log(logger, logging.INFO, "worker_not_configured")
+        return
+    instance = uuid4()
+    session = AiohttpSession(timeout=10)
+    try:
+        bot = Bot(token, session=session)
+    except TokenValidationError:
+        await session.close()
+        try:
             now = datetime.now(UTC)
-            await asyncio.to_thread(schedule_digests, now)
-            for key, venue_id in await asyncio.to_thread(candidates, now):
-                await process(bot, username, key, venue_id)
+            await asyncio.to_thread(start_worker, instance, now)
+            await asyncio.to_thread(save_progress, instance, now, "telegram_error")
+        except SQLAlchemyError:
+            event_log(logger, logging.ERROR, "worker_error", category="postgres")
+        event_log(logger, logging.ERROR, "worker_error", category="bad_token")
+        return
+    previous_error = None
+    initialized = False
+    username = None
+    async with bot:
+        while True:
+            failure: str | None = None
+            try:
+                now = datetime.now(UTC)
+                if not initialized:
+                    await asyncio.to_thread(start_worker, instance, now)
+                    initialized = True
+                    event_log(logger, logging.INFO, "worker_started")
+                if username is None:
+                    await asyncio.to_thread(save_progress, instance, now, "starting")
+                    async with asyncio.timeout(15):
+                        username = (await bot.get_me()).username
+                    if not username:
+                        failure = "telegram"
+                if username:
+                    await run_cycle(bot, username, instance)
+            except SQLAlchemyError:
+                failure = "postgres"
+            except (TelegramAPIError, TimeoutError) as error:
+                failure = error_category(error)
+            if failure and initialized:
+                try:
+                    await asyncio.to_thread(save_progress, instance, datetime.now(UTC),
+                                            "postgres_error" if failure == "postgres" else "telegram_error")
+                except SQLAlchemyError:
+                    failure = "postgres"
+            if failure != previous_error:
+                if failure:
+                    event_log(logger, logging.WARNING, "worker_error", category=failure)
+                elif previous_error:
+                    event_log(logger, logging.INFO, "worker_recovered", category=previous_error)
+                previous_error = failure
             await asyncio.sleep(10)
 
 

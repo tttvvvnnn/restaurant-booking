@@ -225,10 +225,11 @@ def queue_reminder(session: Session, venue: VenueRecord, booking: Reservation) -
         return
     key = f"booking:{booking.id}:{booking.schedule_version}"
     if session.get(NotificationJob, key) is None:
+        planned_at = booking.starts_at - timedelta(minutes=venue.reminder_minutes)
         session.add(NotificationJob(
             key=key, venue_id=venue.id, reservation_id=booking.id,
             schedule_version=booking.schedule_version,
-            due_at=booking.starts_at - timedelta(minutes=venue.reminder_minutes),
+            due_at=planned_at, planned_at=planned_at,
             attempts=0, finished=False,
         ))
 
@@ -247,9 +248,11 @@ def queue_booking_event(
     if not venue.chat_id or not enabled(flags, kind):
         return
     key = booking_event_key(entry.id, entry.version, deleted=deleted)
+    now = datetime.now(UTC)
     session.add(NotificationJob(
         key=key, venue_id=venue.id, reservation_id=entry.id,
-        due_at=datetime.now(UTC), attempts=0, finished=False, event_kind=kind,
+        due_at=now, planned_at=now, attempts=0, finished=False, event_kind=kind,
+        includes_changes=bool(changes),
         event_text=plain(booking_message(venue.name, entry, kind, changes=changes)),
     ))
 

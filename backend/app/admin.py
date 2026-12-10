@@ -111,6 +111,11 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
             venue.booking_notifications = {**flags, "status_changed": legacy}
             if not legacy:
                 disabled.append("status_changed")
+            pending = (NotificationJob.venue_id == venue_id, NotificationJob.finished.is_(False))
+            if not flags["changed"]:
+                session.execute(update(NotificationJob).where(
+                    *pending, NotificationJob.event_kind.is_not(None),
+                ).values(includes_changes=False))
             if disabled:
                 scope: ColumnElement[bool] = NotificationJob.event_kind.in_(disabled)
                 legacy_statuses = [status for status, kind in TRANSITIONS.items() if
@@ -120,11 +125,13 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
                                 NotificationJob.reservation_id.in_(
                                     select(Reservation.id).where(Reservation.status.in_(legacy_statuses)),
                                 ))
-                session.execute(update(NotificationJob).where(
-                    NotificationJob.venue_id == venue_id,
-                    NotificationJob.finished.is_(False),
-                    scope,
-                ).values(finished=True))
+                if flags["changed"]:
+                    session.execute(update(NotificationJob).where(
+                        *pending, scope, NotificationJob.reservation_id.is_not(None),
+                        NotificationJob.event_kind.not_in(("created", "deleted")),
+                        NotificationJob.includes_changes.is_not(False),
+                    ).values(event_kind="changed"))
+                session.execute(update(NotificationJob).where(*pending, scope).values(finished=True))
         if data.reminder_minutes != current.reminder_minutes:
             jobs = session.scalars(select(NotificationJob).where(
                 NotificationJob.venue_id == venue.id,
@@ -135,7 +142,8 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
             for job in jobs:
                 booking = session.get(Reservation, job.reservation_id)
                 if booking:
-                    job.due_at = booking.starts_at - timedelta(minutes=data.reminder_minutes)
+                    job.planned_at = booking.starts_at - timedelta(minutes=data.reminder_minutes)
+                    job.due_at = max(job.planned_at, job.due_at) if job.last_error else job.planned_at
         return settings_view(venue)
 
 
