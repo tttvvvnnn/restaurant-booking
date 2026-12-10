@@ -33,7 +33,7 @@ def test_openapi_documents_conflict_body_and_version_headers() -> None:
     paths = app.openapi()["paths"]
     venues = "/api/v1/venues/{venue_id}"
     operations = {
-        (venues + "/reservations", "post"): None,
+        (venues + "/reservations", "post"): "creation_replay_conflict",
         (venues + "/reservations/{booking_id}", "patch"): "version_conflict",
         (venues + "/reservations/{booking_id}", "delete"): None,
         (venues + "/settings", "patch"): "settings_version_conflict",
@@ -43,9 +43,14 @@ def test_openapi_documents_conflict_body_and_version_headers() -> None:
     }
     for (path, method), code in operations.items():
         response = paths[path][method]["responses"]["409"]
-        assert response["content"]["application/json"]["schema"] == {
-            "$ref": "#/components/schemas/ConflictDetail",
-        }
+        schema = response["content"]["application/json"]["schema"]
+        common = {"$ref": "#/components/schemas/ConflictDetail"}
+        if code == "creation_replay_conflict":
+            assert schema["anyOf"] == [
+                common, {"$ref": "#/components/schemas/CreationReplayConflict"},
+            ]
+        else:
+            assert schema == common
         headers = response.get("headers", {})
         if code is None:
             assert "X-Booking-Error" not in headers

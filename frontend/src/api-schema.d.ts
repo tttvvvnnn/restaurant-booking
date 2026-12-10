@@ -527,6 +527,16 @@ export interface components {
             /** Phone */
             phone: string;
         };
+        /** CreationReplayConflict */
+        CreationReplayConflict: {
+            detail: components["schemas"]["CreationReplayDetail"];
+        };
+        /** CreationReplayDetail */
+        CreationReplayDetail: {
+            /** Message */
+            message: string;
+            original: components["schemas"]["BookingEntry"];
+        };
         /** DayLoad */
         DayLoad: {
             /**
@@ -1255,10 +1265,12 @@ export interface operations {
             /** @description Closed booking period or conflicting request ID */
             409: {
                 headers: {
+                    /** @description Present when the original and repeated creation requests differ */
+                    "X-Booking-Error"?: "creation_replay_conflict";
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConflictDetail"];
+                    "application/json": components["schemas"]["ConflictDetail"] | components["schemas"]["CreationReplayConflict"];
                 };
             };
             /** @description Validation Error */

@@ -6,8 +6,8 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.access import Employee
@@ -65,6 +65,15 @@ class BookingEntry(BookingFields):
 
 class ConflictDetail(BaseModel):
     detail: str
+
+
+class CreationReplayDetail(BaseModel):
+    message: str
+    original: BookingEntry
+
+
+class CreationReplayConflict(BaseModel):
+    detail: CreationReplayDetail
 
 
 class DayLoad(BaseModel):
@@ -175,14 +184,22 @@ def slots(venue: VenueRecord, day: date) -> list[str]:
     return sorted(available)
 
 
-def apply_fields(
-    session: Session, venue: VenueRecord, booking: Reservation, data: BookingFields,
-) -> None:
+def normalize_fields(data: BookingFields) -> BookingFields:
     name = data.name.strip()
     if not name:
         raise HTTPException(422, "Введите ФИО гостя")
     if data.time.tzinfo or data.time.second or data.time.microsecond:
         raise HTTPException(422, "Укажите местное время с точностью до минуты")
+    return BookingFields(
+        date=data.date, time=data.time, name=name, phone=phone_number(data.phone),
+        count=data.count, comment=data.comment.strip(),
+    )
+
+
+def apply_fields(
+    session: Session, venue: VenueRecord, booking: Reservation, data: BookingFields,
+) -> None:
+    data = normalize_fields(data)
     start = datetime.combine(data.date, data.time, ZoneInfo(venue.timezone)).astimezone(UTC)
     previous = getattr(booking, "starts_at", None)
     if start != previous and data.time.strftime("%H:%M") not in slots(venue, data.date):
@@ -193,10 +210,10 @@ def apply_fields(
     ).limit(1)) is not None:
         raise HTTPException(409, "Бронирование закрыто на это время. Выберите другое время.")
     booking.starts_at = start
-    booking.name = name
-    booking.phone = phone_number(data.phone)
+    booking.name = data.name
+    booking.phone = data.phone
     booking.count = data.count
-    booking.comment = data.comment.strip()
+    booking.comment = data.comment
 
 
 def audit(
@@ -344,17 +361,51 @@ def guest(venue_id: str, query: Contact, actor: Employee) -> GuestHistory:
         )
 
 
+def replay_creation(
+    session: Session, venue: VenueRecord, existing: Reservation, data: NewBooking, actor: int,
+) -> BookingEntry:
+    if existing.venue_id != venue.id or existing.created_by != actor or existing.deleted:
+        raise HTTPException(409, "Повторный запрос относится к другой брони")
+    snapshot = session.scalar(select(AuditEvent.after).where(
+        AuditEvent.reservation_id == existing.id,
+        AuditEvent.action == "created",
+        AuditEvent.actor == actor,
+    ).order_by(AuditEvent.id).limit(1))
+    try:
+        original = BookingEntry.model_validate(snapshot)
+    except ValidationError as error:
+        raise HTTPException(409, "Не удалось подтвердить первоначальные данные брони") from error
+    if original.id != existing.id or original.version != 1:
+        raise HTTPException(409, "Не удалось подтвердить первоначальные данные брони")
+    if normalize_fields(data) != BookingFields.model_validate(original.model_dump()):
+        detail = CreationReplayDetail(
+            message="Предыдущий запрос был успешно сохранён, но данные в форме отличаются от первоначальных",
+            original=original,
+        )
+        raise HTTPException(409, detail.model_dump(mode="json"),
+                            headers={"X-Booking-Error": "creation_replay_conflict"})
+    return serialize(venue, existing)
+
+
 @router.post("/reservations", status_code=201, responses={
-    409: {"model": ConflictDetail, "description": "Closed booking period or conflicting request ID"},
+    409: {
+        "model": ConflictDetail | CreationReplayConflict,
+        "description": "Closed booking period or conflicting request ID",
+        "headers": {"X-Booking-Error": {
+            "description": "Present when the original and repeated creation requests differ",
+            "schema": {"type": "string", "const": "creation_replay_conflict"},
+        }},
+    },
 })
 def create(venue_id: str, data: NewBooking, actor: Employee) -> BookingEntry:
     with Session(engine) as session, session.begin():
+        # A request UUID is unique across venues. The venue lock alone cannot serialize
+        # simultaneous attempts that use the same UUID in different venues.
+        session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(data.id), 0))))
         venue = venue_in(session, venue_id, lock=True)
         existing = session.get(Reservation, data.id)
         if existing:
-            if existing.venue_id != venue_id or existing.created_by != actor or existing.deleted:
-                raise HTTPException(409, "Повторный запрос относится к другой брони")
-            return serialize(venue, existing)
+            return replay_creation(session, venue, existing, data, actor)
         booking = Reservation(
             id=data.id, venue_id=venue_id, status="new", created_by=actor,
             created_at=datetime.now(UTC), version=1, schedule_version=1, deleted=False,

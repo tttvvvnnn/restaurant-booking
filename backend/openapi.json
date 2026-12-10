@@ -447,6 +447,35 @@
         "title": "Contact",
         "type": "object"
       },
+      "CreationReplayConflict": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/CreationReplayDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "CreationReplayConflict",
+        "type": "object"
+      },
+      "CreationReplayDetail": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "original": {
+            "$ref": "#/components/schemas/BookingEntry"
+          }
+        },
+        "required": [
+          "message",
+          "original"
+        ],
+        "title": "CreationReplayDetail",
+        "type": "object"
+      },
       "DayLoad": {
         "properties": {
           "date": {
@@ -1884,11 +1913,28 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictDetail"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CreationReplayConflict"
+                    }
+                  ],
+                  "title": "Response 409 Create Api V1 Venues  Venue Id  Reservations Post"
                 }
               }
             },
-            "description": "Closed booking period or conflicting request ID"
+            "description": "Closed booking period or conflicting request ID",
+            "headers": {
+              "X-Booking-Error": {
+                "description": "Present when the original and repeated creation requests differ",
+                "schema": {
+                  "const": "creation_replay_conflict",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
