@@ -24,7 +24,7 @@ GitHub Actions встраивает версию из Git-тега в оба Doc
 | Адрес | rest.tvpngate.cc | rest-staging.tvpngate.cc |
 | Каталог пользователя деплоя | `~/rest-bot` | `~/rest-bot-staging` |
 | `BOOKING_COMPOSE_PROJECT` | `restaurant-booking` | `restaurant-booking-staging` |
-| Выкладка | Ручной перенос проверенного staging-релиза | Автоматически из `main` |
+| Выкладка | Вручную владельцем из `main` после успешного staging | Автоматически из `main` |
 
 У каждого окружения свои секреты, база, бот и параметры уведомлений. Текущий том `restaurant-booking_postgres` относится к production. Перед изменением параметров работающего production сохраните копию базы.
 
@@ -59,7 +59,9 @@ location / {
 
 ## Production и копии
 
-Создайте отдельное GitHub Environment `production` с требованием ручного подтверждения, если оно доступно на вашем плане, и секретами `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. Укажите ID успешного запуска staging в ручном процессе **Deploy verified release to production**. Он развернёт те же digest без повторной сборки.
+**Merge Release PR → успешный staging → Run workflow → production.** Владелец открывает **Actions → Deploy verified release to production → Run workflow**, выбирает `main` и нажимает **Run workflow** без параметров. Это подтверждает выкладку последнего стабильного релиза. Workflow сам находит успешный staging для точного SHA тега и использует оба digest из проверенного артефакта. Если артефакт недоступен, выкладка останавливается.
+
+Секреты `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` храните в отдельном GitHub Environment `production`. [Настройка, ограничения, повтор и откат](docs/release-promotion.md)
 
 После выбора места для копий подключите ежедневный запуск `bash ~/rest-bot/current/backup.sh /путь/к/копиям` от пользователя деплоя. Скрипт записывает архив атомарно и проверяет его содержание. `bash ~/rest-bot/current/restore.sh /путь/к/копии.dump booking_restore` проверяет восстановление в новую базу. Для переноса остановите записи и уведомления на старом сервере, перенесите финальный архив и восстановите его до переключения DNS. Срок хранения и внешнее хранилище настраиваются отдельно.
 

@@ -14,7 +14,9 @@ archive="$REST_BOT_HOME/upload-$release_id.tar"
 export DOCKER_CONFIG
 DOCKER_CONFIG="$(mktemp -d)"
 trap 'rm -f -- "$DOCKER_CONFIG/config.json" "$DOCKER_CONFIG/release.sh"; rmdir -- "$DOCKER_CONFIG"' EXIT
-docker login ghcr.io -u "$registry_user" --password-stdin
+IFS= read -r registry_token
+[[ -n "$registry_token" ]]
+printf '%s\n' "$registry_token" | docker login ghcr.io -u "$registry_user" --password-stdin
 tar -xOf "$archive" release.sh > "$DOCKER_CONFIG/release.sh"
-bash "$DOCKER_CONFIG/release.sh" "$release_id" < /dev/null
+printf '%s\n' "$registry_token" | bash "$DOCKER_CONFIG/release.sh" "$release_id"
 [[ "$(readlink -f "$REST_BOT_HOME/current")" == "$REST_BOT_HOME/releases/$release_id" ]]

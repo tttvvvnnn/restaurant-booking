@@ -31,6 +31,10 @@ jobs:
       RUN_POSTGRES_TESTS: "1"
     steps:
       - uses: actions/checkout@v5
+      - name: Check release promotion and rollback
+        run: |
+          python3 .github/scripts/test-release-promotion.py
+          bash .github/scripts/test-release-rollback.sh
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.6"
@@ -87,9 +91,10 @@ jobs:
           for staff in 88001 88002; do
             OWNER_TELEGRAM_ID="$staff" uv run --locked python -m app.bootstrap
           done
-          export TEST_SESSION_A=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88001))')
-          export TEST_SESSION_B=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88002))')
-          export TEST_SESSION_EXPIRED=$(uv run --locked python -c 'from unittest.mock import patch; from app.access import serializer; patch("time.time", return_value=1).start(); print(serializer().dumps(88002))')
+          TEST_SESSION_A=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88001))')
+          TEST_SESSION_B=$(uv run --locked python -c 'from app.access import serializer; print(serializer().dumps(88002))')
+          TEST_SESSION_EXPIRED=$(uv run --locked python -c 'from unittest.mock import patch; from app.access import serializer; patch("time.time", return_value=1).start(); print(serializer().dumps(88002))')
+          export TEST_SESSION_A TEST_SESSION_B TEST_SESSION_EXPIRED
           uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8417 &
           api=$!
           cd ../frontend
@@ -114,20 +119,27 @@ jobs:
     concurrency: release-please
     outputs:
       version: ${{ steps.version.outputs.version }}
-      tagged: ${{ steps.version.outputs.tagged }}
+      official: ${{ steps.version.outputs.official }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Check release credentials
         id: credentials
         env:
           RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [[ -n "$RELEASE_PLEASE_TOKEN" ]]; then
-            echo 'configured=true' >> "$GITHUB_OUTPUT"
-          else
+          set -euo pipefail
+          if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then
             echo '::notice::Configure RELEASE_PLEASE_TOKEN to enable GitHub Releases. Staging builds can still deploy.'
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$tip" == "$GITHUB_SHA" ]]; then
+              echo 'configured=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Maintain the release PR and GitHub Release
-        if: steps.credentials.outputs.configured == 'true'
+        id: release_please
+        if: steps.credentials.outputs.configured == 'true' && github.event_name == 'push'
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
@@ -137,23 +149,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the build version from Git tags
+      - name: Resolve and verify the release identity
         id: version
-        run: |
-          set -euo pipefail
-          tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
-          version=0.0.0
-          tagged=false
-          if [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            version="${tag#v}"
-            if [[ "$(git rev-list -n 1 "$tag")" == "$GITHUB_SHA" ]]; then
-              tagged=true
-            fi
-          fi
-          if [[ "$tagged" == false ]]; then
-            version="$version+sha.${GITHUB_SHA:0:7}"
-          fi
-          printf 'version=%s\ntagged=%s\n' "$version" "$tagged" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_CREATED: ${{ steps.release_please.outputs.release_created }}
+          TAG_NAME: ${{ steps.release_please.outputs.tag_name }}
+          VERSION: ${{ steps.release_please.outputs.version }}
+        run: python3 .github/scripts/release-promotion.py resolve >> "$GITHUB_OUTPUT"
 
   publish:
     needs: [verify, release]
@@ -174,7 +177,7 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APP_VERSION: ${{ needs.release.outputs.version }}
-          TAGGED_RELEASE: ${{ needs.release.outputs.tagged }}
+          TAGGED_RELEASE: ${{ needs.release.outputs.official }}
         run: |
           set -euo pipefail
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
@@ -213,7 +216,7 @@ jobs:
 
   staging:
     if: vars.STAGING_ENABLED == 'true'
-    needs: publish
+    needs: [publish, release]
     runs-on: ubuntu-latest
     environment: staging
     concurrency: staging-deploy
@@ -231,6 +234,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           API_IMAGE: ${{ needs.publish.outputs.api }}
           WEB_IMAGE: ${{ needs.publish.outputs.web }}
+          OFFICIAL_TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
           umask 077
@@ -243,13 +247,18 @@ jobs:
           bundle="$(mktemp -d)"
           cp compose.yml deploy/release.sh deploy/backup.sh deploy/restore.sh deploy/receive.sh "$bundle/"
           printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$API_IMAGE" "$WEB_IMAGE" > "$bundle/images.env"
-          tar -cf "$bundle.tar" -C "$bundle" compose.yml release.sh backup.sh restore.sh receive.sh images.env
+          jq -n --argjson run_id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg sha "$GITHUB_SHA" --arg tag "$OFFICIAL_TAG" --arg api "$API_IMAGE" --arg web "$WEB_IMAGE" \
+            '{run_id:$run_id,attempt:$attempt,sha:$sha,tag:$tag,api:$api,web:$web}' > "$bundle/promotion.json"
+          tar -cf "$bundle.tar" -C "$bundle" compose.yml release.sh backup.sh restore.sh receive.sh images.env promotion.json
           cp "$bundle.tar" "$RUNNER_TEMP/release.tar"
           ssh "${ssh_options[@]}" "$target" 'test -f "$HOME/rest-bot-staging/.env"'
           scp "${ssh_options[@]}" "$bundle.tar" "$target:rest-bot-staging/upload-$release_id.tar"
+          # shellcheck disable=SC2029
           printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" "$target" \
             "bash -c 'script=\$(tar -xOf rest-bot-staging/upload-$release_id.tar receive.sh) && bash -c \"\$script\" receive $release_id $GITHUB_ACTOR rest-bot-staging'"
       - uses: actions/upload-artifact@v4
         with:
           name: verified-isolated-staging-release
           path: ${{ runner.temp }}/release.tar
+          overwrite: true

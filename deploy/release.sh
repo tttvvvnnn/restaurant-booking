@@ -23,12 +23,57 @@ compose_release() {
   )
 }
 
+runtime_images_match() (
+  source "$release/images.env"
+  local api_container web_container
+  api_container="$(compose_release "$release" ps -q api)" || return 1
+  web_container="$(compose_release "$release" ps -q web)" || return 1
+  [[ "$(docker inspect --format '{{.Config.Image}}' "$api_container")" == "$API_IMAGE" &&
+     "$(docker inspect --format '{{.Config.Image}}' "$web_container")" == "$WEB_IMAGE" ]]
+)
+
+check_freshness() {
+  if [[ "$root" == "$HOME/rest-bot" ]]; then
+    GH_TOKEN="$validation_token" GITHUB_REPOSITORY="$repository" \
+      python3 "$release/release-promotion.py" latest "$official_tag" "$official_sha"
+  fi
+}
+
 previous="$(readlink -f "$root/current" || true)"
 configuration="$(docker compose --env-file "$root/.env" -f "$release/compose.yml" config --format json |
   python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["name"]); print(c["services"]["api"]["environment"]["PUBLIC_URL"])')"
 mapfile -t deployment <<< "$configuration"
 case "$root" in
-  "$HOME/rest-bot") [[ "${deployment[0]}" == restaurant-booking ]] ;;
+  "$HOME/rest-bot")
+    [[ "${deployment[0]}" == restaurant-booking ]]
+    python3 - "$release/release-version" "$previous/release-version" "${release_id%%-*}" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+def identity(path):
+    match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*) ([a-f0-9]{40})\n",
+                         Path(path).read_text())
+    if not match:
+        sys.exit("Invalid production release identity")
+    return tuple(map(int, match.groups()[:3])), match[4]
+
+candidate, sha = identity(sys.argv[1])
+if sha != sys.argv[3]:
+    sys.exit("Production bundle SHA does not match the release ID")
+installed = Path(sys.argv[2])
+if installed.exists():
+    version, previous_sha = identity(installed)
+    if candidate < version or (candidate == version and sha != previous_sha):
+        sys.exit("Production already has a newer or conflicting official release")
+PY
+    IFS= read -r validation_token
+    IFS= read -r api_reference < "$release/images.env"
+    [[ "$api_reference" =~ ^API_IMAGE=ghcr\.io/([a-z0-9._-]+/[a-z0-9._-]+)/api@sha256:[a-f0-9]{64}$ ]]
+    repository="${BASH_REMATCH[1]}"
+    read -r official_tag official_sha < "$release/release-version"
+    check_freshness
+    ;;
   "$HOME/rest-bot-staging") [[ "${deployment[0]}" == restaurant-booking-staging ]] ;;
   *) exit 2 ;;
 esac
@@ -41,6 +86,9 @@ if docker compose --env-file "$root/.env" -f "$release/compose.yml" config --for
   telegram_args=(--profile telegram)
 fi
 compose_release "$release" "${telegram_args[@]}" --profile maintenance pull
+# Quiesce delivery before taking the snapshot or applying migrations. A failed
+# update leaves delivery stopped even when the previous API is restarted.
+compose_release "$release" --profile telegram stop --timeout 25 notifications
 if [[ -f "$previous/compose.yml" ]]; then
   dump="$root/backups/before-$release_id-$(date -u +%Y%m%dT%H%M%SZ).dump"
   compose_release "$previous" exec -T db pg_dump -U booking -d booking -Fc > "$dump.partial"
@@ -48,19 +96,37 @@ if [[ -f "$previous/compose.yml" ]]; then
   mv "$dump.partial" "$dump"
 fi
 
-# Миграции main должны сохранять совместимость с предыдущим релизом.
-compose_release "$release" run --rm migrate
-if compose_release "$release" "${telegram_args[@]}" up -d --wait --wait-timeout 120 &&
+if ! check_freshness; then
+  echo "Freshness could not be verified; notification delivery remains stopped" >&2
+  exit 1
+fi
+unset validation_token
+if ! compose_release "$release" run --rm migrate; then
+  echo "Migration failed; notification delivery remains stopped" >&2
+  exit 1
+fi
+if compose_release "$release" up -d --wait --wait-timeout 120 db api web &&
+   runtime_images_match &&
+   curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
+     --max-time 10 "${public_url%/}/api/health/live" &&
    curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
      --max-time 10 "${public_url%/}/api/health/ready"; then
   ln -sfn "$release" "$root/current"
+  if (( ${#telegram_args[@]} )); then
+    compose_release "$release" "${telegram_args[@]}" up -d --no-deps bot notifications ||
+      echo "Telegram services need attention; booking API is ready" >&2
+  fi
+  if [[ "$root" == "$HOME/rest-bot" ]]; then
+    compose_release "$release" exec -T api python -m app.notification_diagnostics ||
+      echo "Production diagnostics need attention; booking API is ready" >&2
+  fi
   exit 0
 fi
 
 if [[ -f "$previous/compose.yml" ]]; then
-  echo "Release failed; restarting $previous" >&2
-  compose_release "$previous" "${telegram_args[@]}" up -d --wait --wait-timeout 120
+  echo "Release failed; restoring the previous API and web. Notification delivery remains stopped." >&2
+  compose_release "$previous" up -d --wait --wait-timeout 120 db api web
 else
-  compose_release "$release" "${telegram_args[@]}" stop api web
+  compose_release "$release" --profile telegram stop api web bot notifications
 fi
 exit 1
