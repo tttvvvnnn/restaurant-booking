@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{40}")
 ARTIFACT = "verified-isolated-staging-release"
-SCRIPTS = ("release.sh", "receive.sh", "backup.sh", "restore.sh")
+SCRIPTS = ("release.sh", "receive.sh", "backup.sh", "backup.py", "restore.sh")
 
 
 def require(condition, message):
