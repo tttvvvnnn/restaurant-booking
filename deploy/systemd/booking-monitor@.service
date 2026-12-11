@@ -1,0 +1,13 @@
+[Unit]
+Description=Restaurant booking monitor for %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=REST_BOT_HOME=%h/%i
+ExecStart=/usr/bin/python3 %h/%i/current/backup.py monitor
+UMask=0077
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=3h

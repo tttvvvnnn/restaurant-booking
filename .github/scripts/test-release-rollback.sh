@@ -23,7 +23,11 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_LOG"
 case " $* " in
   *" config --format json "*) printf '%s\n' '{"name":"restaurant-booking","services":{"api":{"environment":{"PUBLIC_URL":"https://synthetic.invalid","BOT_TOKEN":"synthetic"}}}}' ;;
-  *" pg_dump "*) printf 'synthetic archive' ;;
+  *"pg_database_size"*) printf '1024' ;;
+  *" psql "*) printf '0010_notification_health' ;;
+  *" df -Pk "*) printf 'fs 9999999 1 9999998 1%% /' ;;
+  *" pg_restore -U "*) cat > /dev/null ;;
+  *" pg_dump "*) [[ "$TEST_MODE" != backup ]] && printf 'synthetic archive' ;;
   *" pg_restore -l "*) test "$(cat)" = 'synthetic archive' ;;
   *" run --rm migrate "*) [[ "$TEST_MODE" != migration ]] ;;
   *" ps -q api "*) printf 'api-container' ;;
@@ -46,6 +50,7 @@ chmod +x "$scratch/docker" "$scratch/curl"
 bundle="$scratch/bundle"
 mkdir "$bundle"
 touch "$bundle/compose.yml"
+cp "$source_dir/deploy/backup.py" "$bundle/"
 {
   printf 'API_IMAGE=ghcr.io/example/reservations/api@sha256:%064d\n' 1
   printf 'WEB_IMAGE=ghcr.io/example/reservations/web@sha256:%064d\n' 2
@@ -61,7 +66,7 @@ mode = os.environ["TEST_MODE"]
 raise SystemExit(int(mode == "newer" or (mode == "newer_after_backup" and after_backup)))
 PY
 
-for mode in migration readiness digest newer newer_after_backup stale success; do
+for mode in backup migration readiness digest newer newer_after_backup stale success; do
   export TEST_MODE="$mode"
   : > "$MOCK_LOG"
   sha="$(printf '%040d' 1)"
@@ -69,7 +74,7 @@ for mode in migration readiness digest newer newer_after_backup stale success; d
   version=v0.2.1
   [[ "$mode" != stale ]] || version=v0.1.9
   printf '%s %s\n' "$version" "$sha" > "$bundle/release-version"
-  tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml images.env release-version release-promotion.py
+  tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml images.env release-version release-promotion.py backup.py
   result=0
   printf '%s\n' synthetic-token | bash "$source_dir/deploy/release.sh" "$id" || result=$?
   if [[ "$mode" == success ]]; then
@@ -85,6 +90,9 @@ lines = Path(log).read_text().splitlines()
 if mode in {"newer", "stale"}:
     assert not any(" pull" in line or " migrate" in line for line in lines), lines
     assert ("locked freshness check" in lines) == (mode == "newer")
+elif mode == "backup":
+    assert any(" pg_dump " in line for line in lines)
+    assert not any(" migrate" in line or " up -d " in line for line in lines)
 elif mode == "newer_after_backup":
     assert sum("locked freshness check" in line for line in lines) == 2
     assert any(" pg_restore -l" in line for line in lines)
@@ -94,7 +102,7 @@ else:
         return next(i for i, text in enumerate(lines) if match in text)
     assert line("locked freshness check") < line(" stop --timeout 25 notifications")
     assert line(" stop --timeout 25 notifications") < line(" pg_dump ") < line(" pg_restore -l") < line(" migrate")
-    assert sum("pg_restore" in text for text in lines) == 1
+    assert line(" pg_restore -U ") < line(" dropdb ") < line(" migrate")
     starts = [text for text in lines if " up -d " in text]
     if mode == "migration":
         assert not starts

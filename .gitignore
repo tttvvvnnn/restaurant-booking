@@ -10,3 +10,8 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 backups/
+
+backup.json
+backup-state.json
+*.dump
+*.dump.gpg

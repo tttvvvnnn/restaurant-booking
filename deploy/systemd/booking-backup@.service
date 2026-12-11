@@ -1,0 +1,17 @@
+[Unit]
+Description=Restaurant booking backup for %i
+After=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=10min
+Environment=REST_BOT_HOME=%h/%i
+ExecStart=/usr/bin/python3 %h/%i/current/backup.py daily
+UMask=0077
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=3h

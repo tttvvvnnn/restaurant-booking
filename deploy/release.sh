@@ -90,10 +90,7 @@ compose_release "$release" "${telegram_args[@]}" --profile maintenance pull
 # update leaves delivery stopped even when the previous API is restarted.
 compose_release "$release" --profile telegram stop --timeout 25 notifications
 if [[ -f "$previous/compose.yml" ]]; then
-  dump="$root/backups/before-$release_id-$(date -u +%Y%m%dT%H%M%SZ).dump"
-  compose_release "$previous" exec -T db pg_dump -U booking -d booking -Fc > "$dump.partial"
-  compose_release "$previous" exec -T db pg_restore -l < "$dump.partial" > /dev/null
-  mv "$dump.partial" "$dump"
+  REST_BOT_HOME="$root" python3 "$release/backup.py" before
 fi
 
 if ! check_freshness; then

@@ -1,0 +1,10 @@
+[Unit]
+Description=Restaurant booking monitor schedule for %i
+
+[Timer]
+OnCalendar=*-*-* *:30:00 Europe/Moscow
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
