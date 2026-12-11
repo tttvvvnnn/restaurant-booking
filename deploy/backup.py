@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -171,10 +172,53 @@ class Backup:
             final = self.directory / name
             commit(candidate, final)
         self.phase = "local-retention"
-        for old in obsolete(os.listdir(self.directory), self.env, kind, self.cfg):
-            if old != name:
-                (self.directory / old).unlink()
+        self.rotate_local(kind, final)
         return final
+
+    def rotate_local(self, kind, current):
+        # Take a complete inventory before any unlink. Never count an unreadable
+        # or corrupt file towards the number of usable recovery points.
+        report = {"checked_at": now().isoformat(), "corrupt": [], "skipped": True}
+        self.status.setdefault("retention", {})[kind] = report
+        verified = set()
+
+        def snapshot(path):
+            info = path.lstat()
+            check(stat.S_ISREG(info.st_mode))
+            return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+        try:
+            inventory = {}
+            paths = sorted(self.directory.iterdir(), key=lambda path: (path != current, path.name))
+            for path in paths:
+                match = NAME.fullmatch(path.name)
+                if not match or match.group(1, 2) != (self.env, kind):
+                    continue
+                report["checking"] = path.name
+                inventory[path] = snapshot(path)
+                if digest(path) == match[5]:
+                    verified.add(path.name)
+                else:
+                    report["corrupt"].append(path.name)
+            report.pop("checking", None)
+            check(current.name in verified)
+            remove = obsolete(verified, self.env, kind, self.cfg) - {current.name}
+            for path, identity in inventory.items():
+                report["checking"] = path.name
+                check(snapshot(path) == identity)
+            report.pop("checking", None)
+        except (OSError, ValueError):
+            report["error"] = "inventory-unverified"
+            print("Local rotation skipped: archive verification incomplete", file=sys.stderr)
+            # Do not publish a success for a lost or corrupted new archive.
+            if current.name not in verified or report.get("checking") == current.name:
+                raise
+            return
+        if report["corrupt"]:
+            print("Local rotation: damaged archives retained; see backup status", file=sys.stderr)
+        for old in remove:
+            (self.directory / old).unlink()
+        report["skipped"] = False
 
     def save(self):
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
@@ -229,31 +273,79 @@ class Backup:
             if key == "local" and fresh:
                 path = self.directory / record["archive"]
                 match = NAME.fullmatch(path.name)
-                fresh = match and path.is_file() and digest(path) == match[5]
+                try:
+                    fresh = match and path.is_file() and not path.is_symlink() and digest(path) == match[5]
+                except OSError:
+                    fresh = False
+            if key == "external":
+                try:
+                    self.check_remote(record)
+                except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
+                    # An earlier failed upload still requires a successful upload.
+                    if record.get("result") != "failed":
+                        self.phase = "head-object"
+                    else:
+                        self.phase = "backup-failed"
+                    self.record(key, False)
+                    ok = False
+                    continue
+                if fresh and (record.get("failure_stage") == "head-object" or record.get("result") == "disabled"):
+                    record.update(result="ok", alerted=False)
+                    record.pop("failure_stage")
+                record["checked_at"] = now().isoformat()
+                self.save()
             if not fresh or record.get("result") != "ok":
                 self.phase = "missing-or-stale" if record.get("result") != "failed" else "backup-failed"
                 self.record(key, False)
                 ok = False
         return ok
 
-    def upload(self, path):
-        self.phase = "external-configuration"
+    def storage(self):
         s3 = self.cfg["s3"]
+        check(s3["enabled"] is True)
         endpoint = urlparse(s3["endpoint"])
         check(endpoint.scheme == "https" and endpoint.hostname and not endpoint.username)
         check(re.fullmatch(r"[A-Za-z0-9_/-]+", s3["prefix"]) and s3["prefix"].strip("/"))
         prefix = s3["prefix"].strip("/") + "/" + self.env + "/"
         bucket = s3["bucket"]
-        fingerprint = s3["fingerprint"]
-        check(re.fullmatch(r"[a-fA-F0-9]{40}", fingerprint))
+        identity = hashlib.sha256(json.dumps([s3["endpoint"], bucket, prefix]).encode()).hexdigest()
         auth = dict(os.environ, AWS_ACCESS_KEY_ID=s3["access_key"], AWS_SECRET_ACCESS_KEY=s3["secret_key"],
                     AWS_EC2_METADATA_DISABLED="true", AWS_PAGER="")
         check(auth["AWS_ACCESS_KEY_ID"] and auth["AWS_SECRET_ACCESS_KEY"])
 
-        def aws(*args):
+        def aws(action, *args):
             return run(["aws", "--endpoint-url", s3["endpoint"], "--region", s3["region"],
-                        "--output", "json", "s3api", *args, "--bucket", bucket], env=auth, timeout=900)
+                        "--output", "json", "s3api", action, "--bucket", bucket, *args],
+                       env=auth, timeout=30 if action == "head-object" else 900)
 
+        return prefix, identity, aws
+
+    @staticmethod
+    def head(aws, key):
+        data = json.loads(aws("head-object", "--key", key))
+        check(type(data["ContentLength"]) is int and data["ContentLength"] > 0)
+        fields = ("ContentLength", "ETag", "VersionId", "ChecksumCRC32", "ChecksumCRC32C",
+                  "ChecksumCRC64NVME", "ChecksumSHA1", "ChecksumSHA256", "ChecksumType")
+        result = {field: data[field] for field in fields if data.get(field) is not None}
+        metadata = data.get("Metadata")
+        check(isinstance(metadata, dict) and re.fullmatch(r"[a-f0-9]{64}", metadata.get("sha256", "")))
+        result["sha256"] = metadata["sha256"]
+        return result
+
+    def check_remote(self, record):
+        prefix, identity, aws = self.storage()
+        obj = record["object"]
+        key = prefix + record["archive"] + ".gpg"
+        check(obj["storage"] == identity and obj["key"] == key)
+        check(isinstance(obj["head"], dict) and {"ContentLength", "sha256"} <= obj["head"].keys())
+        actual = self.head(aws, key)
+        check(all(field in actual and actual[field] == value for field, value in obj["head"].items()))
+
+    def upload(self, path):
+        self.phase = "external-configuration"
+        prefix, identity, aws = self.storage()
+        fingerprint = self.cfg["s3"]["fingerprint"]
+        check(re.fullmatch(r"[a-fA-F0-9]{40}", fingerprint))
         check(shutil.disk_usage(self.directory).free > path.stat().st_size * 3 + int(self.cfg.get("min_free_mib", 1024)) * MIB)
         with tempfile.TemporaryDirectory(dir=self.directory) as tmp, tempfile.TemporaryDirectory() as keyring:
             self.phase = "encryption"
@@ -264,11 +356,16 @@ class Backup:
                  "--output", str(encrypted), "--encrypt", str(path)])
             key = prefix + path.name + ".gpg"
             self.phase = "upload"
-            aws("put-object", "--key", key, "--body", str(encrypted))
+            checksum = digest(encrypted)
+            aws("put-object", "--key", key, "--body", str(encrypted), "--metadata", "sha256=" + checksum)
             self.phase = "readback"
-            run(["aws", "--endpoint-url", s3["endpoint"], "--region", s3["region"], "s3api", "get-object",
-                 "--bucket", bucket, "--key", key, str(downloaded)], env=auth, timeout=900)
-            check(digest(encrypted) == digest(downloaded))
+            response = json.loads(aws("get-object", "--key", key, str(downloaded)))
+            check(checksum == digest(downloaded))
+            metadata = self.head(aws, key)
+            check(metadata["ContentLength"] == encrypted.stat().st_size and metadata["sha256"] == checksum)
+            for field in ("ETag", "VersionId"):
+                if field in response:
+                    check(metadata.get(field) == response[field])
         self.phase = "external-retention"
         listing = json.loads(aws("list-objects-v2", "--prefix", prefix))
         names = {obj["Key"][len(prefix):-4] for obj in listing.get("Contents", [])
@@ -276,7 +373,6 @@ class Backup:
         check(path.name in names)
         # Only rotate objects for which THIS installation verified a complete round trip.
         # An interrupted upload must never displace a known good weekly/monthly copy.
-        identity = hashlib.sha256(json.dumps([s3["endpoint"], bucket, prefix]).encode()).hexdigest()
         ledger = self.status.setdefault("verified_uploads", {})
         verified = (set(ledger.get(identity, [])) & names) | {path.name}
         for old in obsolete(verified, self.env, "daily", self.cfg):
@@ -284,6 +380,7 @@ class Backup:
                 aws("delete-object", "--key", prefix + old + ".gpg")
                 verified.remove(old)
         ledger[identity] = sorted(verified)
+        return {"storage": identity, "key": key, "head": metadata}
 
     def backup(self, before):
         key = "before" if before else "local"
@@ -303,10 +400,11 @@ class Backup:
             self.save()
             return
         try:
-            self.upload(path)
+            obj = self.upload(path)
         except Exception:
             self.record("external", False)
             raise
+        self.status.setdefault("external", {})["object"] = obj
         self.record("external", True, path)
 
 
