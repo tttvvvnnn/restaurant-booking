@@ -19,9 +19,11 @@ WEB = f"ghcr.io/{REPO}/web@sha256:" + "2" * 64
 IMAGES = f"API_IMAGE={API}\nWEB_IMAGE={WEB}\n"
 TAG = "v0.2.1"
 RUN = {"head_branch": "main", "head_sha": SHA, "path": ".github/workflows/ci.yml",
-       "status": "in_progress", "conclusion": None}
+       "status": "completed", "conclusion": "success", "event": "push", "id": 41, "run_attempt": 1}
 RELEASE = {"tag_name": TAG, "draft": False, "prerelease": False, "published_at": "synthetic-date"}
-ENV = {"can_admins_bypass": False, "protection_rules": [{"type": "required_reviewers", "reviewers": [{}]}]}
+ART = {"name": promotion.ARTIFACT, "id": 78, "expired": False}
+JOB = {"name": "staging", "conclusion": "success", "run_attempt": 1}
+META = {"run_id": 41, "attempt": 1, "sha": SHA, "tag": TAG, "api": API, "web": WEB}
 
 
 def bundle(meta, image_env=IMAGES):
@@ -80,76 +82,122 @@ class PromotionTest(unittest.TestCase):
                 promotion.ensure_latest(TAG, SHA)
             promotion.ensure_latest("v0.2.11", SHA)
 
-    def test_production_approval_fail_closed(self):
-        approved = {"state": "approved", "environments": [{"name": "production"}]}
-        promotion.approval(ENV, [approved])
-        for env, reviews in (
-            (ENV, []), (ENV, [{**approved, "environments": [{"name": "staging"}]}]),
-            (ENV, [approved, {**approved, "state": "rejected"}]),
-            ({**ENV, "can_admins_bypass": True}, [approved]),
-            ({**ENV, "protection_rules": []}, [approved]),
-        ):
-            with self.subTest(env=env, reviews=reviews), self.assertRaises(ValueError):
-                promotion.approval(env, reviews)
+    def test_only_owner_dispatch_from_main(self):
+        workflows = Path(__file__).resolve().parents[1] / "workflows"
+        ci = (workflows / "ci.yml").read_text()
+        self.assertNotIn("production", ci)
+        prod = (workflows / "production.yml").read_text()
+        self.assertEqual(prod.split("\non:\n")[1].split("\njobs:")[0].strip(), "workflow_dispatch:")
+        guard = prod.split("if: >-")[1].split("runs-on:")[0]
+        self.assertEqual(" ".join(guard.split()), (
+            "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && "
+            "github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && "
+            "github.run_attempt == 1"))
+        for setting in ("environment: production", "group: production-deploy", "cancel-in-progress: false"):
+            self.assertIn(setting, prod)
 
-    def test_staging_status_and_manual_retry(self):
-        self.assertEqual(promotion.staged_run(RUN, SHA, False), SHA)
-        with self.assertRaisesRegex(ValueError, "finish"):
-            promotion.staged_run(RUN, "", True)
-        completed = {**RUN, "status": "completed", "conclusion": "failure"}
-        self.assertEqual(promotion.staged_run(completed, "", True), SHA)
-        with self.assertRaises(ValueError):
-            promotion.staged_run({**completed, "head_branch": "feature"}, "", True)
+    def test_reject_other_branches_sha_events_and_workflows(self):
+        self.assertTrue(promotion.successful_run(RUN, SHA))
+        for key, value in (("head_branch", "feature"), ("head_sha", "b" * 40), ("event", "pull_request"),
+                           ("path", "other.yml"), ("status", "in_progress"), ("conclusion", "failure")):
+            self.assertFalse(promotion.successful_run({**RUN, key: value}, SHA))
+
+    def setUp(self):
+        self.runs = [RUN]
+        self.jobs = [JOB]
+        self.artifacts = [ART]
+
+    def responses(self, endpoint, **_):
+        if endpoint.startswith("actions/workflows/ci.yml/runs?"):
+            self.assertIn(f"head_sha={SHA}", endpoint)
+            return [{"workflow_runs": self.runs}]
+        if endpoint.endswith("/jobs?filter=all&per_page=100"):
+            return [{"jobs": self.jobs}]
+        if "/artifacts?" in endpoint:
+            return [{"artifacts": self.artifacts}]
+        return {"actions/runs/41": RUN, "actions/runs/94": {"created_at": "synthetic-date"},
+                f"releases/tags/{TAG}": RELEASE}[endpoint]
+
+    def test_no_fallback_to_previous_release_or_skipped_staging(self):
+        with patch.object(promotion, "api", side_effect=self.responses):
+            self.runs = [{**RUN, "head_sha": "b" * 40}, {**RUN, "status": "in_progress"}]
+            with self.assertRaisesRegex(ValueError, "No successful main staging"):
+                promotion.select_staging(TAG, SHA)
+            self.runs = [RUN]
+            for state in ("failure", "skipped", "cancelled"):
+                self.jobs = [{**JOB, "conclusion": state}]
+                with self.assertRaisesRegex(ValueError, "No successful main staging"):
+                    promotion.select_staging(TAG, SHA)
+
+    def test_missing_expired_and_wrong_artifact(self):
+        with patch.object(promotion, "api", side_effect=self.responses):
+            for artifacts in ([], [{**ART, "expired": True}], [{**ART, "name": "api-contract"}]):
+                self.artifacts = artifacts
+                with self.assertRaisesRegex(ValueError, promotion.ARTIFACT):
+                    promotion.select_staging(TAG, SHA)
+
+    def test_newest_usable_run_of_same_commit(self):
+        self.runs = [RUN, {**RUN, "id": 42}, {**RUN, "id": 43}]
+        with (patch.object(promotion, "api", side_effect=self.responses),
+              patch.object(promotion, "active_artifact", side_effect=[None, 80])):
+            self.assertEqual(promotion.select_staging(TAG, SHA)[0]["id"], 42)
 
     def test_digest_identity_and_staging_attempt(self):
         meta = {"run_id": 41, "attempt": 1, "sha": SHA, "tag": TAG, "api": API, "web": WEB}
         with bundle(meta) as archive:
-            self.assertEqual(promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1}, False),
+            self.assertEqual(promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1}),
                              (b"synthetic compose", IMAGES.encode()))
             with self.assertRaisesRegex(ValueError, "did not complete"):
-                promotion.read_bundle(archive, REPO, 41, SHA, TAG, {2}, False)
+                promotion.read_bundle(archive, REPO, 41, SHA, TAG, {2})
         with bundle({**meta, "tag": ""}) as archive, self.assertRaisesRegex(ValueError, "identity"):
-            promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1}, False)
+            promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1})
         with bundle(meta, IMAGES.replace(WEB, WEB[:-1] + "3")) as archive, self.assertRaises(ValueError):
-            promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1}, False)
+            promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1})
         with bundle(meta, IMAGES.replace("@sha256:", ":main#")) as archive, self.assertRaises(ValueError):
-            promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1}, False)
+            promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1})
         with bundle(None) as archive:
-            promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1}, True)
+            promotion.read_bundle(archive, REPO, 41, "240ff5045d2e7c02419cd84f904920da47cc22ba", "v0.2.0", {1})
             with self.assertRaises(ValueError):
-                promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1}, False)
+                promotion.read_bundle(archive, REPO, 41, SHA, TAG, {1})
 
-    def test_prepare_preserves_staging_bytes_and_blocks_failed_staging(self):
-        run = {**RUN, "status": "completed", "conclusion": "failure"}
-        list_jobs = [{"jobs": [{"name": "staging", "conclusion": "failure", "run_attempt": 2}]}]
-        meta = {"run_id": 41, "attempt": 1, "sha": SHA, "tag": TAG, "api": API, "web": WEB}
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary)
-            args = SimpleNamespace(run=41, directory=path, sha="", tag="", manual=True)
-            with bundle(meta) as archive:
+    def prepare_fixture(self, path):
+        def download(command, **_):
+            self.assertEqual(command[3], "41")
+            with bundle(META) as archive:
                 (path / "release.tar").write_bytes(archive.fileobj.getvalue())
 
-            def responses(endpoint, **_):
-                return list_jobs if "/jobs?" in endpoint else run
+        with (
+            patch.dict(promotion.os.environ, {"GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "94"}),
+            patch.object(promotion, "api", side_effect=self.responses),
+            patch.object(promotion, "latest_official", return_value=TAG),
+            patch.object(promotion, "tag_commit", return_value=SHA),
+            patch.object(promotion.subprocess, "run", side_effect=download),
+            patch("builtins.print"),
+        ):
+            promotion.prepare(SimpleNamespace(directory=path))
 
-            with (
-                patch.dict(promotion.os.environ, {"GITHUB_REPOSITORY": REPO}),
-                patch.object(promotion, "api", side_effect=responses),
-                patch.object(promotion, "latest_official", return_value=TAG),
-                patch.object(promotion, "ensure_latest"),
-                patch.object(promotion.subprocess, "run") as download,
-                patch("builtins.print"),
-            ):
-                with self.assertRaisesRegex(ValueError, "No successful staging"):
-                    promotion.prepare(args)
-                download.assert_not_called()
-                list_jobs.append({"jobs": [{"name": "staging", "conclusion": "success", "run_attempt": 1}]})
-                promotion.prepare(args)
-                download.assert_called_once()
-            with tarfile.open(path / "production.tar") as production:
-                self.assertEqual(promotion.read_member(production, "images.env"), IMAGES.encode())
-                self.assertEqual(promotion.read_member(production, "compose.yml"), b"synthetic compose")
-                self.assertEqual(promotion.read_member(production, "release-version"), f"{TAG} {SHA}\n".encode())
+    def test_repeated_dispatch_preserves_verified_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            for attempt in ("first", "repeat"):
+                path = Path(temporary) / attempt
+                self.prepare_fixture(path)
+                with tarfile.open(path / "production.tar") as production:
+                    self.assertEqual(promotion.read_member(production, "images.env"), IMAGES.encode())
+                    self.assertEqual(promotion.read_member(production, "compose.yml"), b"synthetic compose")
+                    self.assertEqual(promotion.read_member(production, "release-version"), f"{TAG} {SHA}\n".encode())
+
+    def test_changed_release_or_artifact_blocks_preparation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            with (patch.object(promotion, "active_artifact", side_effect=[78, 79]),
+                  self.assertRaisesRegex(ValueError, "changed during download")):
+                self.prepare_fixture(path / "replaced")
+            with (patch.object(promotion, "ensure_latest", side_effect=ValueError("new release")),
+                  self.assertRaisesRegex(ValueError, "new release")):
+                self.prepare_fixture(path / "superseded")
+            with patch.dict(RELEASE, published_at="tomorrow"), self.assertRaisesRegex(ValueError, "after dispatch"):
+                self.prepare_fixture(path / "queued")
+            self.assertFalse(list(path.rglob("production.tar")))
 
 
 if __name__ == "__main__":

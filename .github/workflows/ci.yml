@@ -262,16 +262,3 @@ jobs:
           name: verified-isolated-staging-release
           path: ${{ runner.temp }}/release.tar
           overwrite: true
-
-  production:
-    needs: [release, staging]
-    if: needs.release.outputs.official == 'true' && needs.staging.result == 'success'
-    uses: ./.github/workflows/deploy-production.yml
-    permissions:
-      actions: read
-      contents: read
-      packages: read
-    with:
-      staging_run: ${{ github.run_id }}
-      tag: ${{ needs.release.outputs.tag }}
-      sha: ${{ github.sha }}

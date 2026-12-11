@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from urllib.parse import urlparse
@@ -94,25 +95,41 @@ def resolve(sha, attempt, event, created, tag, version, nearest, exact):
     return (tag[1:], tag, "true")
 
 
-def approval(environment, reviews):
-    reviewers = [rule.get("reviewers") for rule in environment.get("protection_rules", [])
-                 if rule["type"] == "required_reviewers"]
-    require(any(reviewers), "Configure Required reviewers on GitHub Environment production")
-    require(environment.get("can_admins_bypass") is False,
-            "Disable administrator bypass on GitHub Environment production")
-    states = {review["state"] for review in reviews
-              if any(env["name"] == "production" for env in review["environments"])}
-    require("rejected" not in states, "Production was rejected in this workflow run")
-    require("approved" in states, "No GitHub approval recorded for production")
+def successful_run(run, sha):
+    return (run["head_branch"] == "main" and run["path"] == ".github/workflows/ci.yml"
+            and run["event"] in ("push", "workflow_dispatch") and run["head_sha"] == sha
+            and run["status"] == "completed" and run["conclusion"] == "success")
 
 
-def staged_run(run, sha, manual):
-    require(run["head_branch"] == "main" and run["path"] == ".github/workflows/ci.yml",
-            "The staging bundle must come from the main CI workflow")
-    require(SHA.fullmatch(run["head_sha"]) and (not sha or run["head_sha"] == sha),
-            "Staging run SHA does not match")
-    require(not manual or run["status"] == "completed", "Wait for the staging workflow to finish")
-    return run["head_sha"]
+def staging_attempts(run_id):
+    jobs = api(f"actions/runs/{run_id}/jobs?filter=all&per_page=100", paginate=True)
+    return {j["run_attempt"] for page in jobs for j in page["jobs"]
+            if j["name"] == "staging" and j["conclusion"] == "success"}
+
+
+def active_artifact(run_id):
+    pages = api(f"actions/runs/{run_id}/artifacts?name={ARTIFACT}&per_page=100", paginate=True)
+    ids = [a["id"] for page in pages for a in page["artifacts"]
+           if a["name"] == ARTIFACT and not a["expired"]]
+    require(len(ids) <= 1, f"Ambiguous {ARTIFACT} in run {run_id}")
+    return next(iter(ids), None)
+
+
+def select_staging(tag, sha):
+    pages = api(f"actions/workflows/ci.yml/runs?branch=main&head_sha={sha}&status=success&per_page=100",
+                paginate=True)
+    runs = [r for page in pages for r in page["workflow_runs"] if successful_run(r, sha)]
+    staged = False
+    for run in sorted(runs, key=lambda r: r["id"], reverse=True):
+        attempts = staging_attempts(run["id"])
+        if not attempts:
+            continue
+        staged = True
+        artifact = active_artifact(run["id"])
+        if artifact:
+            return run, attempts, artifact
+    require(staged, f"No successful main staging for {tag} ({sha}). Wait for CI or retry that release run.")
+    raise ValueError(f"No active {ARTIFACT} for {tag} ({sha}). Retry staging on that exact release commit.")
 
 
 def images(content, repository):
@@ -131,7 +148,7 @@ def read_member(archive, name):
         return source.read()
 
 
-def read_bundle(archive, repository, run_id, sha, tag, attempts, manual):
+def read_bundle(archive, repository, run_id, sha, tag, attempts):
     compose = read_member(archive, "compose.yml")
     image_env = read_member(archive, "images.env")
     api_image, web_image = images(image_env.decode(), repository)
@@ -142,25 +159,32 @@ def read_bundle(archive, repository, run_id, sha, tag, attempts, manual):
         require(type(meta["attempt"]) is int and meta["attempt"] in attempts,
                 "The artifact's staging attempt did not complete successfully")
     else:
-        require(manual and attempts, "A verified staging bundle with promotion metadata is required")
+        # Only the pre-metadata release can use the original staging format.
+        require(tag == "v0.2.0" and sha == "240ff5045d2e7c02419cd84f904920da47cc22ba" and attempts, "A verified staging bundle with promotion metadata is required")
     return compose, image_env
 
 
 def prepare(args):
     repo = os.environ["GITHUB_REPOSITORY"]
-    run = api(f"actions/runs/{args.run}")
-    sha = staged_run(run, args.sha, args.manual)
-    jobs = api(f"actions/runs/{args.run}/jobs?filter=all&per_page=100", paginate=True)
-    attempts = {j["run_attempt"] for page in jobs for j in page["jobs"]
-                if j["name"] == "staging" and j["conclusion"] == "success"}
-    require(attempts, "No successful staging deployment was found")
-    tag = args.tag or latest_official()
-    ensure_latest(tag, sha)
-    args.directory.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["gh", "run", "download", str(args.run), "--repo", repo, "--name", ARTIFACT,
-                    "--dir", str(args.directory)], check=True)
+    tag = latest_official()
+    sha = tag_commit(tag)
+    dispatch = api(f"actions/runs/{os.environ['GITHUB_RUN_ID']}")
+    release = api(f"releases/tags/{tag}")
+    require(published(release) and release["tag_name"] == tag
+            and release["published_at"] <= dispatch["created_at"],
+            "Release changed after dispatch. Review staging and start a new production run.")
+    run, attempts, artifact = select_staging(tag, sha)
+    run_id = run["id"]
+    print(f"Selected {tag} ({sha}), staging run {run_id}, artifact {artifact}", file=sys.stderr)
+    args.directory.mkdir(parents=True, exist_ok=False)
+    subprocess.run(["gh", "run", "download", str(run_id), "--repo", repo, "--name", ARTIFACT,
+                    "--dir", str(args.directory)], check=True, stdout=sys.stderr)
+    current = api(f"actions/runs/{run_id}")
+    require(successful_run(current, sha) and current["run_attempt"] == run["run_attempt"]
+            and active_artifact(run_id) == artifact, "Staging run or artifact changed during download")
     with tarfile.open(args.directory / "release.tar", "r:") as staged:
-        compose, image_env = read_bundle(staged, repo, args.run, sha, tag, attempts, args.manual)
+        compose, image_env = read_bundle(staged, repo, run_id, sha, tag, attempts)
+    ensure_latest(tag, sha)
     # Keep the verified Compose file and digest bytes. Always use the current safe rollback scripts.
     with tarfile.open(args.directory / "production.tar", "w") as bundle:
         for name, data in {"compose.yml": compose, "images.env": image_env,
@@ -178,14 +202,8 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("resolve")
-    review = commands.add_parser("approval")
-    review.add_argument("run", type=int)
     stage = commands.add_parser("prepare")
-    stage.add_argument("run", type=int)
     stage.add_argument("directory", type=Path)
-    stage.add_argument("--manual", action="store_true")
-    stage.add_argument("--tag", default="")
-    stage.add_argument("--sha", default="")
     fresh = commands.add_parser("latest")
     fresh.add_argument("tag")
     fresh.add_argument("sha")
@@ -202,8 +220,6 @@ def main():
                 max(reachable, key=version_key, default=""), next(iter(tags), ""),
             )
             print(f"version={version}\ntag={tag}\nofficial={official}")
-        elif args.command == "approval":
-            approval(api("environments/production"), api(f"actions/runs/{args.run}/approvals"))
         elif args.command == "prepare":
             prepare(args)
         else:
