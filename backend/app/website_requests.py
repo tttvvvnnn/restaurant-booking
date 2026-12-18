@@ -47,10 +47,15 @@ def create_website_booking_request(
     except OverflowError as error:
         raise HTTPException(422, "Выберите доступное время заведения") from error
     now = datetime.now(UTC)
-    values = dict(
-        id=request_id, venue_id=venue.id, starts_at=starts_at, name=fields.name,
-        phone=fields.phone, count=fields.count, comment=fields.comment,
-    )
+    values = {
+        "id": request_id,
+        "venue_id": venue.id,
+        "starts_at": starts_at,
+        "name": fields.name,
+        "phone": fields.phone,
+        "count": fields.count,
+        "comment": fields.comment,
+    }
 
     def matching_receipt(existing: WebsiteBookingRequest) -> UUID:
         if any(getattr(existing, field) != value for field, value in values.items()):
