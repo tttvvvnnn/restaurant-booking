@@ -9,6 +9,13 @@ const booking = {
   id: 'sample-booking', date, time: '18:30', phone: '+70000000001',
   name: 'Анна Волкова', count: 4, comment: '', status: 'confirmed', version: 1,
 }
+const websiteRequest = {
+  id: '9250d31f-9728-40da-a715-4870018e5131', venue_id: venue.id,
+  date, time: '18:30:00', count: 4, created_at: date + 'T09:00:00Z',
+}
+const websiteContact = {
+  ...websiteRequest, name: 'Тестовый гость сайта', phone: '+70000000042', comment: 'Стол у окна',
+}
 const closure = {
   id: 'sample-closure', version: 1, starts_at: date + 'T19:00:00', ends_at: date + 'T21:00:00',
   title: 'Частное мероприятие', comment: '', all_day: false,
@@ -62,6 +69,8 @@ try {
         return route.fulfill({ json: settings })
       }
       const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
+        : pathname.endsWith('/website-requests') ? (pathname.includes('/restaurant/') ? [websiteRequest] : [])
+        : pathname.endsWith('/website-requests/' + websiteRequest.id) ? websiteContact
         : pathname.endsWith('/closures/preview') ? [{ ...booking, minutes_before: 30 }]
         : pathname.endsWith('/closures') ? [closure]
         : pathname.endsWith('/reservations/search') ? (
@@ -98,6 +107,30 @@ try {
     assert.equal(await page.locator('.calendar button[aria-pressed="true"]').getAttribute('data-load'), 'low')
     await page.locator('.calendar button[data-closure="Событие"]').waitFor()
     await checkLayout(page, `${width} · calendar`)
+    if (width === 320 || width === 390) {
+      await page.getByRole('button', { name: 'Заявки', exact: true }).click()
+      const queueItem = page.getByRole('button', { name: /18:30 · Гостей: 4/ })
+      await queueItem.waitFor()
+      assert.equal(await page.getByText(websiteContact.name, { exact: true }).count(), 0)
+      await checkLayout(page, `${width} · website request queue`)
+      await queueItem.click()
+      await page.getByRole('heading', { name: websiteContact.name }).waitFor()
+      assert.equal(await page.getByRole('link', { name: 'Позвонить' }).getAttribute('href'), 'tel:+70000000042')
+      assert.equal(await page.getByRole('button', { name: /Подтвердить/ }).count(), 0)
+      await checkLayout(page, `${width} · website request detail`)
+      await page.getByRole('button', { name: 'Назад' }).click()
+      await queueItem.waitFor()
+      await page.getByRole('button', { name: 'Назад' }).click()
+      await page.getByRole('button', { name: 'Назад' }).click()
+      await page.getByRole('button', { name: /ПивБар/ }).click()
+      await page.getByRole('button', { name: 'Заявки', exact: true }).click()
+      await page.getByRole('heading', { name: 'Новых заявок нет' }).waitFor()
+      assert.equal(await page.getByText(websiteContact.name, { exact: true }).count(), 0)
+      await page.getByRole('button', { name: 'Назад' }).click()
+      await page.getByRole('button', { name: 'Назад' }).click()
+      await restaurant.click()
+      await page.getByRole('button', { name: 'Открыть список' }).waitFor()
+    }
     if (width === 320) {
       await page.getByRole('button', { name: 'Закрыть бронирование' }).click()
       await page.getByLabel('Название мероприятия').fill('Вечернее мероприятие')

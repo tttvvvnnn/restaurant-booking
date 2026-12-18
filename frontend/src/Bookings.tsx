@@ -20,6 +20,7 @@ import { Sheet, SheetTitle } from './components/ui/sheet'
 import { FormProtection, useLeaveForm, useProtectForm } from './FormProtection'
 import { bookingClock, bookingDateLabel as dateLabel, bookingHistoryDate } from './bookingDates'
 import { useLiveData } from './useLiveData'
+import { WebsiteRequests } from './WebsiteRequests'
 import { fieldMessages } from './apiErrors'
 
 const statuses: Record<Status, string> = {
@@ -110,7 +111,7 @@ export function Bookings(props: BookingsProps) {
 
 function BookingWorkspace({ venue, venues, admin, initialId, initialDay, version, request, accessNotice, onBack }: BookingsProps) {
   const api = useMemo(() => venueApi(venue.id, request), [venue.id, request])
-  const [workspaceScreen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure'>(initialDay ? 'day' : 'calendar')
+  const [workspaceScreen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure' | 'requests'>(initialDay ? 'day' : 'calendar')
   const screen = !admin && (workspaceScreen === 'settings' || workspaceScreen === 'closure') ? 'calendar' : workspaceScreen
   const [day, setDay] = useState(() => initialDay ?? today())
   const [month, setMonth] = useState(day.slice(0, 7))
@@ -222,6 +223,9 @@ function BookingWorkspace({ venue, venues, admin, initialId, initialDay, version
   const dayClosures = closuresOnDay(closures, day)
   const dayClosed = fullyClosed(dayClosures, day)
 
+  if (screen === 'requests') return <WebsiteRequests key={venue.id} api={api}
+    venueId={venue.id} venueName={venue.name} onBack={() => leave(() => navigate('calendar'))} />
+
   return <>
     <header className={`screen-header ${browsing ? 'booking-overview-header' : ''}`}>
       <Button className="icon-button" aria-label="Назад" onClick={() => leave(() => {
@@ -303,6 +307,7 @@ function BookingWorkspace({ venue, venues, admin, initialId, initialDay, version
         })}
         <Button variant="primary" className="primary" onClick={() => { setSearch(''); setSearchPhone(''); navigate('day') }}>
           Открыть список</Button></div>
+      <Button variant="outline" onClick={() => leave(() => navigate('requests'))}>Заявки</Button>
       {admin && <Button variant="outline" onClick={() => editClosure()}>Закрыть бронирование</Button>}
     </>}
     {screen === 'day' && <>
