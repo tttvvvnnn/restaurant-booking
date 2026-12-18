@@ -369,6 +369,25 @@ def replay_creation(
     return serialize(venue, existing)
 
 
+def insert_booking(
+    session: Session, venue: VenueRecord, booking_id: UUID, data: BookingFields,
+    actor: int, *, status: Status,
+) -> BookingEntry:
+    """Insert a booking and its side effects within the caller's locked transaction."""
+    booking = Reservation(
+        id=booking_id, venue_id=venue.id, status=status, created_by=actor,
+        created_at=datetime.now(UTC), version=1, schedule_version=1, deleted=False,
+    )
+    apply_fields(session, venue, booking, data)
+    session.add(booking)
+    session.flush()
+    entry = serialize(venue, booking)
+    audit(session, actor, booking, "created", {}, entry.model_dump(mode="json"))
+    queue_reminder(session, venue, booking)
+    queue_booking_event(session, venue, entry, None)
+    return entry
+
+
 @router.post("/reservations", status_code=201, responses={
     409: {
         "model": ConflictDetail | CreationReplayConflict,
@@ -388,18 +407,7 @@ def create(venue_id: str, data: NewBooking, actor: Employee) -> BookingEntry:
         existing = session.get(Reservation, data.id)
         if existing:
             return replay_creation(session, venue, existing, data, actor)
-        booking = Reservation(
-            id=data.id, venue_id=venue_id, status="new", created_by=actor,
-            created_at=datetime.now(UTC), version=1, schedule_version=1, deleted=False,
-        )
-        apply_fields(session, venue, booking, data)
-        session.add(booking)
-        session.flush()
-        entry = serialize(venue, booking)
-        audit(session, actor, booking, "created", {}, entry.model_dump(mode="json"))
-        queue_reminder(session, venue, booking)
-        queue_booking_event(session, venue, entry, None)
-        return entry
+        return insert_booking(session, venue, data.id, data, actor, status="new")
 
 
 @router.get("/reservations/{booking_id}")

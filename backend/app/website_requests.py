@@ -5,7 +5,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, select
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -18,6 +18,7 @@ class WebsiteBookingRequest(Base):
     __tablename__ = "website_booking_requests"
     __table_args__ = (
         Index("ix_website_requests_venue_created_at", "venue_id", "created_at"),
+        UniqueConstraint("reservation_id", name="uq_website_requests_reservation_id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -28,6 +29,9 @@ class WebsiteBookingRequest(Base):
     count: Mapped[int]
     comment: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reservation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("reservations.id", name="fk_website_requests_reservation_id"),
+    )
 
 
 def create_website_booking_request(

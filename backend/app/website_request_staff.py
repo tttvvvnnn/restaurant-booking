@@ -1,8 +1,8 @@
-"""Read the website request queue through the existing staff session."""
+"""Read and confirm website requests through the existing staff session."""
 
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -11,8 +11,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import Employee
-from app.booking import venue_in
-from app.booking_models import VenueRecord
+from app.booking import (
+    BookingEntry,
+    BookingFields,
+    ConflictDetail,
+    insert_booking,
+    serialize,
+    venue_in,
+)
+from app.booking_models import Reservation, VenueRecord
 from app.db import engine
 from app.website_requests import WebsiteBookingRequest
 
@@ -53,6 +60,7 @@ def website_request_queue(
         venue = venue_in(session, venue_id)
         rows = session.scalars(select(WebsiteBookingRequest).where(
             WebsiteBookingRequest.venue_id == venue.id,
+            WebsiteBookingRequest.reservation_id.is_(None),
         ).order_by(WebsiteBookingRequest.created_at, WebsiteBookingRequest.id)
             .offset(offset).limit(limit))
         return [summarize(venue, row) for row in rows]
@@ -74,3 +82,46 @@ def website_request_detail(
         return WebsiteRequestDetail(
             **summary.model_dump(), name=row.name, phone=row.phone, comment=row.comment,
         )
+
+
+@router.post("/{request_id}/confirm", responses={
+    409: {"model": ConflictDetail, "description": "Closed period or unavailable linked booking"},
+})
+def confirm_website_request(
+    venue_id: str, request_id: UUID, actor: Employee, response: Response,
+) -> BookingEntry:
+    response.headers["Cache-Control"] = "no-store"
+    with Session(engine) as session, session.begin():
+        # Same order as staff booking/schedule mutations: venue before request.
+        venue = venue_in(session, venue_id, lock=True)
+        row = session.scalar(select(WebsiteBookingRequest).where(
+            WebsiteBookingRequest.venue_id == venue.id, WebsiteBookingRequest.id == request_id,
+        ).with_for_update())
+        if row is None:
+            raise HTTPException(404, "Заявка не найдена")
+        if row.reservation_id is not None:
+            booking = session.get(Reservation, row.reservation_id)
+            if booking is None or booking.venue_id != venue.id or booking.deleted:
+                raise HTTPException(409, "Бронь по этой заявке недоступна")
+            return serialize(venue, booking)
+
+        zone = ZoneInfo(venue.timezone)
+        local = row.starts_at.astimezone(zone)
+        local_time = local.time()
+        roundtrip = datetime.combine(local.date(), local_time, zone)
+        first_offset = roundtrip.replace(fold=0).utcoffset()
+        second_offset = roundtrip.replace(fold=1).utcoffset()
+        if (
+            row.starts_at <= datetime.now(UTC)
+            or first_offset != second_offset
+            or roundtrip.astimezone(UTC) != row.starts_at
+        ):
+            raise HTTPException(422, "Выберите доступное время заведения")
+        data = BookingFields(
+            date=local.date(), time=local_time, name=row.name, phone=row.phone,
+            count=row.count, comment=row.comment,
+        )
+        # insert_booking rechecks the current schedule and closures before insertion.
+        entry = insert_booking(session, venue, uuid4(), data, actor, status="confirmed")
+        row.reservation_id = entry.id
+        return entry
