@@ -16,6 +16,12 @@ export async function testWebsiteRequestLifecycle(browser, origin, checkLayout) 
     let request = { ...initial }
     let fail = true
     let conflict = true
+    let releaseFirstLoad
+    const firstLoad = new Promise(resolve => { releaseFirstLoad = resolve })
+    const booking = {
+      id: '36a56f82-edca-49a6-a4a0-479645e5d072', date: initial.date, time: '19:30', count: 4,
+      name: initial.name, phone: initial.phone, comment: initial.comment, version: 1, status: 'confirmed',
+    }
     const capture = async (label) => {
       await checkLayout(page, width + ' · website request ' + label)
       if (process.env.WEBSITE_REQUEST_SCREENSHOTS && [320, 390].includes(width)) {
@@ -28,7 +34,7 @@ export async function testWebsiteRequestLifecycle(browser, origin, checkLayout) 
     const button = name => page.getByRole('button', { name, exact: true })
     await page.route('https://telegram.org/**', route =>
       route.fulfill({ contentType: 'text/javascript', body: '' }))
-    await page.route('**/api/v1/**', route => {
+    await page.route('**/api/v1/**', async route => {
       const http = route.request()
       const url = new URL(http.url())
       const path = url.pathname
@@ -36,12 +42,22 @@ export async function testWebsiteRequestLifecycle(browser, origin, checkLayout) 
         json: { role: 'waiter', venues: [{ id: 'beer-bar', name: 'ПивБар' }] },
       })
       if (path.endsWith('/website-requests')) {
-        if (fail) { fail = false; return route.fulfill({ status: 503, json: {} }) }
+        if (fail) {
+          fail = false
+          await firstLoad
+          return route.fulfill({ status: 503, json: {} })
+        }
         const active = ['new', 'unreachable'].includes(request.status)
         const found = (url.searchParams.get('group') === 'active') === active
           && (!url.searchParams.has('status') || request.status === url.searchParams.get('status'))
         return route.fulfill({ json: { entries: found ? [request] : [], active_count: +active, has_more: false } })
       }
+      if (path.endsWith('/website-requests/' + id + '/confirm')) {
+        assert.equal(http.postDataJSON().version, request.version)
+        request = { ...request, status: 'confirmed', reservation_id: booking.id, version: request.version + 1 }
+        return route.fulfill({ json: booking })
+      }
+      if (path.endsWith('/reservations/' + booking.id)) return route.fulfill({ json: booking })
       if (path.endsWith('/website-requests/' + id)) {
         if (http.method() === 'GET') return route.fulfill({ json: request })
         const change = http.postDataJSON()
@@ -68,6 +84,9 @@ export async function testWebsiteRequestLifecycle(browser, origin, checkLayout) 
       await page.goto(origin)
       await page.getByRole('button', { name: /ПивБар/ }).click()
       await button('Заявки').click()
+      await page.getByText('Загружаем заявки…', { exact: true }).waitFor()
+      await capture('loading')
+      releaseFirstLoad()
       await page.getByRole('heading', { name: 'Не удалось загрузить заявки' }).waitFor()
       await capture('error')
       await button('Повторить загрузку').click()
@@ -127,7 +146,18 @@ export async function testWebsiteRequestLifecycle(browser, origin, checkLayout) 
       await capture('restore')
       await button('Восстановить заявку').click()
       await button('Не дозвонились').waitFor()
-    } finally { await page.close() }
+      await button('Подтвердить бронь').click()
+      await page.getByRole('dialog', { name: 'Подтвердить бронь?' }).waitFor()
+      await capture('confirm')
+      await button('Да, подтвердить бронь').click()
+      await page.getByRole('status').filter({ hasText: 'Бронь подтверждена' }).waitFor()
+      await button('История').click()
+      await page.getByRole('button', { name: /Мария Тестова/ }).click()
+      await button('Открыть бронь').waitFor()
+      await capture('confirmed')
+      await button('Открыть бронь').click()
+      await page.getByRole('heading', { name: 'Бронирование', exact: true }).waitFor()
+    } finally { releaseFirstLoad(); await page.close() }
   }
   console.log('Website request lifecycle, errors, history, and conflicts passed at seven widths.')
 }

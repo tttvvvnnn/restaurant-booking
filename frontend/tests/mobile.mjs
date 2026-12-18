@@ -332,7 +332,7 @@ try {
     })
     assert.ok(digestBounds, `${width} · digest input stays within notification card`)
     const createdSwitch = page.getByRole('switch', { name: 'Новая бронь', exact: true })
-    assert.equal(await page.getByRole('switch').count(), 13)
+    assert.equal(await page.getByRole('switch').count(), 15)
     assert.equal(await createdSwitch.isChecked(), true)
     await page.getByText('Новая бронь', { exact: true }).click()
     assert.equal(await createdSwitch.isChecked(), false)
