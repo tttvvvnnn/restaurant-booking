@@ -43,6 +43,7 @@ def create_app() -> FastAPI:
     if engine.url.host not in LOOPBACK:
         raise RuntimeError("Pilot PostgreSQL must be on loopback")
 
+    notify_staff = os.getenv("WEBSITE_PILOT_NOTIFY_STAFF") == "1"
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -63,7 +64,9 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "Для пилота используйте тестовый номер +7 000 000-00-XX")
         try:
             with Session(engine) as session, session.begin():
-                receipt_id = create_website_booking_request(session, venue_id, data.id, data)
+                receipt_id = create_website_booking_request(
+                    session, venue_id, data.id, data, notify_staff=notify_staff,
+                )
         except SQLAlchemyError as error:
             # Do not log SQL errors, which can include submitted parameters.
             raise HTTPException(503, "Тестовое хранилище недоступно") from error

@@ -102,6 +102,7 @@ export function VenuePicker({ venues, request, onPick }: {
 type BookingsProps = {
   venue: Venue; venues: Venue[]; admin: boolean; initialId?: string; initialDay?: string; version?: string
   request: BookingCall; accessNotice: string
+  initialWebsiteRequestId?: string
   onBack: () => void
 }
 
@@ -109,9 +110,14 @@ export function Bookings(props: BookingsProps) {
   return <FormProtection><BookingWorkspace {...props} /></FormProtection>
 }
 
-function BookingWorkspace({ venue, venues, admin, initialId, initialDay, version, request, accessNotice, onBack }: BookingsProps) {
+function BookingWorkspace({
+  venue, venues, admin, initialId, initialDay, initialWebsiteRequestId, version, request, accessNotice, onBack,
+}: BookingsProps) {
   const api = useMemo(() => venueApi(venue.id, request), [venue.id, request])
-  const [workspaceScreen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure' | 'requests'>(initialDay ? 'day' : 'calendar')
+  const [launchRequestId, setLaunchRequestId] = useState(initialWebsiteRequestId)
+  const [workspaceScreen, setScreen] = useState<'calendar' | 'day' | 'form' | 'settings' | 'closure' | 'requests'>(
+    initialWebsiteRequestId ? 'requests' : initialDay ? 'day' : 'calendar',
+  )
   const screen = !admin && (workspaceScreen === 'settings' || workspaceScreen === 'closure') ? 'calendar' : workspaceScreen
   const [day, setDay] = useState(() => initialDay ?? today())
   const [month, setMonth] = useState(day.slice(0, 7))
@@ -224,8 +230,13 @@ function BookingWorkspace({ venue, venues, admin, initialId, initialDay, version
   const dayClosed = fullyClosed(dayClosures, day)
 
   if (screen === 'requests') return <WebsiteRequests key={venue.id} api={api}
-    venueId={venue.id} venueName={venue.name} onBack={() => leave(() => navigate('calendar'))}
+    venueId={venue.id} venueName={venue.name} initialRequestId={launchRequestId}
+    onBack={() => leave(() => {
+      setLaunchRequestId(undefined)
+      navigate('calendar')
+    })}
     onCalendar={(date) => {
+      setLaunchRequestId(undefined)
       setDay(date)
       setMonth(date.slice(0, 7))
       navigate('calendar')

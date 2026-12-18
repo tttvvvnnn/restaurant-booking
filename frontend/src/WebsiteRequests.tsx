@@ -40,13 +40,17 @@ function RequestDetails({ api, id, onConfirmed }: {
   const submission = useRef<AbortController>(null)
   useEffect(() => () => submission.current?.abort(), [])
   const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<{ attempt: number; entry?: WebsiteRequestDetail }>()
+  const [result, setResult] = useState<{ attempt: number; entry?: WebsiteRequestDetail; missing?: boolean }>()
   const current = result?.attempt === attempt ? result : undefined
   useEffect(() => {
     const controller = new AbortController()
     void api.websiteRequest(id, controller.signal).then(
       entry => { if (!controller.signal.aborted) setResult({ attempt, entry }) },
-      () => { if (!controller.signal.aborted) setResult({ attempt }) },
+      (reason: unknown) => {
+        if (!controller.signal.aborted) {
+          setResult({ attempt, missing: reason instanceof BookingApiError && reason.status === 404 })
+        }
+      },
     )
     return () => controller.abort()
   }, [api, id, attempt])
@@ -75,6 +79,10 @@ function RequestDetails({ api, id, onConfirmed }: {
   }
 
   if (!current) return <p role="status">Загружаем заявку…</p>
+  if (current.missing) return <section className="panel stack" role="status">
+    <h2>Заявка недоступна</h2>
+    <p>Возможно, её уже обработали. Нажмите «Назад», чтобы открыть список заявок.</p>
+  </section>
   if (!current.entry) return <RequestLoadError title="Не удалось загрузить заявку"
     retry={() => setAttempt(value => value + 1)} />
   const entry = current.entry
@@ -101,12 +109,13 @@ function RequestDetails({ api, id, onConfirmed }: {
   </section>
 }
 
-export function WebsiteRequests({ api, venueId, venueName, onBack, onCalendar }: {
-  api: Api; venueId: string; venueName: string; onBack: () => void; onCalendar: (date: string) => void
+export function WebsiteRequests({ api, venueId, venueName, initialRequestId, onBack, onCalendar }: {
+  api: Api; venueId: string; venueName: string; initialRequestId?: string
+  onBack: () => void; onCalendar: (date: string) => void
 }) {
   const [confirmed, setConfirmed] = useState<Booking>()
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState(initialRequestId)
   const [offset, setOffset] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
   const load = useCallback((signal: AbortSignal) =>

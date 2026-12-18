@@ -1,7 +1,17 @@
 from datetime import date, datetime, time
 from uuid import UUID
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text, text
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -88,6 +98,26 @@ class ClosureAudit(Base):
     after: Mapped[dict[str, object]] = mapped_column(JSON)
 
 
+class WebsiteBookingRequest(Base):
+    __tablename__ = "website_booking_requests"
+    __table_args__ = (
+        Index("ix_website_requests_venue_created_at", "venue_id", "created_at"),
+        UniqueConstraint("reservation_id", name="uq_website_requests_reservation_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    venue_id: Mapped[str] = mapped_column(ForeignKey("venues.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(12))
+    count: Mapped[int]
+    comment: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reservation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("reservations.id", name="fk_website_requests_reservation_id"),
+    )
+
+
 class NotificationJob(Base):
     __tablename__ = "notification_jobs"
 
@@ -95,6 +125,9 @@ class NotificationJob(Base):
     venue_id: Mapped[str] = mapped_column(ForeignKey("venues.id"))
     reservation_id: Mapped[UUID | None] = mapped_column(ForeignKey("reservations.id"))
     schedule_version: Mapped[int | None]
+    website_request_id: Mapped[UUID | None] = mapped_column(ForeignKey(
+        "website_booking_requests.id", name="fk_notification_jobs_website_request_id",
+    ))
     digest_date: Mapped[date | None]
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     planned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

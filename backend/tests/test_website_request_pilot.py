@@ -13,6 +13,7 @@ from app.main import app as staff_app
 @pytest.fixture
 def config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WEBSITE_PILOT_ENABLED", "1")
+    monkeypatch.delenv("WEBSITE_PILOT_NOTIFY_STAFF", raising=False)
     monkeypatch.setenv("WEBSITE_PILOT_VENUE", "beer-bar")
     monkeypatch.setenv("POSTGRES_DB", pilot.PILOT_DB)
     url = pilot.engine.url.set(database=pilot.PILOT_DB, host="127.0.0.1")
@@ -51,6 +52,7 @@ def test_pilot_has_one_route_and_staff_app_does_not_mount_it(config) -> None:
         ("/api/booking-request", {"POST"}),
     ]
     assert "/api/booking-request" not in staff_app.openapi()["paths"]
+    assert TestClient(staff_app).post("/api/booking-request", json={}).status_code == 404
     client = TestClient(app)
     assert client.get("/api/v1/venues").status_code == 404
     assert client.post("/api/v1/auth/telegram", json={}).status_code == 404
@@ -78,15 +80,21 @@ def test_pilot_rejects_extra_fields_and_never_echoes_body(config, monkeypatch) -
 
 
 @pytest.mark.parametrize("venue", ["restaurant", "beer-bar"])
-def test_pilot_uses_fixed_venue_and_returns_only_committed_receipt(config, monkeypatch, venue) -> None:
+@pytest.mark.parametrize("notify", [False, True])
+def test_pilot_uses_fixed_venue_and_returns_only_committed_receipt(
+    config, monkeypatch, venue, notify,
+) -> None:
     monkeypatch.setenv("WEBSITE_PILOT_VENUE", venue)
+    if notify:
+        monkeypatch.setenv("WEBSITE_PILOT_NOTIFY_STAFF", "1")
     body = booking_body()
     order = []
     session_factory = MagicMock()
     session = session_factory.return_value.__enter__.return_value
     txn = session.begin.return_value
 
-    def fake_intake(actual_session, actual_venue, request_id, fields):
+    def fake_intake(actual_session, actual_venue, request_id, fields, *, notify_staff):
+        assert notify_staff is notify
         assert actual_session is session
         assert actual_venue == venue
         assert fields.comment == body["comment"]

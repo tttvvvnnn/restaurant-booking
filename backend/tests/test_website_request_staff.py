@@ -149,6 +149,7 @@ def test_website_request_confirmation_is_atomic_and_replays_for_both_staff(websi
         fields.name, fields.phone, fields.comment,
     )
     assert [row["id"] for row in client.get(base).json()] == [str(request_ids[1])]
+    assert client.get(f"{base}/{request_id}").status_code == 404
     booking_id = UUID(result["id"])
     with Session(engine) as session:
         source = session.get_one(WebsiteBookingRequest, request_id)

@@ -63,8 +63,21 @@ try {
     const savedSettings = new Map()
     let confirmationPosts = 0
     let websiteConfirmed = false
+    let denyWebsiteLink = false
+    let hideLinkedVenue = false
     await page.route('**/api/v1/**', (route) => {
       const { pathname } = new URL(route.request().url())
+      if (pathname === '/api/v1/venues' && denyWebsiteLink) return route.fulfill({
+        status: 401, json: {},
+      })
+      if (pathname === '/api/v1/venues' && hideLinkedVenue) return route.fulfill({
+        json: { role: 'admin', venues: [{ id: 'beer-bar', name: 'ПивБар' }] },
+      })
+      if (pathname.endsWith('/website-requests/' + websiteRequest.id)) {
+        return pathname.includes('/restaurant/') && !websiteConfirmed
+          ? route.fulfill({ json: websiteContact })
+          : route.fulfill({ status: 404, json: { detail: 'Заявка не найдена' } })
+      }
       if (pathname.endsWith('/website-requests/' + websiteRequest.id + '/confirm')) {
         assert.equal(route.request().method(), 'POST')
         confirmationPosts += 1
@@ -85,7 +98,6 @@ try {
         : pathname.endsWith('/website-requests') ? (
           pathname.includes('/restaurant/') && !websiteConfirmed ? [websiteRequest] : []
         )
-        : pathname.endsWith('/website-requests/' + websiteRequest.id) ? websiteContact
         : pathname.endsWith('/closures/preview') ? [{ ...booking, minutes_before: 30 }]
         : pathname.endsWith('/closures') ? [closure]
         : pathname.endsWith('/reservations/search') ? (
@@ -111,6 +123,64 @@ try {
         }
       return route.fulfill({ json: data })
     })
+    if (width === 390) {
+      const trace = []
+      const track = req => {
+        const path = new URL(req.url()).pathname
+        if (path === '/api/v1/venues' || path.includes('/website-requests')) {
+          trace.push(req.method() + ' ' + path)
+        }
+      }
+      const start = value => origin + '?tgWebAppStartParam=' + encodeURIComponent(value)
+      const restaurantLink = 'request_restaurant_' + websiteRequest.id
+      page.on('request', track)
+
+      denyWebsiteLink = true
+      await page.goto(start(restaurantLink))
+      await page.getByText('Откройте приложение из Telegram-бота.').waitFor()
+      assert.deepEqual(trace, ['GET /api/v1/venues'])
+      denyWebsiteLink = false
+      trace.length = 0
+
+      hideLinkedVenue = true
+      await page.goto(start(restaurantLink))
+      await page.getByRole('heading', { name: 'Выберите заведение' }).waitFor()
+      assert.equal(trace.some(path => path.includes('/website-requests')), false)
+      hideLinkedVenue = false
+      trace.length = 0
+
+      await page.goto(start('request_restaurant_' + '-'.repeat(36)))
+      await page.getByRole('heading', { name: 'Выберите заведение' }).waitFor()
+      assert.equal(trace.some(path => path.includes('/website-requests')), false)
+      trace.length = 0
+
+      await page.goto(start('request_restaurant_' + websiteRequest.id.toUpperCase()))
+      await page.getByRole('heading', { name: websiteContact.name }).waitFor()
+      assert.deepEqual(trace, [
+        'GET /api/v1/venues',
+        'GET /api/v1/venues/restaurant/website-requests/' + websiteRequest.id,
+      ])
+      await page.getByRole('button', { name: 'Назад' }).click()
+      await page.getByRole('heading', { name: 'Заявки', exact: true }).waitFor()
+      await page.getByRole('button', { name: /18:30 · Гостей: 4/ }).waitFor()
+      await page.getByRole('button', { name: 'Назад' }).click()
+      await page.getByRole('button', { name: 'Открыть список' }).waitFor()
+      await page.getByRole('button', { name: 'Заявки', exact: true }).click()
+      await page.getByRole('heading', { name: 'Заявки', exact: true }).waitFor()
+      assert.equal(await page.getByRole('heading', { name: websiteContact.name }).count(), 0)
+
+      await page.goto(start('request_beer-bar_' + websiteRequest.id))
+      await page.getByRole('heading', { name: 'Заявка недоступна' }).waitFor()
+      assert.equal(await page.getByRole('link', { name: 'Позвонить' }).count(), 0)
+
+      websiteConfirmed = true
+      await page.goto(start(restaurantLink))
+      await page.getByRole('heading', { name: 'Заявка недоступна' }).waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Подтвердить после звонка' }).count(), 0)
+      assert.equal(confirmationPosts, 0)
+      websiteConfirmed = false
+      page.off('request', track)
+    }
     await page.goto(origin)
     const restaurant = page.getByRole('button', { name: /Пицца Паста Гриль/ })
     await restaurant.waitFor()

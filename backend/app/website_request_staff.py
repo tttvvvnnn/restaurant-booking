@@ -74,7 +74,9 @@ def website_request_detail(
     with Session(engine) as session:
         venue = venue_in(session, venue_id)
         row = session.scalar(select(WebsiteBookingRequest).where(
-            WebsiteBookingRequest.venue_id == venue.id, WebsiteBookingRequest.id == request_id,
+            WebsiteBookingRequest.venue_id == venue.id,
+            WebsiteBookingRequest.id == request_id,
+            WebsiteBookingRequest.reservation_id.is_(None),
         ))
         if row is None:
             raise HTTPException(404, "Заявка не найдена")

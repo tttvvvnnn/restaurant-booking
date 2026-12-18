@@ -16,7 +16,13 @@ from app.booking_models import NotificationJob, NotificationWorker, Reservation,
 from app.db import engine
 from app.notification_health import DELAY_SECONDS, FAILURE_THRESHOLD, WORKER_NAME, worker_state
 from app.notification_settings import enabled
-from app.notifications import current_booking_event, current_closure_event, planned_delivery
+from app.notifications import (
+    current_booking_event,
+    current_closure_event,
+    current_website_request,
+    planned_delivery,
+)
+from app.website_requests import WEBSITE_REQUEST_EVENT_KIND
 
 
 @dataclass
@@ -55,7 +61,10 @@ def venue_queue(session: Session, venue: VenueRecord, now: datetime) -> Queue:
         .execution_options(yield_per=100),
     )
     for job in jobs:
-        if job.event_kind and job.event_kind.startswith("closure_"):
+        if job.event_kind == WEBSITE_REQUEST_EVENT_KIND:
+            if current_website_request(session, venue, job, now) is None:
+                continue
+        elif job.event_kind and job.event_kind.startswith("closure_"):
             if current_closure_event(session, venue, job, include_overlap=False) is None:
                 continue
         elif job.event_kind and current_booking_event(session, venue, job, now, "diagnostics") is None:

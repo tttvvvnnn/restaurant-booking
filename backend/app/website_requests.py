@@ -5,42 +5,29 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.orm import Session
 
 from app.booking import BookingFields, normalize_fields, slots, venue_in
-from app.booking_models import BookingClosure
-from app.db import Base
+from app.booking_models import BookingClosure, NotificationJob, WebsiteBookingRequest
+
+WEBSITE_REQUEST_EVENT_KIND = "website_request"
 
 
-class WebsiteBookingRequest(Base):
-    __tablename__ = "website_booking_requests"
-    __table_args__ = (
-        Index("ix_website_requests_venue_created_at", "venue_id", "created_at"),
-        UniqueConstraint("reservation_id", name="uq_website_requests_reservation_id"),
-    )
-
-    id: Mapped[UUID] = mapped_column(primary_key=True)
-    venue_id: Mapped[str] = mapped_column(ForeignKey("venues.id"))
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    name: Mapped[str] = mapped_column(String(160))
-    phone: Mapped[str] = mapped_column(String(12))
-    count: Mapped[int]
-    comment: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    reservation_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reservations.id", name="fk_website_requests_reservation_id"),
-    )
+def website_request_event_key(request_id: UUID) -> str:
+    return f"{WEBSITE_REQUEST_EVENT_KIND}:{request_id}"
 
 
 def create_website_booking_request(
     session: Session, venue_id: str, request_id: UUID, data: BookingFields,
+    *, notify_staff: bool = False,
 ) -> UUID:
     """Save only an application. The caller owns the transaction.
 
     The caller must resolve venue_id from trusted per-site configuration.
     A retry may reuse a request ID only for the same normalized application.
+    Only a newly inserted request queues an alert, and only on explicit opt-in.
     """
     # Match the lock order used when staff change venue hours or closures.
     venue = venue_in(session, venue_id, lock=True)
@@ -91,6 +78,12 @@ def create_website_booking_request(
         index_elements=[WebsiteBookingRequest.id],
     ).returning(WebsiteBookingRequest.id))
     if created is not None:
+        if notify_staff:
+            session.add(NotificationJob(
+                key=website_request_event_key(created), venue_id=venue.id,
+                website_request_id=created, event_kind=WEBSITE_REQUEST_EVENT_KIND,
+                due_at=now, planned_at=now, attempts=0, finished=False,
+            ))
         return created
 
     # Under PostgreSQL READ COMMITTED this separate statement sees the winner.

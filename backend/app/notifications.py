@@ -59,9 +59,16 @@ from app.notification_messages import (
     booking_message,
     closure_message,
     digest_messages,
+    guests,
     plain,
+    safe,
 )
 from app.notification_settings import enabled
+from app.website_requests import (
+    WEBSITE_REQUEST_EVENT_KIND,
+    WebsiteBookingRequest,
+    website_request_event_key,
+)
 
 logger = logging.getLogger(__name__)
 CLAIM_DURATION = timedelta(seconds=60)
@@ -303,6 +310,38 @@ def planned_delivery(session: Session, venue: VenueRecord, job: NotificationJob)
     return job.due_at
 
 
+def current_website_request(
+    session: Session, venue: VenueRecord, job: NotificationJob, now: datetime,
+) -> WebsiteBookingRequest | None:
+    if job.website_request_id is None:
+        return None
+    row = session.get(WebsiteBookingRequest, job.website_request_id)
+    if (
+        row is None or row.venue_id != venue.id or row.reservation_id is not None
+        or row.starts_at <= now or job.key != website_request_event_key(row.id)
+    ):
+        return None
+    return row
+
+
+def website_request_event(
+    session: Session, venue: VenueRecord, job: NotificationJob, now: datetime, username: str,
+) -> tuple[str, InlineKeyboardMarkup] | None:
+    row = current_website_request(session, venue, job, now)
+    if row is None:
+        return None
+    local = row.starts_at.astimezone(ZoneInfo(venue.timezone))
+    text = "\n".join((
+        "<b>Новая заявка с сайта</b>", safe(venue.name), f"{local:%d.%m.%Y %H:%M}",
+        guests(row.count),
+    ))
+    markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="Открыть заявку",
+        url=f"https://t.me/{username}?startapp=request_{venue.id}_{row.id}",
+    )]])
+    return text, markup
+
+
 def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
     now = datetime.now(UTC)
     with Session(engine) as session, session.begin():
@@ -317,7 +356,9 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
         claim_id = uuid4()
         if job.event_kind is not None:
             event: tuple[str, InlineKeyboardMarkup | None] | None
-            if job.event_kind.startswith("closure_"):
+            if job.event_kind == WEBSITE_REQUEST_EVENT_KIND:
+                event = website_request_event(session, venue, job, now, username)
+            elif job.event_kind.startswith("closure_"):
                 closure_text = current_closure_event(session, venue, job)
                 event = (closure_text, None) if closure_text is not None else None
             else:
