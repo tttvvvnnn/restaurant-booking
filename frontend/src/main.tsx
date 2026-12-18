@@ -8,6 +8,7 @@ import { Bookings, VenuePicker } from './Bookings'
 import { protectedBookingCall, type BookingCall } from './bookingApi'
 import { describeApiError } from './apiErrors'
 import { Button } from './components/ui/button'
+import { websiteRequestLink } from './websiteRequestLink'
 import './style.css'
 
 declare global {
@@ -63,6 +64,7 @@ function App() {
   const [venue, setVenue] = useState<Venue>()
   const [bookingId, setBookingId] = useState<string>()
   const [initialDay, setInitialDay] = useState<string>()
+  const [websiteRequestId, setWebsiteRequestId] = useState<string>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [request, setRequest] = useState<BookingCall>()
@@ -78,6 +80,7 @@ function App() {
     setData(undefined)
     setBookingId(undefined)
     setInitialDay(undefined)
+    setWebsiteRequestId(undefined)
     setAccess(next)
     setAccessNotice('')
     if (next === 'expired' || next === 'revoked') setVenue(undefined)
@@ -134,7 +137,14 @@ function App() {
           new URLSearchParams(location.search).get('tgWebAppStartParam') ?? ''
         const match = /^(restaurant|beer-bar)_([0-9a-f-]{36})$/i.exec(start)
         const dayLink = /^(restaurant|beer-bar)_day_(\d{4}-\d{2}-\d{2})$/.exec(start)
-        if (match) {
+        const requestLink = websiteRequestLink(start)
+        if (requestLink) {
+          const linkedVenue = result.venues.find(item => item.id === requestLink.venueId)
+          if (linkedVenue) {
+            setVenue(linkedVenue)
+            setWebsiteRequestId(requestLink.requestId)
+          }
+        } else if (match) {
           setVenue(result.venues.find((item) => item.id === match[1]))
           setBookingId(match[2])
         } else if (dayLink) {
@@ -170,7 +180,11 @@ function App() {
         <Bookings key={venue.id} venue={venue} venues={data.venues}
           request={request} accessNotice={accessNotice}
           admin={data.role === 'admin'} initialId={bookingId} initialDay={initialDay} version={data.version ?? undefined}
-          onBack={() => { setVenue(undefined); setBookingId(undefined); setInitialDay(undefined); setAccessNotice('') }} />
+          initialWebsiteRequestId={websiteRequestId}
+          onBack={() => {
+            setVenue(undefined); setBookingId(undefined); setInitialDay(undefined)
+            setWebsiteRequestId(undefined); setAccessNotice('')
+          }} />
       ) : error ? (
             <div role="alert">
               <p>{error}</p>

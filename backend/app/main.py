@@ -16,11 +16,13 @@ from app.booking_models import VenueRecord
 from app.closures import router as closure_router
 from app.db import engine
 from app.staff_profiles import record_profile
+from app.website_request_staff import router as website_request_router
 
 app = FastAPI(title="Restaurant Booking")
 app.include_router(booking_router)
 app.include_router(admin_router)
 app.include_router(closure_router)
+app.include_router(website_request_router)
 
 
 class TelegramLogin(BaseModel):

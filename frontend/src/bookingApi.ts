@@ -13,6 +13,8 @@ export type Staff = Models['Person']
 export type Closure = Models['ClosureEntry']
 export type ClosureFields = Models['ClosureFields']
 export type ClosureConflict = Models['ClosureConflict']
+export type WebsiteRequestSummary = Models['WebsiteRequestSummary']
+export type WebsiteRequestDetail = Models['WebsiteRequestDetail']
 
 export class BookingApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string | null,
@@ -105,6 +107,15 @@ export function venueApi(id: string, request: BookingCall = call) {
     ),
     remove: (booking: Booking) => request<void>(
       base + '/reservations/' + booking.id + '?version=' + booking.version, 'DELETE',
+    ),
+    websiteRequests: (limit: number, offset: number, signal?: AbortSignal) => request<WebsiteRequestSummary[]>(
+      `${base}/website-requests?limit=${limit}&offset=${offset}`, 'GET', undefined, signal,
+    ),
+    websiteRequest: (id: string, signal?: AbortSignal) => request<WebsiteRequestDetail>(
+      base + '/website-requests/' + encodeURIComponent(id), 'GET', undefined, signal,
+    ),
+    confirmWebsiteRequest: (id: string, signal?: AbortSignal) => request<Booking>(
+      base + '/website-requests/' + encodeURIComponent(id) + '/confirm', 'POST', undefined, signal,
     ),
     settings: () => request<Settings>(base + '/settings'),
     saveSettings: (settings: Settings) => request<Settings>(base + '/settings', 'PATCH', settings),
