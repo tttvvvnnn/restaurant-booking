@@ -235,6 +235,13 @@ function BookingWorkspace({
       setLaunchRequestId(undefined)
       navigate('calendar')
     })}
+    onBooking={(entry) => {
+      setLaunchRequestId(undefined)
+      setDay(entry.date)
+      setMonth(entry.date.slice(0, 7))
+      setBooking(entry)
+      navigate('form')
+    }}
     onCalendar={(date) => {
       setLaunchRequestId(undefined)
       setDay(date)

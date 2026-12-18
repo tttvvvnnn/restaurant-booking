@@ -10,6 +10,7 @@ const names = ['Пицца Паста Гриль', 'ПивБар']
 const venues = [{ id: 'restaurant', name: names[0] }, { id: 'beer-bar', name: names[1] }]
 const flags = { digest: true, reminder: true, created: true, changed: true, confirmed: false,
   arrived: false, no_show: false, cancelled: true, deleted: true, new_again: false,
+  website_request: true, website_reminder: true,
   closure_created: true, closure_changed: true, closure_reopened: true }
 const date = '2026-12-25'
 
@@ -43,12 +44,12 @@ async function run(width) {
     await button('Настройки').click()
     const switches = page.getByRole('switch')
     await switches.first().waitFor()
-    assert.equal(await switches.count(), 13)
+    assert.equal(await switches.count(), 15)
     for (const [index, desired] of Object.values(flags).entries()) {
       assert.equal(await switches.nth(index).isChecked(), desired, 'Switch ' + index)
     }
-    assert.deepEqual(await Promise.all(['Регулярные уведомления', 'Бронирования', 'Мероприятия'].map(
-      name => page.getByRole('group', { name, exact: true }).getByRole('switch').count())), [2, 8, 3])
+    assert.deepEqual(await Promise.all(['Регулярные уведомления', 'Бронирования', 'Заявки с сайта', 'Мероприятия'].map(
+      name => page.getByRole('group', { name, exact: true }).getByRole('switch').count())), [2, 8, 2, 3])
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     if (output && [320, 390].includes(width)) {
       await mkdir(output, { recursive: true })
@@ -85,5 +86,5 @@ async function run(width) {
 
 try {
   for (const width of [320, 360, 375, 390, 430, 768, 1280]) await run(width)
-  console.log('13 venue notification settings and authorized day links passed at seven widths.')
+  console.log('15 venue notification settings and authorized day links passed at seven widths.')
 } finally { await browser.close() }

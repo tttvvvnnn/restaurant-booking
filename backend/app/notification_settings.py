@@ -19,6 +19,8 @@ class BookingNotifications(BaseModel):
     closure_created: bool = True
     closure_changed: bool = True
     closure_reopened: bool = True
+    website_request: bool = True
+    website_reminder: bool = True
 
     @model_validator(mode="before")
     @classmethod

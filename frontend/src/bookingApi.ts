@@ -14,6 +14,9 @@ export type Closure = Models['ClosureEntry']
 export type ClosureFields = Models['ClosureFields']
 export type ClosureConflict = Models['ClosureConflict']
 export type WebsiteRequestSummary = Models['WebsiteRequestSummary']
+export type WebsiteRequestPage = Models['WebsiteRequestPage']
+export type WebsiteRequestChange = Models['RequestEdit'] | Models['RequestUnreachable'] |
+  Models['RequestReject'] | Models['RequestRestore']
 export type WebsiteRequestDetail = Models['WebsiteRequestDetail']
 
 export class BookingApiError extends Error {
@@ -108,14 +111,18 @@ export function venueApi(id: string, request: BookingCall = call) {
     remove: (booking: Booking) => request<void>(
       base + '/reservations/' + booking.id + '?version=' + booking.version, 'DELETE',
     ),
-    websiteRequests: (limit: number, offset: number, signal?: AbortSignal) => request<WebsiteRequestSummary[]>(
-      `${base}/website-requests?limit=${limit}&offset=${offset}`, 'GET', undefined, signal,
+    websiteRequests: (limit: number, offset: number, group: 'active' | 'history',
+      status: WebsiteRequestSummary['status'] | '', signal?: AbortSignal) => request<WebsiteRequestPage>(
+      `${base}/website-requests?limit=${limit}&offset=${offset}&group=${group}${status ? '&status=' + status : ''}`,
+      'GET', undefined, signal,
     ),
     websiteRequest: (id: string, signal?: AbortSignal) => request<WebsiteRequestDetail>(
       base + '/website-requests/' + encodeURIComponent(id), 'GET', undefined, signal,
     ),
-    confirmWebsiteRequest: (id: string, signal?: AbortSignal) => request<Booking>(
-      base + '/website-requests/' + encodeURIComponent(id) + '/confirm', 'POST', undefined, signal,
+    changeWebsiteRequest: (id: string, change: WebsiteRequestChange, signal?: AbortSignal) =>
+      request<WebsiteRequestDetail>(base + '/website-requests/' + encodeURIComponent(id), 'PATCH', change, signal),
+    confirmWebsiteRequest: (id: string, version: number, signal?: AbortSignal) => request<Booking>(
+      base + '/website-requests/' + encodeURIComponent(id) + '/confirm', 'POST', { version }, signal,
     ),
     settings: () => request<Settings>(base + '/settings'),
     saveSettings: (settings: Settings) => request<Settings>(base + '/settings', 'PATCH', settings),

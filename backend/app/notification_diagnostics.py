@@ -22,7 +22,7 @@ from app.notifications import (
     current_website_request,
     planned_delivery,
 )
-from app.website_requests import WEBSITE_REQUEST_EVENT_KIND
+from app.website_requests import WEBSITE_KINDS
 
 
 @dataclass
@@ -61,7 +61,7 @@ def venue_queue(session: Session, venue: VenueRecord, now: datetime) -> Queue:
         .execution_options(yield_per=100),
     )
     for job in jobs:
-        if job.event_kind == WEBSITE_REQUEST_EVENT_KIND:
+        if job.event_kind in WEBSITE_KINDS:
             if current_website_request(session, venue, job, now) is None:
                 continue
         elif job.event_kind and job.event_kind.startswith("closure_"):

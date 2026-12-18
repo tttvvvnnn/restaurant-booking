@@ -358,3 +358,22 @@ summary { cursor: pointer; min-height: 44px; padding: .5rem 0; font-weight: 650;
   .booking-row { padding-inline: .6rem; }
   .booking-actions button { font-size: .8rem; }
 }
+
+.website-request-tabs, .website-request-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.website-request-tabs { margin-bottom: .5rem; }
+.website-request-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+.website-request-tabs [aria-pressed="true"], .website-request-filters [aria-pressed="true"] { background: var(--tint); color: var(--accent); }
+.website-request-filters button { min-height: 44px; font-size: .875rem; }
+.website-request-actions, .website-request-row-content { display: grid; gap: .5rem; min-width: 0; }
+.website-request-row { height: auto; min-height: 44px; padding: .75rem; }
+.website-request-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; justify-content: space-between; }
+.website-request-status { height: auto; border-radius: 999px; padding: .13rem .5rem; font-size: .8rem; }
+.website-request-status.unreachable { background: #f2e4d2; color: #89632e; }
+.website-request-status.rejected { background: #f4e0dc; color: #89382c; }
+.website-request-status.expired { background: #ebe5e0; color: #746254; }
+.website-request-event { border-inline-start: 2px solid var(--soft-line); padding-inline-start: .75rem; overflow-wrap: anywhere; }
+.website-request-event p { margin: 0; }
+.website-request-reasons { border: 0; margin: 0; min-width: 0; padding: 0; }
+.website-request-reasons legend { font-weight: 650; }
+.website-request-reasons label, .website-request-agreed { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+.website-request-reasons input, .website-request-agreed input { flex: none; accent-color: var(--accent); }
