@@ -145,7 +145,7 @@ function RequestCard({ api, id, venueName, onBack, onChanged, onConfirmed, onBoo
       if (!controller.signal.aborted) apply(data)
     } catch (reason) {
       if (controller.signal.aborted) return
-      setError(confirming && reason instanceof BookingApiError && /закрыто|доступное время/.test(reason.message)
+      setError(confirming && reason instanceof BookingApiError && (reason.fields.time || reason.status === 422)
         ? 'Время заявки недоступно. Согласуйте другое время с гостем.' : message(reason))
       if (reason instanceof BookingApiError && (reason.status === 409 || mode === 'detail' && reason.status === 422)) {
         try {
