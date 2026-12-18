@@ -47,6 +47,13 @@ def test_website_request_is_separate_from_calendar_and_idempotent(website_intake
     assert (saved.name, saved.phone, saved.count) == ("Тестовый гость", "+70000000042", 4)
     equivalent = fields.model_copy(update={"phone": "+70000000042"})
     assert create_website_booking_request(session, venue.id, request_id, equivalent) == request_id
+    starts_at = datetime.combine(fields.date, fields.time, UTC)
+    session.add(BookingClosure(
+        id=uuid4(), venue_id=venue.id, starts_at=starts_at,
+        ends_at=starts_at + timedelta(hours=1),
+        title="Тестовое закрытие", comment="", all_day=False, version=1, active=True,
+    ))
+    assert create_website_booking_request(session, venue.id, request_id, equivalent) == request_id
     changed = fields.model_copy(update={"count": 5})
     with pytest.raises(HTTPException) as error:
         create_website_booking_request(session, venue.id, request_id, changed)

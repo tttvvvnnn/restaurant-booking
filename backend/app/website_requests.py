@@ -38,7 +38,8 @@ def create_website_booking_request(
     The caller must resolve venue_id from trusted per-site configuration.
     A retry may reuse a request ID only for the same normalized application.
     """
-    venue = venue_in(session, venue_id)
+    # Match the lock order used when staff change venue hours or closures.
+    venue = venue_in(session, venue_id, lock=True)
     fields = normalize_fields(data)
     local_start = datetime.combine(fields.date, fields.time, ZoneInfo(venue.timezone))
     try:
