@@ -224,7 +224,12 @@ function BookingWorkspace({ venue, venues, admin, initialId, initialDay, version
   const dayClosed = fullyClosed(dayClosures, day)
 
   if (screen === 'requests') return <WebsiteRequests key={venue.id} api={api}
-    venueId={venue.id} venueName={venue.name} onBack={() => leave(() => navigate('calendar'))} />
+    venueId={venue.id} venueName={venue.name} onBack={() => leave(() => navigate('calendar'))}
+    onCalendar={(date) => {
+      setDay(date)
+      setMonth(date.slice(0, 7))
+      navigate('calendar')
+    }} />
 
   return <>
     <header className={`screen-header ${browsing ? 'booking-overview-header' : ''}`}>

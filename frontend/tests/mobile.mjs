@@ -61,15 +61,30 @@ try {
         ready() {}, openLink(url) { window.dialLocation = url } } }`,
     }))
     const savedSettings = new Map()
+    let confirmationPosts = 0
+    let websiteConfirmed = false
     await page.route('**/api/v1/**', (route) => {
       const { pathname } = new URL(route.request().url())
+      if (pathname.endsWith('/website-requests/' + websiteRequest.id + '/confirm')) {
+        assert.equal(route.request().method(), 'POST')
+        confirmationPosts += 1
+        if (width === 390 && confirmationPosts === 1) return route.fulfill({
+          status: 409, json: { detail: 'Бронирование закрыто на это время. Выберите другое время.' },
+        })
+        websiteConfirmed = true
+        return route.fulfill({ json: {
+          ...booking, id: 'website-confirmed-booking', name: websiteContact.name, phone: websiteContact.phone,
+        } })
+      }
       if (pathname.endsWith('/settings') && route.request().method() === 'PATCH') {
         const settings = route.request().postDataJSON()
         savedSettings.set(pathname, settings)
         return route.fulfill({ json: settings })
       }
       const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
-        : pathname.endsWith('/website-requests') ? (pathname.includes('/restaurant/') ? [websiteRequest] : [])
+        : pathname.endsWith('/website-requests') ? (
+          pathname.includes('/restaurant/') && !websiteConfirmed ? [websiteRequest] : []
+        )
         : pathname.endsWith('/website-requests/' + websiteRequest.id) ? websiteContact
         : pathname.endsWith('/closures/preview') ? [{ ...booking, minutes_before: 30 }]
         : pathname.endsWith('/closures') ? [closure]
@@ -116,11 +131,33 @@ try {
       await queueItem.click()
       await page.getByRole('heading', { name: websiteContact.name }).waitFor()
       assert.equal(await page.getByRole('link', { name: 'Позвонить' }).getAttribute('href'), 'tel:+70000000042')
-      assert.equal(await page.getByRole('button', { name: /Подтвердить/ }).count(), 0)
       await checkLayout(page, `${width} · website request detail`)
-      await page.getByRole('button', { name: 'Назад' }).click()
-      await queueItem.waitFor()
-      await page.getByRole('button', { name: 'Назад' }).click()
+      const confirmAction = page.getByRole('button', { name: 'Подтвердить после звонка' })
+      await confirmAction.click()
+      const confirmDialog = page.getByRole('dialog', { name: 'Подтвердить бронь?' })
+      await confirmDialog.waitFor()
+      assert.equal(confirmationPosts, 0)
+      await checkLayout(page, `${width} · website request confirmation`)
+      await confirmDialog.getByRole('button', { name: 'Отмена' }).click()
+      await confirmDialog.waitFor({ state: 'hidden' })
+      assert.equal(confirmationPosts, 0)
+
+      await confirmAction.click()
+      await confirmDialog.getByRole('button', { name: 'Да, подтвердить бронь' }).click()
+      if (width === 390) {
+        await confirmDialog.getByRole('alert').getByText(/Время заявки недоступно/).waitFor()
+        assert.equal(websiteConfirmed, false)
+        await confirmDialog.getByRole('button', { name: 'Повторить подтверждение' }).click()
+      }
+      await page.getByRole('status').filter({ hasText: 'Бронь подтверждена' }).waitFor()
+      await page.getByRole('heading', { name: 'Новых заявок нет' }).waitFor()
+      assert.equal(await queueItem.count(), 0)
+      assert.equal(confirmationPosts, width === 390 ? 2 : 1)
+      const calendarRefreshed = page.waitForRequest(req =>
+        new URL(req.url()).pathname === '/api/v1/venues/restaurant/calendar')
+      await page.getByRole('button', { name: 'Открыть календарь на дату брони' }).click()
+      await calendarRefreshed
+      await page.getByRole('button', { name: 'Открыть список' }).waitFor()
       await page.getByRole('button', { name: 'Назад' }).click()
       await page.getByRole('button', { name: /ПивБар/ }).click()
       await page.getByRole('button', { name: 'Заявки', exact: true }).click()

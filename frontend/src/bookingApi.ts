@@ -114,6 +114,9 @@ export function venueApi(id: string, request: BookingCall = call) {
     websiteRequest: (id: string, signal?: AbortSignal) => request<WebsiteRequestDetail>(
       base + '/website-requests/' + encodeURIComponent(id), 'GET', undefined, signal,
     ),
+    confirmWebsiteRequest: (id: string, signal?: AbortSignal) => request<Booking>(
+      base + '/website-requests/' + encodeURIComponent(id) + '/confirm', 'POST', undefined, signal,
+    ),
     settings: () => request<Settings>(base + '/settings'),
     saveSettings: (settings: Settings) => request<Settings>(base + '/settings', 'PATCH', settings),
     closures: (month: string, signal?: AbortSignal) => request<Closure[]>(base + '/closures?month=' + month, 'GET', undefined, signal),
