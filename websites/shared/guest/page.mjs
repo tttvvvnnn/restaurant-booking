@@ -77,11 +77,7 @@ export async function chooserAsset(id, name) {
   try {
     const cfg = validateConfig("chooser");
     if (!cfg.chooser || (id !== "bar" && id !== "italia")) return missing();
-    const snapshot = await published(cfg.root, id);
-    const original = name?.replace(/-(160|480|960)\.webp$/, ".webp");
-    if (original !== snapshot.hero + ".webp" && name !== snapshot.logo)
-      return missing();
-    return await mediaResponse(cfg.root, id, name);
+    return await mediaResponse(cfg.root, id, name, "chooser");
   } catch (error) {
     return unavailable(error);
   }

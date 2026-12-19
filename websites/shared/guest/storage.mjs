@@ -1,6 +1,5 @@
 import {
   copyFile,
-  lstat,
   mkdir,
   open,
   readFile,
@@ -12,108 +11,181 @@ import { constants } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { mediaNames, snapshotSchema, version } from "./schema.mjs";
+import {
+  digest,
+  prepareMedia,
+  publishedBytes,
+  registeredMedia,
+  types,
+} from "./media-store.mjs";
 
-const venuePath = (root, id) => {
+const journals = ["published.json", "previous.json"];
+const mediaPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,105}\.(webp|png|pdf)$/;
+const sha256 = /^[0-9a-f]{64}$/;
+function venuePath(root, id) {
   if (id !== "bar" && id !== "italia") throw Error("Unknown venue");
   return join(root, id);
-};
+}
 const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
-const validate = (raw, id) => {
+function validate(raw, id) {
   const snapshot = snapshotSchema.parse(raw);
   if (snapshot.id !== id) throw Error("Snapshot belongs to another venue");
   return snapshot;
-};
-async function state(dir, name) {
+}
+
+function checkHistory(active, entries, id) {
+  if (!version.safeParse(active).success || !Array.isArray(entries))
+    throw Error("Invalid publication history");
+  const history = entries.map(({ snapshot: raw, files }) => {
+    const snapshot = validate(raw, id);
+    const expected = mediaNames(snapshot);
+    if (
+      !files ||
+      Object.keys(files).length !== expected.size ||
+      [...expected].some(
+        (name) =>
+          !Object.hasOwn(files, name) ||
+          typeof files[name] !== "string" ||
+          !sha256.test(files[name]),
+      )
+    ) {
+      throw Error("Invalid media manifest for " + snapshot.version);
+    }
+    return { snapshot, files };
+  });
+  const versions = new Set(history.map((entry) => entry.snapshot.version));
+  if (!versions.has(active) || versions.size !== history.length)
+    throw Error("Missing active version or duplicate history");
+  registeredMedia(history);
+  return { active, history };
+}
+
+async function readJournal(dir, name, id) {
   try {
-    const data = await readJson(join(dir, name));
-    if (version.safeParse(data.active).success && Array.isArray(data.history))
-      return data;
+    const raw = await readJson(join(dir, name));
+    const { format, active, history, checksum } = raw;
+    if (
+      format !== 2 ||
+      digest(JSON.stringify({ format, active, history })) !== checksum
+    )
+      throw Error("Unverified publication journal");
+    return { data: checkHistory(active, history, id) };
   } catch (error) {
-    if (error.code !== "ENOENT")
-      console.error("Could not read published content state", name, error.name);
+    if (error.code === "ENOENT") return {};
+    console.error(
+      "Could not read published content state",
+      id,
+      name,
+      error.message,
+    );
+    return { invalid: true };
+  }
+}
+
+function combine(states) {
+  const valid = states.filter(({ data }) => data).map(({ data }) => data);
+  if (!valid.length) return null;
+  const entries = new Map();
+  for (const state of [...valid].reverse())
+    for (const entry of state.history) {
+      const key = entry.snapshot.version;
+      if (
+        entries.has(key) &&
+        JSON.stringify(entries.get(key)) !== JSON.stringify(entry)
+      ) {
+        throw Error("Conflicting published snapshot: " + key);
+      }
+      entries.set(key, entry);
+    }
+  const history = [...entries.values()];
+  registeredMedia(history);
+  return { active: valid[0].active, history };
+}
+
+async function firstUsable(dir, data) {
+  const candidates = [
+    data.history.find((entry) => entry.snapshot.version === data.active),
+    ...[...data.history]
+      .reverse()
+      .filter((entry) => entry.snapshot.version !== data.active),
+  ];
+  for (const entry of candidates) {
+    try {
+      // Verify sequentially to bound memory even for large galleries.
+      for (const [name, hash] of Object.entries(entry.files))
+        await publishedBytes(dir, name, hash);
+      return entry.snapshot;
+    } catch (error) {
+      console.error(
+        "Rejected published snapshot",
+        entry.snapshot.version,
+        error.message,
+      );
+    }
   }
   return null;
-}
-async function regularFile(path) {
-  const info = await lstat(path);
-  if (!info.isFile() || !info.size)
-    throw Error("Missing or unusable media: " + path);
-}
-async function verifyMedia(dir, snapshot) {
-  await Promise.all(
-    [...mediaNames(snapshot)].map((name) =>
-      regularFile(join(dir, "media", name)),
-    ),
-  );
-}
-function versionOrder(data) {
-  return [...data.history].sort(
-    (a, b) =>
-      Number(b?.version === data.active) - Number(a?.version === data.active),
-  );
 }
 
 export async function published(root, id) {
   const dir = venuePath(root, id);
-  for (const name of ["published.json", "previous.json"]) {
-    const data = await state(dir, name);
-    if (!data) continue;
-    for (const raw of versionOrder(data)) {
-      try {
-        const snapshot = validate(raw, id);
-        await verifyMedia(dir, snapshot);
-        return snapshot;
-      } catch {
-        console.error("Rejected published snapshot", id, name);
-      }
-    }
+  for (const name of journals) {
+    const { data } = await readJournal(dir, name, id);
+    const snapshot = data && (await firstUsable(dir, data));
+    if (snapshot) return snapshot;
   }
   throw Error("No usable published snapshot for " + id);
 }
 
-const mediaPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,105}\.(webp|png|pdf)$/;
-const contentTypes = {
-  webp: "image/webp",
-  png: "image/png",
-  pdf: "application/pdf",
-};
-export async function mediaResponse(root, id, name) {
+function chooserNames(snapshot) {
+  const names = [snapshot.logo, snapshot.hero + ".webp"];
+  if (Object.hasOwn(snapshot.imageWidths, snapshot.hero))
+    names.push(
+      ...[160, 480, 960].map((width) => snapshot.hero + "-" + width + ".webp"),
+    );
+  return names;
+}
+
+export async function mediaResponse(root, id, name, scope = "venue") {
   const match = mediaPattern.exec(name ?? "");
   if (!match) return new Response(null, { status: 404 });
   const dir = venuePath(root, id);
-  for (const filename of ["published.json", "previous.json"]) {
-    const data = await state(dir, filename);
-    if (!data) continue;
-    for (const raw of data.history) {
-      const parsed = snapshotSchema.safeParse(raw);
-      if (!parsed.success || parsed.data.id !== id) continue;
-      const media = mediaNames(parsed.data);
-      if (!media.has(name)) continue;
-      try {
-        const path = join(dir, "media", name);
-        await regularFile(path);
-        const info = await readFile(path);
-        return new Response(info, {
-          headers: {
-            "Content-Type": contentTypes[match[1]],
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "public, max-age=86400, immutable",
-          },
-        });
-      } catch {
-        break;
-      }
+  for (const journal of journals) {
+    const { data } = await readJournal(dir, journal, id);
+    const entry = data?.history.find(
+      ({ snapshot, files }) =>
+        Object.hasOwn(files, name) &&
+        (scope !== "chooser" || chooserNames(snapshot).includes(name)),
+    );
+    if (!entry) continue;
+    try {
+      const bytes = await publishedBytes(dir, name, entry.files[name]);
+      return new Response(bytes, {
+        headers: {
+          "Content-Type": types[match[1]],
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "public, max-age=86400, immutable",
+        },
+      });
+    } catch (error) {
+      console.error("Rejected published resource", id, name, error.message);
+      break;
     }
   }
   return new Response(null, { status: 404 });
 }
 
-async function replace(dir, name, data) {
+async function replace(dir, name, { active, history }) {
+  const payload = { format: 2, active, history };
   const temp = join(dir, "." + randomUUID());
   try {
     const file = await open(temp, "wx");
     try {
-      await file.writeFile(JSON.stringify(data));
+      await file.writeFile(
+        JSON.stringify({
+          ...payload,
+          checksum: digest(JSON.stringify(payload)),
+        }),
+      );
       await file.sync();
     } finally {
       await file.close();
@@ -124,42 +196,115 @@ async function replace(dir, name, data) {
   }
 }
 
-export async function publish(root, id, requested, operation = "publish") {
-  const dir = venuePath(root, id);
-  const target = version.parse(requested);
+async function underLock(dir, action) {
   const lock = join(dir, ".publishing");
   await mkdir(dir, { recursive: true });
   await mkdir(lock);
   try {
-    const current =
-      (await state(dir, "published.json")) ??
-      (await state(dir, "previous.json"));
+    return await action();
+  } finally {
+    await rmdir(lock);
+  }
+}
+
+export async function publish(root, id, requested, operation = "publish") {
+  const dir = venuePath(root, id);
+  const target = version.parse(requested);
+  return underLock(dir, async () => {
+    const states = await Promise.all(
+      journals.map((name) => readJournal(dir, name, id)),
+    );
+    const current = combine(states);
+    if (
+      (!current && states.some((state) => state.invalid)) ||
+      (current && !(await firstUsable(dir, current)))
+    ) {
+      throw Error(
+        "Publication blocked: no recoverable verified history for " +
+          id +
+          ". Restore the journal and objects from backup, or migrate a trusted legacy store.",
+      );
+    }
     const history = current?.history ?? [];
-    const existing = history.find((snapshot) => snapshot?.version === target);
+    const existing = history.find((entry) => entry.snapshot.version === target);
     if (operation === "rollback" && !existing)
       throw Error("This version was never published");
     const snapshot = validate(
       operation === "rollback"
-        ? existing
+        ? existing.snapshot
         : await readJson(join(dir, "versions", target + ".json")),
       id,
     );
     if (snapshot.version !== target)
       throw Error("Snapshot version does not match filename");
-    if (existing && JSON.stringify(existing) !== JSON.stringify(snapshot))
+    if (
+      existing &&
+      JSON.stringify(existing.snapshot) !== JSON.stringify(snapshot)
+    )
       throw Error("Published versions are immutable");
-    await verifyMedia(dir, snapshot);
+    const files =
+      operation === "rollback"
+        ? existing.files
+        : await prepareMedia(dir, snapshot, registeredMedia(history));
+    if (operation === "rollback")
+      for (const [name, hash] of Object.entries(files))
+        await publishedBytes(dir, name, hash);
     if (current) await replace(dir, "previous.json", current);
     await replace(dir, "published.json", {
       active: target,
       history: [
-        snapshot,
-        ...history.filter((item) => item?.version !== target),
+        ...history.filter((item) => item.snapshot.version !== target),
+        { snapshot, files },
       ],
     });
-  } finally {
-    await rmdir(lock);
-  }
+  });
+}
+
+export async function migrate(root, id) {
+  const dir = venuePath(root, id);
+  return underLock(dir, async () => {
+    const states = [];
+    for (const name of journals) {
+      let raw;
+      try {
+        raw = await readJson(join(dir, name));
+      } catch (error) {
+        if (error.code === "ENOENT") continue;
+        throw error;
+      }
+      if (raw.format === 2)
+        throw Error(
+          "This store already contains a sealed journal; use backup recovery",
+        );
+      const history = raw.history.map((snapshot) => validate(snapshot, id));
+      if (
+        !history.some((snapshot) => snapshot.version === raw.active) ||
+        new Set(history.map((snapshot) => snapshot.version)).size !==
+          history.length
+      )
+        throw Error("Invalid legacy journal: " + name);
+      states.push({ active: raw.active, history });
+    }
+    if (!states.length) throw Error("No legacy journal to migrate");
+    const versions = new Map();
+    for (const state of states)
+      for (const snapshot of state.history) {
+        const prior = versions.get(snapshot.version);
+        if (prior && JSON.stringify(prior) !== JSON.stringify(snapshot))
+          throw Error("Conflicting legacy version: " + snapshot.version);
+        versions.set(snapshot.version, snapshot);
+      }
+    const history = [];
+    for (const snapshot of versions.values()) {
+      history.push({
+        snapshot,
+        files: await prepareMedia(dir, snapshot, registeredMedia(history)),
+      });
+    }
+    const migrated = { active: states[0].active, history };
+    await replace(dir, "previous.json", migrated);
+    await replace(dir, "published.json", migrated);
+  });
 }
 
 export async function seed(root, id, seedDir) {
@@ -167,33 +312,23 @@ export async function seed(root, id, seedDir) {
   const snapshot = validate(await readJson(join(seedDir, id + ".json")), id);
   await mkdir(join(dir, "media"), { recursive: true });
   await mkdir(join(dir, "versions"), { recursive: true });
-  const copy = async (source, target, optional = false) => {
+  const copy = async (source, target) => {
     try {
       await copyFile(source, target, constants.COPYFILE_EXCL);
     } catch (error) {
-      if (error.code !== "EEXIST" && !(optional && error.code === "ENOENT"))
-        throw error;
+      if (error.code !== "EEXIST") throw error;
     }
   };
   for (const name of mediaNames(snapshot)) {
     await copy(join(seedDir, "media", name), join(dir, "media", name));
-    if (name.endsWith(".webp"))
-      for (const width of [160, 480, 960]) {
-        const variant = name.replace(".webp", "-" + width + ".webp");
-        await copy(
-          join(seedDir, "media", variant),
-          join(dir, "media", variant),
-          true,
-        );
-      }
   }
   await copy(
     join(seedDir, id + ".json"),
     join(dir, "versions", snapshot.version + ".json"),
   );
-  if (
-    !(await state(dir, "published.json")) &&
-    !(await state(dir, "previous.json"))
-  )
+  const states = await Promise.all(
+    journals.map((name) => readJournal(dir, name, id)),
+  );
+  if (!states.some((state) => state.data))
     await publish(root, id, snapshot.version);
 }

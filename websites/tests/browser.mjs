@@ -1,3 +1,4 @@
+import { copyFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
@@ -163,6 +164,62 @@ try {
     }
     console.log(site + " browser checks passed");
   }
+  // Fetch HTML before publication, then request the media from those exact URLs.
+  const chooser = base(4403);
+  const html = await (await fetch(chooser)).text();
+  const old = JSON.parse(await readFile(resolve("seed/bar.json"), "utf8"));
+  const candidates = [
+    old.logo,
+    old.hero + ".webp",
+    ...[160, 480, 960].map((width) => old.hero + "-" + width + ".webp"),
+  ];
+  const replacement = [
+    "replacement-logo." + old.logo.split(".").at(-1),
+    "replacement-hero.webp",
+    ...[160, 480, 960].map((width) => "replacement-hero-" + width + ".webp"),
+  ];
+  for (const [index, name] of candidates.entries()) {
+    assert(html.includes("/assets/bar/" + name));
+    await copyFile(
+      join(root, "bar", "media", name),
+      join(root, "bar", "media", replacement[index]),
+    );
+  }
+  const newSnapshot = {
+    ...old,
+    version: "v3",
+    logo: replacement[0],
+    hero: "replacement-hero",
+    imageWidths: {
+      ...old.imageWidths,
+      "replacement-hero": old.imageWidths[old.hero],
+    },
+  };
+  await writeFile(
+    join(root, "bar", "versions", "v3.json"),
+    JSON.stringify(newSnapshot),
+  );
+  assert.equal(
+    (await fetch(chooser + "/assets/bar/" + replacement[0])).status,
+    404,
+  );
+  await publish(root, "bar", "v3");
+  const refreshed = await (await fetch(chooser)).text();
+  for (const name of replacement)
+    assert(refreshed.includes("/assets/bar/" + name));
+  for (const name of [...candidates, ...replacement])
+    assert.equal((await fetch(chooser + "/assets/bar/" + name)).status, 200);
+  assert.equal((await fetch(chooser + "/assets/bar/bar.pdf")).status, 404);
+  assert.equal((await fetch(chooser + "/assets/bar/burger.webp")).status, 404);
+  assert.equal(
+    (await fetch(chooser + "/assets/italia/" + replacement[0])).status,
+    404,
+  );
+  await publish(root, "bar", "v1", "rollback");
+  assert.equal(
+    (await fetch(chooser + "/assets/bar/" + replacement[1])).status,
+    200,
+  );
   assert.deepEqual(failures, []);
 } finally {
   for (const server of servers) server.kill();
