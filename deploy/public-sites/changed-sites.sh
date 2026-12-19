@@ -5,7 +5,7 @@ before="$1"
 after="$2"
 all='["beer-bar","restaurant","chooser"]'
 if ! git cat-file -e "$before^{commit}" 2>/dev/null; then printf '%s\n' "$all"; exit; fi
-changes="$(git diff --name-only "$before" "$after")"
+changes="$(git diff --no-renames --name-only "$before" "$after")"
 declare -A sites=()
 while IFS= read -r path; do
   case "$path" in

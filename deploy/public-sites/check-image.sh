@@ -4,7 +4,13 @@ site="$1"
 image="$2"
 root="$(mktemp -d)"
 name="public-image-smoke-$site"
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf -- "$root"' EXIT
+cleanup() {
+  local status=$?
+  if (( status != 0 )); then docker logs --tail 50 "$name" >&2 || true; fi
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  rm -rf -- "$root"
+}
+trap cleanup EXIT
 case "$site" in
   beer-bar) venue=bar; other=italia.pdf ;;
   restaurant) venue=italia; other=bar.pdf ;;
@@ -25,7 +31,7 @@ docker run -d --name "$name" --user "$uid" --read-only --tmpfs /tmp:size=32m \
   -e PUBLIC_STAGING=true -e SITE_REVISION="$GITHUB_SHA" -v "$root:/content:ro" \
   -p 127.0.0.1::4321 "$image"
 address="http://$(docker port "$name" 4321/tcp)"
-curl --retry 8 --retry-connrefused --retry-delay 1 -fsS "$address/" -D "$root/headers" -o "$root/html"
+curl --retry 8 --retry-all-errors --retry-delay 1 --max-time 8 -fsS "$address/" -D "$root/headers" -o "$root/html"
 tr -d '\r' < "$root/headers" | grep -iqx 'X-Robots-Tag: noindex, nofollow'
 tr -d '\r' < "$root/headers" | grep -iqx "X-Site-Revision: $GITHUB_SHA"
 grep -q '<meta name="robots" content="noindex, nofollow"' "$root/html"
@@ -40,4 +46,4 @@ if [[ -n "$venue" ]]; then
 fi
 docker restart "$name" >/dev/null
 address="http://$(docker port "$name" 4321/tcp)"
-curl --retry 8 --retry-connrefused --retry-delay 1 -fsS "$address/" -o /dev/null
+curl --retry 8 --retry-all-errors --retry-delay 1 --max-time 8 -fsS "$address/" -o /dev/null
