@@ -1,0 +1,8 @@
+---
+import Page from "../../../shared/guest/VenuePage.astro";
+import { venuePage } from "../../../shared/guest/page.mjs";
+const result = await venuePage("bar", Astro.params.path);
+if (result instanceof Response) return result;
+---
+
+<Page {...result} />

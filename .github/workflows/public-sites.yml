@@ -1,0 +1,70 @@
+name: Public sites
+
+on:
+  pull_request:
+    paths: ['websites/**', '.github/workflows/public-sites.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: websites
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [beer-bar, restaurant, chooser]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: websites/.node-version
+          cache: npm
+          cache-dependency-path: websites/package-lock.json
+      - run: npm ci
+      - run: npm run check -- ${{ matrix.site }}
+      - run: npm run build -- ${{ matrix.site }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-${{ matrix.site }}
+          path: websites/${{ matrix.site }}/dist
+          if-no-files-found: error
+  integration:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: websites/.node-version
+          cache: npm
+          cache-dependency-path: websites/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-beer-bar
+          path: websites/beer-bar/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-restaurant
+          path: websites/restaurant/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-chooser
+          path: websites/chooser/dist
+      - run: npx playwright install --with-deps chromium
+      - run: npm run browser
+        env:
+          SCREENSHOT_DIR: screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-site-screenshots
+          path: websites/screenshots
+          if-no-files-found: ignore
