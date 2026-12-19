@@ -1,0 +1,7 @@
+[Unit]
+Description=Public staging site health (%i)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/rest-bot-staging/public-sites/release.sh status %i
+TimeoutStartSec=75

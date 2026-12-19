@@ -2,7 +2,10 @@ name: Public sites
 
 on:
   pull_request:
-    paths: ['websites/**', '.github/workflows/public-sites.yml']
+    paths: ['websites/**', 'deploy/public-sites/**', '.github/workflows/public-sites.yml']
+  push:
+    branches: [main]
+    paths: ['websites/**', 'deploy/public-sites/**', '.github/workflows/public-sites.yml']
   workflow_dispatch:
 
 permissions:
@@ -46,6 +49,7 @@ jobs:
           cache-dependency-path: websites/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: bash ../deploy/public-sites/test-release.sh
       - uses: actions/download-artifact@v4
         with:
           name: site-beer-bar
@@ -68,3 +72,149 @@ jobs:
           name: public-site-screenshots
           path: websites/screenshots
           if-no-files-found: ignore
+
+  selection:
+    runs-on: ubuntu-24.04
+    outputs:
+      sites: ${{ steps.selection.outputs.sites }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: selection
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo "sites=$(bash ../deploy/public-sites/changed-sites.sh "$BEFORE" "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+          else
+            echo 'sites=["beer-bar","restaurant","chooser"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  images:
+    needs: [integration, selection]
+    if: needs.selection.outputs.sites != '[]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        site: ${{ fromJSON(needs.selection.outputs.sites) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: websites/.node-version
+          cache: npm
+          cache-dependency-path: websites/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-${{ matrix.site }}
+          path: websites/${{ matrix.site }}/dist
+      - if: matrix.site == 'chooser'
+        run: npm ci
+      - name: Build and verify the site image
+        env:
+          SITE: ${{ matrix.site }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/public-$SITE:$GITHUB_SHA"
+          docker build --file Dockerfile.staging --build-arg "SITE=$SITE" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          bash ../deploy/public-sites/check-image.sh "$SITE" "$image"
+      - name: Publish the tested image by digest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          SITE: ${{ matrix.site }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}/public-$SITE"
+          image="$prefix:$GITHUB_SHA"
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          digest="$(docker image inspect --format '{{json .RepoDigests}}' "$image" |
+            jq -er --arg prefix "$prefix@sha256:" '.[] | select(startswith($prefix))')"
+          mkdir -p "$RUNNER_TEMP/public"
+          jq -n --arg site "$SITE" --arg revision "$GITHUB_SHA" --arg image "$digest" \
+            --argjson run "$GITHUB_RUN_NUMBER" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{site:$site,revision:$revision,image:$image,run:$run,attempt:$attempt}' > "$RUNNER_TEMP/public/$SITE.json"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: public-release-${{ matrix.site }}
+          path: ${{ runner.temp }}/public/${{ matrix.site }}.json
+          if-no-files-found: error
+
+  staging:
+    needs: [selection, images]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.STAGING_ENABLED == 'true' && vars.STAGING_PUBLIC_ENABLED == 'true'
+    environment: staging
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: public-release-*
+          path: ${{ runner.temp }}/public
+          merge-multiple: true
+      - name: Wait for booking CI on the same main commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for i in {1..90}; do
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&head_sha=$GITHUB_SHA" \
+              --jq '.workflow_runs | map(select(.head_branch=="main")) | first | .id // empty')"
+            if [[ -n "$run" ]]; then
+              result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+                --jq '.jobs[] | select(.name=="verify") | .conclusion // empty')"
+              case "$result" in success) exit 0;; "") ;; *) echo "Booking CI verify: $result"; exit 1;; esac
+            fi
+            sleep 10
+          done
+          echo "No successful booking CI for $GITHUB_SHA" >&2
+          exit 1
+      - name: Update the selected public sites on staging
+        env:
+          SSH_HOST: ${{ secrets.STAGING_HOST }}
+          SSH_USER: ${{ secrets.STAGING_USER }}
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          SSH_HOST_KEY: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SITES: ${{ needs.selection.outputs.sites }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/rest-public
+          printf '%s\n' "$SSH_HOST_KEY" > ~/.ssh/known_hosts
+          options=(-i ~/.ssh/rest-public -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          target="$SSH_USER@$SSH_HOST"
+          ssh "${options[@]}" "$target" 'test -f "$HOME/rest-bot-staging/public-sites/routes.env" && mkdir -p "$HOME/rest-bot-staging/public-sites/incoming"'
+          deploy() {
+            local site="$1" manifest="$RUNNER_TEMP/public/$1.json" image remote
+            image="$(jq -er --arg site "$site" --arg revision "$GITHUB_SHA" --argjson run "$GITHUB_RUN_NUMBER" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+              'select(.site==$site and .revision==$revision and .run==$run and .attempt==$attempt) | .image' "$manifest")" || return 1
+            [[ "$image" == "ghcr.io/${GITHUB_REPOSITORY,,}/public-$site"@sha256:* && "${image##*@sha256:}" =~ ^[0-9a-f]{64}$ ]] || return 1
+            remote="rest-bot-staging/public-sites/incoming/$site-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.sh"
+            scp "${options[@]}" ../deploy/public-sites/release.sh "$target:$remote" || return 1
+            printf '%s\n' "$GHCR_TOKEN" | ssh "${options[@]}" "$target" \
+              "bash '$remote' deploy '$site' '$image' '$GITHUB_SHA' '$GITHUB_RUN_NUMBER' '$GITHUB_RUN_ATTEMPT' '$GITHUB_ACTOR'"
+          }
+          # Seed and start the two venues before starting the chooser on a new VPS.
+          status=0
+          for site in beer-bar restaurant chooser; do
+            if jq -e --arg site "$site" 'index($site)!=null' <<< "$SITES" >/dev/null; then
+              if [[ "$site" == chooser && "$status" != 0 ]]; then exit "$status"; fi
+              if ! (set -e; deploy "$site"); then status=1; fi
+            fi
+          done
+          exit "$status"

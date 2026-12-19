@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+site="$1"
+image="$2"
+root="$(mktemp -d)"
+name="public-image-smoke-$site"
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf -- "$root"' EXIT
+case "$site" in
+  beer-bar) venue=bar; other=italia.pdf ;;
+  restaurant) venue=italia; other=bar.pdf ;;
+  chooser) venue= ;;
+  *) exit 2 ;;
+esac
+uid="$(id -u):$(id -g)"
+if [[ -n "$venue" ]]; then
+  docker run --rm --network none --user "$uid" -v "$root:/content" "$image" node tools/content.mjs seed "$venue"
+  mkdir "$root/restored"
+  tar -cf "$root/backup.tar" -C "$root" "$venue"
+  tar -xf "$root/backup.tar" -C "$root/restored"
+  docker run --rm --network none --user "$uid" --read-only -v "$root/restored:/content:ro" "$image" node tools/content.mjs verify "$venue"
+else
+  CONTENT_DIR="$root" npm run content -- seed
+fi
+docker run -d --name "$name" --user "$uid" --read-only --tmpfs /tmp:size=32m \
+  -e PUBLIC_STAGING=true -e SITE_REVISION="$GITHUB_SHA" -v "$root:/content:ro" \
+  -p 127.0.0.1::4321 "$image"
+address="http://$(docker port "$name" 4321/tcp)"
+curl --retry 8 --retry-connrefused --retry-delay 1 -fsS "$address/" -D "$root/headers" -o "$root/html"
+tr -d '\r' < "$root/headers" | grep -iqx 'X-Robots-Tag: noindex, nofollow'
+tr -d '\r' < "$root/headers" | grep -iqx "X-Site-Revision: $GITHUB_SHA"
+grep -q '<meta name="robots" content="noindex, nofollow"' "$root/html"
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$address/api/staff")" == 404 ]]
+if [[ -n "$venue" ]]; then
+  curl -fsS "$address/menu" -o "$root/menu"
+  curl -fsS "$address/drinks" -o /dev/null
+  pdf="$(grep -oE '/assets/[a-z]+\.pdf' "$root/menu" | head -n 1)"
+  curl -fsS "$address$pdf" -o "$root/menu.pdf"
+  head -c 5 "$root/menu.pdf" | grep -q '^%PDF-'
+  [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$address/assets/$other")" == 404 ]]
+fi
+docker restart "$name" >/dev/null
+address="http://$(docker port "$name" 4321/tcp)"
+curl --retry 8 --retry-connrefused --retry-delay 1 -fsS "$address/" -o /dev/null
