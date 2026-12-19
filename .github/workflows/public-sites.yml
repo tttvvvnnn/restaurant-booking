@@ -37,6 +37,7 @@ jobs:
           name: site-${{ matrix.site }}
           path: websites/${{ matrix.site }}/dist
           if-no-files-found: error
+          overwrite: true
   integration:
     needs: build
     runs-on: ubuntu-24.04
@@ -72,6 +73,7 @@ jobs:
           name: public-site-screenshots
           path: websites/screenshots
           if-no-files-found: ignore
+          overwrite: true
 
   selection:
     runs-on: ubuntu-24.04
@@ -148,6 +150,7 @@ jobs:
           name: public-release-${{ matrix.site }}
           path: ${{ runner.temp }}/public/${{ matrix.site }}.json
           if-no-files-found: error
+          overwrite: true
 
   staging:
     needs: [selection, images]
