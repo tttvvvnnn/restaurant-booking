@@ -1,0 +1,297 @@
+{
+  "name": "Пицца Паста Гриль",
+  "kind": "Итальянский ресторан",
+  "card": "Винная карта",
+  "logo": "40.webp",
+  "intro": "Пицца к общему столу, классическая паста и овощи на гриле.",
+  "featurePhoto": "rustic",
+  "story": "Обед по-итальянски",
+  "text": "Начните с салата с рукколой и креветками. В центр стола поставьте пиццу на всех, а для себя выберите пасту или ризотто.",
+  "feature": "Пицца по-деревенски",
+  "detail": "Картофель, бекон и красный лук под слоем сыра. В меню можно выбрать дополнительные ингредиенты — от шампиньонов до острого перца.",
+  "menu": [
+    {
+      "id": "menu-1",
+      "name": "Паста",
+      "items": [
+        {
+          "id": "menu-1-1",
+          "title": "Спагетти Карбонара",
+          "description": "Классический рецепт",
+          "size": "320 г",
+          "price": "790",
+          "photo": "pasta"
+        }
+      ]
+    },
+    {
+      "id": "menu-2",
+      "name": "Ризотто",
+      "items": [
+        {
+          "id": "menu-2-1",
+          "title": "Ризотто с морепродуктами",
+          "description": "",
+          "size": "220 г",
+          "price": "1100",
+          "photo": "risotto"
+        },
+        {
+          "id": "menu-2-2",
+          "title": "Ризотто с грибами и тар-таром из говядины",
+          "description": "",
+          "size": "260 г",
+          "price": "1390"
+        }
+      ]
+    },
+    {
+      "id": "menu-3",
+      "name": "Пицца",
+      "items": [
+        {
+          "id": "menu-3-1",
+          "title": "Деревенская",
+          "description": "Картофель, сыр, бекон и красный лук",
+          "size": "—",
+          "price": "—",
+          "photo": "rustic"
+        }
+      ]
+    },
+    {
+      "id": "menu-4",
+      "name": "Салаты",
+      "items": [
+        {
+          "id": "menu-4-1",
+          "title": "Салат с говяжьим ростбифом",
+          "description": "Руккола, черри, пикантная заправка из хрена",
+          "size": "140 г",
+          "price": "890"
+        },
+        {
+          "id": "menu-4-2",
+          "title": "Руккола с креветками и пармезаном",
+          "description": "",
+          "size": "150 г",
+          "price": "840",
+          "photo": "salad"
+        },
+        {
+          "id": "menu-4-3",
+          "title": "Зелёный салат с авокадо",
+          "description": "",
+          "size": "120 г",
+          "price": "840"
+        }
+      ]
+    },
+    {
+      "id": "menu-5",
+      "name": "Гарниры",
+      "items": [
+        {
+          "id": "menu-5-1",
+          "title": "Картофельное пюре",
+          "description": "",
+          "size": "150 г",
+          "price": "340"
+        },
+        {
+          "id": "menu-5-2",
+          "title": "Брокколи на пару или гриле",
+          "description": "",
+          "size": "120 г",
+          "price": "340"
+        }
+      ]
+    }
+  ],
+  "drinks": [
+    {
+      "id": "drinks-1",
+      "name": "Белые",
+      "items": [
+        {
+          "id": "drinks-1-1",
+          "title": "Пино гриджо",
+          "description": "Сухое · груша и цитрусовые.",
+          "size": [
+            "150 мл",
+            "750 мл"
+          ],
+          "price": [
+            490,
+            2300
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drinks-2",
+      "name": "Красные",
+      "items": [
+        {
+          "id": "drinks-2-1",
+          "title": "Монтепульчано",
+          "description": "Сухое · спелая вишня и пряности.",
+          "size": [
+            "150 мл",
+            "750 мл"
+          ],
+          "price": [
+            540,
+            2500
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drinks-3",
+      "name": "Розовые",
+      "items": [
+        {
+          "id": "drinks-3-1",
+          "title": "Розато",
+          "description": "Сухое · земляника и красная смородина.",
+          "size": [
+            "150 мл",
+            "750 мл"
+          ],
+          "price": [
+            510,
+            2400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drinks-4",
+      "name": "Игристые",
+      "items": [
+        {
+          "id": "drinks-4-1",
+          "title": "Просекко",
+          "description": "Брют · зелёное яблоко и белые цветы.",
+          "size": [
+            "150 мл",
+            "750 мл"
+          ],
+          "price": [
+            590,
+            2800
+          ]
+        }
+      ]
+    }
+  ],
+  "pdf": "italia.pdf",
+  "booking": {
+    "enabled": true,
+    "weekday": 13,
+    "weekend": 13,
+    "end": 24,
+    "minutes": [
+      0,
+      30
+    ]
+  },
+  "contacts": {
+    "hours": []
+  },
+  "id": "italia",
+  "order": [
+    "about",
+    "feature",
+    "kitchen",
+    "promos",
+    "events",
+    "gallery",
+    "reserve",
+    "contacts"
+  ],
+  "news": {
+    "promos": [
+      {
+        "title": "На двоих",
+        "date": "11–29 января · по будням",
+        "summary": "Два блюда и закуска в одном предложении.",
+        "detail": "Выбор блюд и условия участия уточняются.",
+        "photo": "salad",
+        "id": "promos-1"
+      }
+    ],
+    "events": [
+      {
+        "title": "Вечер на кухне",
+        "date": "23 января · 18:00",
+        "summary": "Знакомство с блюдами из меню.",
+        "detail": "В программе — рассказ о продуктах и дегустация. Условия участия уточняются.",
+        "photo": "risotto",
+        "id": "events-1"
+      }
+    ]
+  },
+  "hero": "ragu",
+  "heroAlt": "Паста с рагу",
+  "aboutPhoto": "pizza",
+  "aboutAlt": "Пицца на столе",
+  "city": "Королёв",
+  "schemaVersion": 1,
+  "version": "v1",
+  "modules": {
+    "menu": true,
+    "drinks": true,
+    "booking": true,
+    "about": true,
+    "feature": true,
+    "kitchen": true,
+    "promos": true,
+    "events": true,
+    "gallery": true,
+    "reserve": true,
+    "contacts": true
+  },
+  "gallery": [
+    {
+      "id": "photo-1",
+      "photo": "ragu",
+      "alt": "Паста с рагу"
+    },
+    {
+      "id": "photo-2",
+      "photo": "pizza",
+      "alt": "Пицца на столе"
+    },
+    {
+      "id": "photo-3",
+      "photo": "dinner",
+      "alt": "Пицца с базиликом"
+    },
+    {
+      "id": "photo-4",
+      "photo": "pasta",
+      "alt": "Карбонара"
+    },
+    {
+      "id": "photo-5",
+      "photo": "risotto",
+      "alt": "Ризотто с морепродуктами"
+    },
+    {
+      "id": "photo-6",
+      "photo": "salad",
+      "alt": "Руккола с креветками и пармезаном"
+    }
+  ],
+  "imageWidths": {
+    "dinner": 1536,
+    "pasta": 1536,
+    "pizza": 1536,
+    "ragu": 1122,
+    "risotto": 1536,
+    "rustic": 1610,
+    "salad": 1536
+  }
+}

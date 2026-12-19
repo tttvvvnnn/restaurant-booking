@@ -1,0 +1,35 @@
+{
+  "name": "restaurant-guest",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/site.mjs build",
+    "check": "node tools/site.mjs check",
+    "dev": "node tools/site.mjs dev",
+    "start": "node tools/site.mjs start",
+    "test": "node --test tests/storage.test.mjs",
+    "browser": "node tests/browser.mjs",
+    "content": "node tools/content.mjs"
+  },
+  "dependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@astrojs/node": "^11.2.1",
+    "@astrojs/react": "^7.1.10",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "astro": "^7.5.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "0.35.6",
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "playwright": "1.56.1",
+    "prettier": "^3.10.3",
+    "prettier-plugin-astro": "^1.1.2"
+  },
+  "engines": {
+    "node": "24.18.0"
+  }
+}

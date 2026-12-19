@@ -1,0 +1,39 @@
+---
+import Venue from "./Venue.astro";
+import type { Venue as VenueData } from "./data";
+interface Props {
+  venue: VenueData;
+  page: string;
+  chooser?: string;
+}
+const { venue, page, chooser } = Astro.props;
+const title =
+  page === "home"
+    ? venue.name
+    : venue.name + " · " + (page === "menu" ? "Меню кухни" : venue.card);
+---
+
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link
+      rel="preload"
+      as="font"
+      href="/assets/f0.font"
+      type="font/ttf"
+      crossorigin="anonymous"
+    />
+    <link rel="icon" href={venue ? "/assets/" + venue.logo : "data:,"} />
+    <title>{title}</title>
+    <link rel="stylesheet" href="/assets/fonts.css" />
+    <link rel="stylesheet" href="/site.css" />
+    <link rel="stylesheet" href="/layout.css" />
+  </head>
+  <body
+    class:list={[venue?.id || "portal", { landing: venue && page === "home" }]}
+  >
+    <Venue v={venue} page={page} base="/" chooser={chooser} />
+  </body>
+</html>

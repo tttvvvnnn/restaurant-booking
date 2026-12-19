@@ -1,0 +1,57 @@
+export type Entry = [
+  string,
+  string,
+  string | string[],
+  string | number[],
+  (string | undefined)?,
+  string?,
+];
+export type Category = Record<string, { name: string; items: Entry[] }>;
+export type VenueId = "bar" | "italia";
+export type Venue = {
+  id: VenueId;
+  imageWidths: Record<string, number>;
+  modules: Record<string, boolean>;
+  name: string;
+  hero: string;
+  heroAlt: string;
+  aboutPhoto?: string;
+  aboutAlt?: string;
+  city?: string;
+  kind: string;
+  card: string;
+  logo: string;
+  intro: string;
+  story: string;
+  text: string;
+  feature: string;
+  featurePhoto?: string;
+  detail: string;
+  photos: string[];
+  captions: string[];
+  menu: Category;
+  drinks: Category;
+  pdf?: string;
+  drinksPdf?: string;
+  order: string[];
+  news: Record<
+    string,
+    {
+      title: string;
+      date: string;
+      summary: string;
+      detail: string;
+      photo?: string;
+    }[]
+  >;
+  contacts: { address?: string; phone?: string; hours: string[]; vk?: string };
+  booking: {
+    enabled: boolean;
+    weekday: number;
+    weekend: number;
+    end: number;
+    minutes: number[];
+  };
+};
+export const photo = (file: string) =>
+  "/assets/" + encodeURIComponent(file) + ".webp";

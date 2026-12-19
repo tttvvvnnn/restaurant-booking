@@ -1,0 +1,375 @@
+---
+import { photo, type Venue } from "./data";
+import { sources } from "./media";
+import labels from "./labels.json";
+import Catalog from "./Catalog";
+interface Props {
+  v: Venue;
+  page: string;
+  base: string;
+  chooser?: string;
+}
+const { v, page, base } = Astro.props;
+const sectionLabels: Record<string, string> = labels;
+const home = page === "home";
+const drinks = page === "drinks";
+const pdf = drinks ? v.drinksPdf : v.pdf;
+const hasItems = (items: Venue["menu"]) =>
+  Object.values(items).some((group) => group.items.length);
+const order = v.order.filter(
+  (k) =>
+    v.modules[k] !== false &&
+    (k === "contacts"
+      ? !!(
+          v.contacts.address ||
+          v.contacts.phone ||
+          v.contacts.hours.length ||
+          v.contacts.vk
+        )
+      : k === "about"
+        ? !!(v.story || v.text)
+        : k === "feature"
+          ? !!(v.feature || v.detail)
+          : k === "reserve"
+            ? v.modules.booking !== false
+            : k === "kitchen"
+              ? (v.modules.menu !== false && hasItems(v.menu)) ||
+                (v.modules.drinks !== false && hasItems(v.drinks))
+              : k === "gallery"
+                ? v.photos.length > 0
+                : !["events", "promos"].includes(k) || v.news[k]?.length),
+);
+const links = [
+  ["menu", "Меню кухни"],
+  ["drinks", v.card],
+].filter(
+  ([key]) =>
+    v.modules[key] !== false && hasItems(key === "menu" ? v.menu : v.drinks),
+);
+const c = v.contacts;
+const last = v.photos.length - 1;
+const { chooser } = Astro.props;
+---
+
+<header>
+  <a href={base} aria-label={v.name + ", главная"}>
+    <img class="logo" src={"/assets/" + v.logo} alt={v.name} />
+  </a>
+  <nav>
+    {links.map(([key, label]) => (
+      <a href={base + key} aria-current={page === key ? "page" : undefined}>
+        {label}
+      </a>
+    ))}
+    {(["gallery", "about", "contacts"] as const)
+      .filter((k) => order.includes(k))
+      .map((k) => (
+        <a href={base + "#" + k}>{sectionLabels[k]}</a>
+      ))}
+  </nav>
+  {v.modules.booking !== false && (
+    <button class="primary" data-act="book">
+      Забронировать
+    </button>
+  )}
+  <button class="burger" data-act="nav" aria-label="Открыть навигацию">
+    <span></span>
+    <span></span>
+  </button>
+</header>
+{home ? (
+  <main>
+    <div class="opening">
+      <div class="lead">
+        <small>
+          {v.kind}
+          {v.city && " · " + v.city}
+        </small>
+        <h1>{v.name}</h1>
+        <p>{v.intro}</p>
+      </div>
+      <div class="window">
+        {v.hero && (
+          <img
+            class={"shot-" + v.hero}
+            fetchpriority="high"
+            srcset={sources(v.hero, v.imageWidths)}
+            sizes="(max-width: 700px) 100vw, 55vw"
+            src={photo(v.hero)}
+            alt={v.heroAlt}
+          />
+        )}
+      </div>
+      <div class="routes">
+        {links.map(([key, label]) => (
+          <a href={base + key}>{label}</a>
+        ))}
+      </div>
+    </div>
+    {order.map((k) => (
+      <section id={k}>
+        {k === "about" && (
+          <>
+            <div>
+              <h2>{v.story}</h2>
+              <p>{v.text}</p>
+            </div>
+            {v.aboutPhoto && (
+              <div class="window">
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  srcset={sources(v.aboutPhoto, v.imageWidths)}
+                  sizes="(max-width: 700px) 100vw, 50vw"
+                  src={photo(v.aboutPhoto)}
+                  alt={v.aboutAlt}
+                />
+              </div>
+            )}
+          </>
+        )}
+        {k === "feature" && (
+          <>
+            <div>
+              <h2>{v.feature}</h2>
+              <p>{v.detail}</p>
+            </div>
+            {v.featurePhoto && (
+              <img
+                loading="lazy"
+                decoding="async"
+                srcset={sources(v.featurePhoto, v.imageWidths)}
+                sizes="(max-width: 700px) 100vw, 50vw"
+                src={photo(v.featurePhoto)}
+                alt={v.feature}
+              />
+            )}
+          </>
+        )}
+        {k === "kitchen" &&
+          links.map(([key, label]) => <a href={base + key}>{label}</a>)}
+        {v.news[k] && (
+          <>
+            <h2>{sectionLabels[k]}</h2>
+            <div>
+              {v.news[k].map((story, i) => (
+                <>
+                  <button class="story" data-act={k + i}>
+                    {story.photo && (
+                      <img
+                        loading="lazy"
+                        decoding="async"
+                        srcset={sources(story.photo, v.imageWidths)}
+                        sizes="(max-width: 700px) 100vw, 50vw"
+                        src={photo(story.photo)}
+                        alt=""
+                      />
+                    )}
+                    <span>
+                      <small>Демо · {story.date}</small>
+                      <strong>{story.title} ↗</strong>
+                      {story.summary}
+                    </span>
+                  </button>
+                  <template id={k + i} data-title={story.title}>
+                    <small>Демо · {story.date}</small>
+                    <p>
+                      {story.summary} {story.detail}
+                    </p>
+                    {story.photo && (
+                      <img
+                        loading="lazy"
+                        decoding="async"
+                        srcset={sources(story.photo, v.imageWidths)}
+                        sizes="(max-width: 700px) 100vw, 50vw"
+                        src={photo(story.photo)}
+                        alt=""
+                      />
+                    )}
+                  </template>
+                </>
+              ))}
+            </div>
+          </>
+        )}
+        {k === "gallery" && (
+          <>
+            <div class="albumHead">
+              <h2>Галерея</h2>
+              {last > 0 && (
+                <div>
+                  <button data-shift="-1" aria-label="Предыдущий кадр">
+                    ←
+                  </button>
+                  <button data-shift="1" aria-label="Следующий кадр">
+                    →
+                  </button>
+                </div>
+              )}
+            </div>
+            <div class="album" data-current={last}>
+              <button data-act={"photo:" + last}>
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  srcset={sources(v.photos[last], v.imageWidths)}
+                  sizes="(max-width: 700px) 100vw, 90vw"
+                  src={photo(v.photos[last])}
+                  alt={v.captions[last] || "Фото " + (last + 1)}
+                />
+              </button>
+            </div>
+          </>
+        )}
+        {k === "reserve" && (
+          <>
+            <h2>Забронировать столик</h2>
+            <p>Оставьте заявку. Мы свяжемся с вами для подтверждения.</p>
+            <button class="primary" data-act="book">
+              Забронировать
+            </button>
+          </>
+        )}
+        {k === "contacts" && (
+          <>
+            <div>
+              <h2>Контакты</h2>
+              <p>
+                {c.address || "Адрес уточняется"}
+                <br />
+                {c.phone && (
+                  <a href={"tel:" + c.phone.replace(/[^+0-9]/g, "")}>
+                    {c.phone}
+                  </a>
+                )}
+              </p>
+              <p>
+                {c.hours.length
+                  ? c.hours.map((line) => (
+                      <>
+                        {line}
+                        <br />
+                      </>
+                    ))
+                  : "Телефон и часы работы уточняются."}
+              </p>
+              {c.address && (
+                <a
+                  href={
+                    "https://yandex.ru/maps/?rtext=~" +
+                    encodeURIComponent(c.address)
+                  }
+                >
+                  Построить маршрут ↗
+                </a>
+              )}
+              {c.vk && c.vk.startsWith("https://") && (
+                <>
+                  {" "}
+                  · <a href={c.vk}>ВКонтакте</a>
+                </>
+              )}
+            </div>
+            <div class="map">
+              <small>Демо · схема</small>
+              <span>{v.name}</span>
+              {c.address || "Адрес уточняется"}
+            </div>
+          </>
+        )}
+      </section>
+    ))}
+  </main>
+) : (
+  <main class="catalog">
+    <div class="title">
+      <div>
+        <small>{v.name}</small>
+        <h1>{drinks ? v.card : "Меню кухни"}</h1>
+        <div class="switch">
+          {links.map(([key, label]) => (
+            <a
+              href={base + key}
+              aria-current={page === key ? "page" : undefined}
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+      </div>
+      {pdf && (
+        <a class="pdf" href={"/assets/" + pdf} download>
+          Скачать PDF ↓
+        </a>
+      )}
+    </div>
+    <p class="note">
+      {drinks
+        ? "Демо · Названия, объёмы и цены приведены для примера."
+        : "Выдержки из опубликованного меню. Цены требуют сверки."}
+    </p>
+    <Catalog
+      client:load
+      groups={drinks ? v.drinks : v.menu}
+      widths={v.imageWidths}
+      drinks={drinks}
+    />
+    {v.modules.booking !== false && (
+      <section id="reserve">
+        <h2>За столом</h2>
+        <button class="primary" data-act="book">
+          Забронировать
+        </button>
+      </section>
+    )}
+  </main>
+)}
+<footer>
+  <a href={base}>{v.name}</a>
+  {links.map(([key, label]) => (
+    <a href={base + key}>{label}</a>
+  ))}
+  <button data-act="docs">Правовые документы</button>
+  {chooser && <a href={chooser}>Выбор ресторана ↗</a>}
+</footer>
+<template id="nav" data-title="Разделы">
+  <div class="links">
+    <a href={base}>Главная</a>
+    {links.map(([key, label]) => (
+      <a href={base + key}>{label}</a>
+    ))}
+    {order
+      .filter((k) => !["reserve", "kitchen"].includes(k))
+      .map((k) => (
+        <a href={base + "#" + k}>{sectionLabels[k]}</a>
+      ))}
+    {v.modules.booking !== false && (
+      <button class="primary" data-act="book">
+        Забронировать
+      </button>
+    )}
+  </div>
+</template>
+<template id="docs" data-title="Правовые документы">
+  <p>
+    Политика обработки персональных данных и текст согласия ожидают утверждения.
+  </p>
+</template>
+<dialog
+  data-config={JSON.stringify({
+    name: v.name,
+    booking: v.booking,
+    imageWidths: home ? v.imageWidths : {},
+    photos: home && order.includes("gallery") ? v.photos : [],
+    captions: home ? v.captions : [],
+  })}
+  aria-labelledby="modalTitle"
+>
+  <button class="close" aria-label="Закрыть" data-act="close">
+    ×
+  </button>
+  <div id="panel"></div>
+</dialog>
+<script>
+  import "./interactions.js";
+</script>
