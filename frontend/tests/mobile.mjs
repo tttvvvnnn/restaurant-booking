@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
+import { testWebsiteRequestLifecycle } from './website-request-lifecycle.mjs'
 
 const browser = await chromium.launch()
 const origin = 'http://127.0.0.1:4173'
@@ -11,10 +12,12 @@ const booking = {
 }
 const websiteRequest = {
   id: '9250d31f-9728-40da-a715-4870018e5131', venue_id: venue.id,
-  date, time: '18:30:00', count: 4, created_at: date + 'T09:00:00Z',
+  date, time: '18:30:00', count: 4, created_at: date + 'T09:00:00Z', updated_at: date + 'T09:00:00Z',
+  status: 'new', version: 1, name: 'Тестовый гость сайта',
 }
 const websiteContact = {
-  ...websiteRequest, name: 'Тестовый гость сайта', phone: '+70000000042', comment: 'Стол у окна',
+  ...websiteRequest, phone: '+70000000042', comment: 'Стол у окна', history: [], reservation_id: null,
+  requires_new_time: false,
 }
 const closure = {
   id: 'sample-closure', version: 1, starts_at: date + 'T19:00:00', ends_at: date + 'T21:00:00',
@@ -74,8 +77,8 @@ try {
         json: { role: 'admin', venues: [{ id: 'beer-bar', name: 'ПивБар' }] },
       })
       if (pathname.endsWith('/website-requests/' + websiteRequest.id)) {
-        return pathname.includes('/restaurant/') && !websiteConfirmed
-          ? route.fulfill({ json: websiteContact })
+        return pathname.includes('/restaurant/')
+          ? route.fulfill({ json: websiteConfirmed ? { ...websiteContact, status: 'confirmed' } : websiteContact })
           : route.fulfill({ status: 404, json: { detail: 'Заявка не найдена' } })
       }
       if (pathname.endsWith('/website-requests/' + websiteRequest.id + '/confirm')) {
@@ -96,7 +99,8 @@ try {
       }
       const data = pathname.endsWith('/calendar') ? [{ date, reservations: 1, guests: 4 }]
         : pathname.endsWith('/website-requests') ? (
-          pathname.includes('/restaurant/') && !websiteConfirmed ? [websiteRequest] : []
+          { entries: pathname.includes('/restaurant/') && !websiteConfirmed ? [websiteRequest] : [],
+            active_count: pathname.includes('/restaurant/') && !websiteConfirmed ? 1 : 0, has_more: false }
         )
         : pathname.endsWith('/closures/preview') ? [{ ...booking, minutes_before: 30 }]
         : pathname.endsWith('/closures') ? [closure]
@@ -175,8 +179,9 @@ try {
 
       websiteConfirmed = true
       await page.goto(start(restaurantLink))
-      await page.getByRole('heading', { name: 'Заявка недоступна' }).waitFor()
-      assert.equal(await page.getByRole('button', { name: 'Подтвердить после звонка' }).count(), 0)
+      await page.getByRole('heading', { name: websiteContact.name }).waitFor()
+      await page.getByText('Подтверждена', { exact: true }).waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Подтвердить бронь' }).count(), 0)
       assert.equal(confirmationPosts, 0)
       websiteConfirmed = false
       page.off('request', track)
@@ -196,13 +201,13 @@ try {
       await page.getByRole('button', { name: 'Заявки', exact: true }).click()
       const queueItem = page.getByRole('button', { name: /18:30 · Гостей: 4/ })
       await queueItem.waitFor()
-      assert.equal(await page.getByText(websiteContact.name, { exact: true }).count(), 0)
+      assert.equal(await page.getByText(websiteContact.name, { exact: true }).count(), 1)
       await checkLayout(page, `${width} · website request queue`)
       await queueItem.click()
       await page.getByRole('heading', { name: websiteContact.name }).waitFor()
-      assert.equal(await page.getByRole('link', { name: 'Позвонить' }).getAttribute('href'), 'tel:+70000000042')
+      assert.equal(await page.getByRole('link', { name: 'Позвонить гостю' }).getAttribute('href'), 'tel:+70000000042')
       await checkLayout(page, `${width} · website request detail`)
-      const confirmAction = page.getByRole('button', { name: 'Подтвердить после звонка' })
+      const confirmAction = page.getByRole('button', { name: 'Подтвердить бронь' })
       await confirmAction.click()
       const confirmDialog = page.getByRole('dialog', { name: 'Подтвердить бронь?' })
       await confirmDialog.waitFor()
@@ -220,7 +225,7 @@ try {
         await confirmDialog.getByRole('button', { name: 'Повторить подтверждение' }).click()
       }
       await page.getByRole('status').filter({ hasText: 'Бронь подтверждена' }).waitFor()
-      await page.getByRole('heading', { name: 'Новых заявок нет' }).waitFor()
+      await page.getByRole('heading', { name: 'Активных заявок нет' }).waitFor()
       assert.equal(await queueItem.count(), 0)
       assert.equal(confirmationPosts, width === 390 ? 2 : 1)
       const calendarRefreshed = page.waitForRequest(req =>
@@ -231,7 +236,7 @@ try {
       await page.getByRole('button', { name: 'Назад' }).click()
       await page.getByRole('button', { name: /ПивБар/ }).click()
       await page.getByRole('button', { name: 'Заявки', exact: true }).click()
-      await page.getByRole('heading', { name: 'Новых заявок нет' }).waitFor()
+      await page.getByRole('heading', { name: 'Активных заявок нет' }).waitFor()
       assert.equal(await page.getByText(websiteContact.name, { exact: true }).count(), 0)
       await page.getByRole('button', { name: 'Назад' }).click()
       await page.getByRole('button', { name: 'Назад' }).click()
@@ -327,7 +332,7 @@ try {
     })
     assert.ok(digestBounds, `${width} · digest input stays within notification card`)
     const createdSwitch = page.getByRole('switch', { name: 'Новая бронь', exact: true })
-    assert.equal(await page.getByRole('switch').count(), 13)
+    assert.equal(await page.getByRole('switch').count(), 15)
     assert.equal(await createdSwitch.isChecked(), true)
     await page.getByText('Новая бронь', { exact: true }).click()
     assert.equal(await createdSwitch.isChecked(), false)
@@ -359,6 +364,7 @@ try {
     await checkLayout(page, `${width} · admin settings`)
     await page.close()
   }
+  await testWebsiteRequestLifecycle(browser, origin, checkLayout)
   console.log('Mobile layout and actions passed at 320, 360, 375, 390 and 430 pixels.')
 } finally {
   await browser.close()

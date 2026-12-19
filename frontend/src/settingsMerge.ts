@@ -18,6 +18,10 @@ export const notificationGroups: ReadonlyArray<[string, readonly Toggle[]]> = [
     ['deleted', 'Бронь удалена', true],
     ['new_again', 'Возврат статуса «Новая»', false],
   ]],
+  ['Заявки с сайта', [
+    ['website_request', 'Новая заявка', true],
+    ['website_reminder', 'Необработанная заявка', true],
+  ]],
   ['Мероприятия', [
     ['closure_created', 'Бронирование закрыто', true],
     ['closure_changed', 'Мероприятие изменено', true],

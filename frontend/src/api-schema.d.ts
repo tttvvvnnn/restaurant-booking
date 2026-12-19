@@ -314,7 +314,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Change Website Request */
+        patch: operations["change_website_request_api_v1_venues__venue_id__website_requests__request_id__patch"];
         trace?: never;
     };
     "/api/v1/venues/{venue_id}/website-requests/{request_id}/confirm": {
@@ -473,6 +474,16 @@ export interface components {
              * @default true
              */
             reminder: boolean;
+            /**
+             * Website Reminder
+             * @default true
+             */
+            website_reminder: boolean;
+            /**
+             * Website Request
+             * @default true
+             */
+            website_request: boolean;
         };
         /** ChangeClosure */
         ChangeClosure: {
@@ -735,6 +746,71 @@ export interface components {
             /** Username */
             username: string | null;
         };
+        /** RequestEdit */
+        RequestEdit: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "edit";
+            fields: components["schemas"]["BookingFields"];
+            /** Version */
+            version: number;
+        };
+        /** RequestReject */
+        RequestReject: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "reject";
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_capacity" | "guest_declined" | "could_not_reach" | "duplicate" | "other";
+            /** Version */
+            version: number;
+        };
+        /** RequestRestore */
+        RequestRestore: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "restore";
+            /**
+             * Agreed
+             * @default false
+             */
+            agreed: boolean;
+            /** Date */
+            date?: string | null;
+            /** Time */
+            time?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** RequestUnreachable */
+        RequestUnreachable: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "unreachable";
+            /** Version */
+            version: number;
+        };
+        /** RequestVersion */
+        RequestVersion: {
+            /** Version */
+            version: number;
+        };
         /** Settings */
         Settings: {
             booking_notifications?: components["schemas"]["BookingNotifications"] | null;
@@ -812,6 +888,8 @@ export interface components {
              * Format: date
              */
             date: string;
+            /** History */
+            history: components["schemas"]["WebsiteRequestEvent"][];
             /**
              * Id
              * Format: uuid
@@ -821,13 +899,65 @@ export interface components {
             name: string;
             /** Phone */
             phone: string;
+            /** Requires New Time */
+            requires_new_time: boolean;
+            /** Reservation Id */
+            reservation_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "new" | "unreachable" | "confirmed" | "rejected" | "expired";
             /**
              * Time
              * Format: time
              */
             time: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
             /** Venue Id */
             venue_id: string;
+            /** Version */
+            version: number;
+        };
+        /** WebsiteRequestEvent */
+        WebsiteRequestEvent: {
+            /** Action */
+            action: string;
+            /** Actor Name */
+            actor_name: string | null;
+            /** After */
+            after?: {
+                [key: string]: unknown;
+            };
+            /** Before */
+            before?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Reason */
+            reason?: ("no_capacity" | "guest_declined" | "could_not_reach" | "duplicate" | "other") | null;
+        };
+        /** WebsiteRequestPage */
+        WebsiteRequestPage: {
+            /** Active Count */
+            active_count: number;
+            /** Entries */
+            entries: components["schemas"]["WebsiteRequestSummary"][];
+            /** Has More */
+            has_more: boolean;
         };
         /** WebsiteRequestSummary */
         WebsiteRequestSummary: {
@@ -848,13 +978,27 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "new" | "unreachable" | "confirmed" | "rejected" | "expired";
             /**
              * Time
              * Format: time
              */
             time: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
             /** Venue Id */
             venue_id: string;
+            /** Version */
+            version: number;
         };
     };
     responses: never;
@@ -1757,6 +1901,8 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                group?: "active" | "history";
+                status?: ("new" | "unreachable" | "confirmed" | "rejected" | "expired") | null;
             };
             header?: never;
             path: {
@@ -1774,7 +1920,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WebsiteRequestSummary"][];
+                    "application/json": components["schemas"]["WebsiteRequestPage"];
                 };
             };
             /** @description Validation Error */
@@ -1822,6 +1968,53 @@ export interface operations {
             };
         };
     };
+    change_website_request_api_v1_venues__venue_id__website_requests__request_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                venue_id: string;
+                request_id: string;
+            };
+            cookie?: {
+                booking_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestEdit"] | components["schemas"]["RequestUnreachable"] | components["schemas"]["RequestReject"] | components["schemas"]["RequestRestore"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebsiteRequestDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirm_website_request_api_v1_venues__venue_id__website_requests__request_id__confirm_post: {
         parameters: {
             query?: never;
@@ -1834,7 +2027,11 @@ export interface operations {
                 booking_session?: string | null;
             };
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestVersion"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1845,7 +2042,7 @@ export interface operations {
                     "application/json": components["schemas"]["BookingEntry"];
                 };
             };
-            /** @description Closed period or unavailable linked booking */
+            /** @description Conflict */
             409: {
                 headers: {
                     [name: string]: unknown;

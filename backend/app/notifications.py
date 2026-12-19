@@ -40,6 +40,7 @@ from app.booking_models import (
     NotificationJob,
     Reservation,
     VenueRecord,
+    WebsiteBookingRequest,
 )
 from app.closures import ClosureEntry, closure_event_key
 from app.db import engine
@@ -58,6 +59,7 @@ from app.notification_messages import (
     booking_changes,
     booking_message,
     closure_message,
+    day_label,
     digest_messages,
     guests,
     plain,
@@ -65,9 +67,14 @@ from app.notification_messages import (
 )
 from app.notification_settings import enabled
 from app.website_requests import (
-    WEBSITE_REQUEST_EVENT_KIND,
-    WebsiteBookingRequest,
+    ACTIVE_REQUESTS,
+    WEBSITE_KINDS,
+    WEBSITE_REMINDER_KIND,
+    request_status,
+    website_due,
+    website_reminder_key,
     website_request_event_key,
+    working_due,
 )
 
 logger = logging.getLogger(__name__)
@@ -313,12 +320,14 @@ def planned_delivery(session: Session, venue: VenueRecord, job: NotificationJob)
 def current_website_request(
     session: Session, venue: VenueRecord, job: NotificationJob, now: datetime,
 ) -> WebsiteBookingRequest | None:
-    if job.website_request_id is None:
+    if job.website_request_id is None or not enabled(venue.booking_notifications, job.event_kind or ""):
         return None
     row = session.get(WebsiteBookingRequest, job.website_request_id)
     if (
         row is None or row.venue_id != venue.id or row.reservation_id is not None
-        or row.starts_at <= now or job.key != website_request_event_key(row.id)
+        or request_status(row, now) not in ACTIVE_REQUESTS
+        or job.key != (website_reminder_key(row.id, row.cycle) if job.event_kind == WEBSITE_REMINDER_KIND
+                       else website_request_event_key(row.id))
     ):
         return None
     return row
@@ -331,10 +340,14 @@ def website_request_event(
     if row is None:
         return None
     local = row.starts_at.astimezone(ZoneInfo(venue.timezone))
+    reminder = job.event_kind == WEBSITE_REMINDER_KIND
+    title = "⏳ Заявка ожидает обработки" if reminder else "📩 Новая заявка с сайта"
     text = "\n".join((
-        "<b>Новая заявка с сайта</b>", safe(venue.name), f"{local:%d.%m.%Y %H:%M}",
-        guests(row.count),
+        f"<b>{title}</b>", "", safe(venue.name), "",
+        f"📅 {day_label(local.date())}", f"🕒 {local:%H:%M}", f"👥 {guests(row.count)}",
     ))
+    if reminder:
+        text += "\n\nЗаявка ожидает обработки более 15 минут."
     markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="Открыть заявку",
         url=f"https://t.me/{username}?startapp=request_{venue.id}_{row.id}",
@@ -356,7 +369,15 @@ def claim_delivery(username: str, key: str, venue_id: str) -> Delivery | None:
         claim_id = uuid4()
         if job.event_kind is not None:
             event: tuple[str, InlineKeyboardMarkup | None] | None
-            if job.event_kind == WEBSITE_REQUEST_EVENT_KIND:
+            if job.event_kind in WEBSITE_KINDS:
+                source = current_website_request(session, venue, job, now)
+                if source is not None:
+                    scheduled = website_due(venue, source, job.event_kind)
+                    opening = working_due(venue, now, 0)
+                    due = max(scheduled, opening or source.starts_at)
+                    if due > now:
+                        job.due_at = min(due, source.starts_at)
+                        return None
                 event = website_request_event(session, venue, job, now, username)
             elif job.event_kind.startswith("closure_"):
                 closure_text = current_closure_event(session, venue, job)

@@ -113,9 +113,29 @@ class WebsiteBookingRequest(Base):
     count: Mapped[int]
     comment: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), server_default="new")
+    version: Mapped[int] = mapped_column(server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cycle_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cycle: Mapped[int] = mapped_column(server_default="1")
+    original: Mapped[dict[str, object]] = mapped_column(JSON)
     reservation_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("reservations.id", name="fk_website_requests_reservation_id"),
     )
+
+
+class WebsiteRequestAudit(Base):
+    __tablename__ = "website_request_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(ForeignKey("website_booking_requests.id", ondelete="CASCADE"))
+    actor: Mapped[int | None] = mapped_column(ForeignKey("staff.telegram_id"))
+    action: Mapped[str] = mapped_column(String(16))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    before: Mapped[dict[str, object]] = mapped_column(JSON)
+    after: Mapped[dict[str, object]] = mapped_column(JSON)
+    reason: Mapped[str | None] = mapped_column(String(32))
+    comment: Mapped[str] = mapped_column(Text)
 
 
 class NotificationJob(Base):

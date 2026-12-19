@@ -12,6 +12,7 @@ from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.db import Staff, engine
 from app.notification_messages import TRANSITIONS
 from app.notification_settings import LEGACY_TRANSITIONS, BookingNotifications
+from app.website_requests import reschedule_website_jobs
 
 router = APIRouter(prefix="/api/v1")
 Clock = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
@@ -98,6 +99,8 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
 
         venue.settings_version += 1
         venue.hours = [h.model_dump() if h else None for h in data.hours]
+        if data.hours != current.hours:
+            reschedule_website_jobs(session, venue)
         venue.step = data.step
         venue.chat_id = int(data.chat_id) if data.chat_id else None
         venue.digest_at = time.fromisoformat(data.digest_at)
