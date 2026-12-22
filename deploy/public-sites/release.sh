@@ -36,7 +36,7 @@ mkdir -p "$state" "$root/content"
 exec 9>"$state/rollout.lock"
 flock -x 9
 local_url="http://$bind:$port/"
-image_prefix="ghcr.io/tttvvnnn/restaurant-booking/public-$site"
+image_prefix="ghcr.io/tttvvvnnn/restaurant-booking/public-$site"
 base_mount="$root/content"
 mount_point="/content"
 if [[ -n "$venue" ]]; then
@@ -47,7 +47,11 @@ fi
 uid="$(id -u):$(id -g)"
 
 valid_release() {
-  [[ "$1" == "$image_prefix"@sha256:* && "${1##*@sha256:}" =~ ^[0-9a-f]{64}$ && "$2" =~ ^[0-9a-f]{40}$ ]]
+  if [[ "$1" == "$image_prefix"@sha256:* && "${1##*@sha256:}" =~ ^[0-9a-f]{64}$ && "$2" =~ ^[0-9a-f]{40}$ ]]; then
+    return 0
+  fi
+  echo "$site: expected a digest under $image_prefix and a 40-character revision" >&2
+  return 1
 }
 smoke() {
   local url="$1" revision="$2" headers
