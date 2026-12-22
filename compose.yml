@@ -29,7 +29,13 @@ services:
 
   api:
     image: ${API_IMAGE:-restaurant-booking-api:local}
-    environment: *backend-environment
+    environment:
+      <<: *backend-environment
+      DESKTOP_AUTH_MODE: ${DESKTOP_AUTH_MODE:-off}
+      DESKTOP_AUTH_ORIGIN: ${DESKTOP_AUTH_ORIGIN:-}
+      DESKTOP_OIDC_VERIFIED: ${DESKTOP_OIDC_VERIFIED:-false}
+      TELEGRAM_OIDC_CLIENT_ID: ${TELEGRAM_OIDC_CLIENT_ID:-}
+      TELEGRAM_OIDC_CLIENT_SECRET: ${TELEGRAM_OIDC_CLIENT_SECRET:-}
     depends_on:
       db:
         condition: service_healthy

@@ -937,6 +937,77 @@
         "title": "RequestVersion",
         "type": "object"
       },
+      "SessionItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_interaction_at": {
+            "format": "date-time",
+            "title": "Last Interaction At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "last_interaction_at",
+          "expires_at",
+          "current"
+        ],
+        "title": "SessionItem",
+        "type": "object"
+      },
+      "SessionView": {
+        "properties": {
+          "csrf": {
+            "title": "Csrf",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "waiter"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "display_name",
+          "csrf"
+        ],
+        "title": "SessionView",
+        "type": "object"
+      },
       "Settings": {
         "properties": {
           "booking_notifications": {
@@ -1008,6 +1079,41 @@
           "reminder_minutes"
         ],
         "title": "Settings",
+        "type": "object"
+      },
+      "SmokeResult": {
+        "properties": {
+          "id_verified": {
+            "title": "Id Verified",
+            "type": "boolean"
+          },
+          "mini_app_id_matches": {
+            "title": "Mini App Id Matches",
+            "type": "boolean"
+          },
+          "nonce_verified": {
+            "title": "Nonce Verified",
+            "type": "boolean"
+          },
+          "sub_stable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub Stable"
+          }
+        },
+        "required": [
+          "id_verified",
+          "nonce_verified",
+          "sub_stable",
+          "mini_app_id_matches"
+        ],
+        "title": "SmokeResult",
         "type": "object"
       },
       "StaffRole": {
@@ -1410,6 +1516,204 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/desktop/activity": {
+      "post": {
+        "operationId": "activity_api_v1_auth_desktop_activity_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activity",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/callback": {
+      "get": {
+        "operationId": "callback_api_v1_auth_desktop_callback_get",
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Callback",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/logout": {
+      "post": {
+        "operationId": "logout_api_v1_auth_desktop_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/session": {
+      "get": {
+        "operationId": "current_session_api_v1_auth_desktop_session_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Session",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/sessions": {
+      "get": {
+        "operationId": "sessions_api_v1_auth_desktop_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionItem"
+                  },
+                  "title": "Response Sessions Api V1 Auth Desktop Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sessions",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/sessions/{session_id}": {
+      "delete": {
+        "operationId": "revoke_api_v1_auth_desktop_sessions__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/smoke/compare": {
+      "post": {
+        "operationId": "compare_mini_app_api_v1_auth_desktop_smoke_compare_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmokeResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Compare Mini App",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/start": {
+      "get": {
+        "operationId": "start_api_v1_auth_desktop_start_get",
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/desktop/status": {
+      "get": {
+        "operationId": "status_api_v1_auth_desktop_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Status Api V1 Auth Desktop Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Status",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/logout-all": {
+      "post": {
+        "operationId": "logout_all_api_v1_auth_logout_all_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout All",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
     "/api/v1/auth/telegram": {
       "post": {
         "operationId": "login_api_v1_auth_telegram_post",

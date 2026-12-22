@@ -1,26 +1,35 @@
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Literal
 
-from aiogram.utils.web_app import safe_parse_webapp_init_data
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.access import SESSION_NAME, SESSION_SECONDS, Employee, serializer, staff_role
+from app.access import (
+    SESSION_NAME,
+    SESSION_SECONDS,
+    Employee,
+    active_role,
+    db_now,
+    serializer,
+    staff_role,
+)
 from app.admin import router as admin_router
 from app.booking import router as booking_router
 from app.booking_models import VenueRecord
 from app.closures import router as closure_router
-from app.db import engine
-from app.staff_profiles import record_profile
+from app.db import Staff, engine
+from app.desktop_auth import router as desktop_auth_router
+from app.mini_auth import consume_proof, fresh, verify_init_data
 from app.website_request_staff import router as website_request_router
 
 app = FastAPI(title="Restaurant Booking")
 app.include_router(booking_router)
 app.include_router(admin_router)
+app.include_router(desktop_auth_router)
 app.include_router(closure_router)
 app.include_router(website_request_router)
 
@@ -58,22 +67,33 @@ def ready() -> dict[str, str]:
 
 @app.post("/api/v1/auth/telegram", status_code=204)
 def login(request: TelegramLogin, response: Response) -> None:
-    token = os.getenv("BOT_TOKEN")
-    if not token:
-        raise HTTPException(503, "Вход через Telegram ещё не настроен")
-    try:
-        data = safe_parse_webapp_init_data(token=token, init_data=request.init_data)
-    except (ValueError, KeyError) as error:
-        raise HTTPException(401, "Недействительные данные Telegram") from error
-    age = datetime.now(UTC) - data.auth_date
-    if data.user is None or not timedelta(seconds=-30) <= age <= timedelta(minutes=5):
+    data = verify_init_data(request.init_data)
+    fresh(data, datetime.now(UTC))
+    if data.user is None:
         raise HTTPException(401, "Откройте приложение заново в Telegram")
-    staff_role(data.user.id)
-    record_profile(data.user.id, data.user.first_name, data.user.last_name, data.user.username,
-                   request_access=False)
+    with Session(engine) as session, session.begin():
+        staff = session.get(Staff, data.user.id, with_for_update=True)
+        now = db_now(session)
+        fresh(data, now)
+        active_role(staff)
+        assert staff is not None
+        if (
+            staff.auth_not_before is not None
+            and int(data.auth_date.timestamp()) <= int(staff.auth_not_before.timestamp()) + 30
+        ):
+            raise HTTPException(401, "Откройте приложение заново в Telegram")
+        consume_proof(session, data, now)
+        name = " ".join(
+            part.strip() for part in (data.user.first_name, data.user.last_name)
+            if part and part.strip()
+        )
+        staff.display_name = name[:160] or None
+        staff.username = data.user.username[:64] if data.user.username else None
+        staff.requested = False
+        claims = {"id": staff.telegram_id, "epoch": staff.session_epoch}
     response.set_cookie(
         SESSION_NAME,
-        serializer().dumps(data.user.id),
+        serializer().dumps(claims),
         max_age=SESSION_SECONDS,
         path="/api",
         httponly=True,
