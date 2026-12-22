@@ -10,7 +10,7 @@ assert.ok(cookies.every(Boolean))
 async function settings(venue = 'restaurant', body, actor = 0) {
   const response = await fetch(api + root + venue + '/settings', {
     method: body ? 'PATCH' : 'GET',
-    headers: { Cookie: 'booking_session=' + cookies[actor], 'Content-Type': 'application/json' },
+    headers: { Origin: 'http://127.0.0.1:4173', Cookie: 'booking_session=' + cookies[actor], 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   assert.ok(response.ok, await response.clone().text())

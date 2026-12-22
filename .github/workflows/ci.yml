@@ -54,6 +54,11 @@ jobs:
           bash ../.github/scripts/test-backup-postgres.sh "${{ job.services.postgres.id }}"
           uv run --locked pytest
           uv run --locked python export_openapi.py > openapi.json
+      - name: Check authentication dependencies in the backend image
+        run: |
+          docker build --tag booking-api:ci-auth backend
+          docker run --rm --network none booking-api:ci-auth python -c \
+            'from app.main import app; from httpx2 import Client; from joserfc import jwt; from authlib.integrations.httpx_client import OAuth2Client; assert OAuth2Client.__mro__.count(Client) == 1; assert "/api/v1/auth/desktop/callback" in app.openapi()["paths"]'
       - name: Generate TypeScript API types
         working-directory: frontend
         run: |
@@ -79,6 +84,7 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4173/ > /dev/null
+          node tests/desktop-venues.mjs
           node tests/mobile.mjs
           node tests/booking-conflict.mjs
           node tests/guest-name.mjs
@@ -89,6 +95,7 @@ jobs:
           # Keep synthetic venues created by pytest out of the browser fixtures.
           docker exec "${{ job.services.postgres.id }}" createdb -U booking booking_browser
           export POSTGRES_DB=booking_browser
+          export PUBLIC_URL=http://127.0.0.1:4173
           uv run --locked alembic upgrade head
           for staff in 88001 88002; do
             OWNER_TELEGRAM_ID="$staff" uv run --locked python -m app.bootstrap

@@ -13,7 +13,7 @@ const folder = process.env.BOOKING_REPLAY_SCREENSHOTS
 async function request(suffix, method = 'GET', body) {
   return fetch(api + bookings + suffix, {
     method,
-    headers: { Cookie: 'booking_session=' + sessions[0], 'Content-Type': 'application/json' },
+    headers: { Origin: 'http://127.0.0.1:4173', Cookie: 'booking_session=' + sessions[0], 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
 }

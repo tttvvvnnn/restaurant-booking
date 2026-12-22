@@ -82,12 +82,12 @@ def website_queue(monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.skipif(
     os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL",
 )
-def test_website_requests_are_staff_only_and_venue_scoped(website_queue) -> None:
+def test_website_requests_are_staff_only_and_venue_scoped(mini_client, website_queue) -> None:
     venues, request_ids, actors, fields = website_queue
     first = f"/api/v1/venues/{venues[0]}/website-requests"
     second = f"/api/v1/venues/{venues[1]}/website-requests"
     detail = f"{first}/{request_ids[0]}"
-    client = TestClient(app)
+    client = mini_client()
     assert client.get(first).status_code == 401
     assert client.get(detail).status_code == 401
     client.cookies.set(SESSION_NAME, serializer().dumps(actors[2]))
@@ -126,12 +126,12 @@ def test_website_requests_are_staff_only_and_venue_scoped(website_queue) -> None
 @pytest.mark.skipif(
     os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL",
 )
-def test_website_request_confirmation_is_atomic_and_replays_for_both_staff(website_queue) -> None:
+def test_website_request_confirmation_is_atomic_and_replays_for_both_staff(mini_client, website_queue) -> None:
     venues, request_ids, actors, fields = website_queue
     venue, request_id = venues[0], request_ids[0]
     base = f"/api/v1/venues/{venue}/website-requests"
     url = f"{base}/{request_id}/confirm"
-    client = TestClient(app)
+    client = mini_client()
     client.cookies.set(SESSION_NAME, serializer().dumps(actors[2]))
     assert client.post(url, json={"version": 1}).status_code == 403
     client.cookies.set(SESSION_NAME, serializer().dumps(actors[0]))
@@ -140,7 +140,7 @@ def test_website_request_confirmation_is_atomic_and_replays_for_both_staff(websi
     synchronized = Barrier(2, timeout=5)
 
     def confirm(actor: int):
-        c = TestClient(app)
+        c = mini_client()
         c.cookies.set(SESSION_NAME, serializer().dumps(actor))
         synchronized.wait()
         return c.post(url, json={"version": 1})
@@ -189,12 +189,12 @@ def test_website_request_confirmation_is_atomic_and_replays_for_both_staff(websi
 @pytest.mark.skipif(
     os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL",
 )
-def test_website_request_confirmation_revalidates_current_schedule_and_closures(website_queue) -> None:
+def test_website_request_confirmation_revalidates_current_schedule_and_closures(mini_client, website_queue) -> None:
     venues, request_ids, actors, fields = website_queue
     venue, request_id = venues[0], request_ids[0]
     base = f"/api/v1/venues/{venue}/website-requests"
     url = f"{base}/{request_id}/confirm"
-    client = TestClient(app)
+    client = mini_client()
     client.cookies.set(SESSION_NAME, serializer().dumps(actors[0]))
     with Session(engine) as session, session.begin():
         starts_at = session.get_one(WebsiteBookingRequest, request_id).starts_at
@@ -217,12 +217,12 @@ def test_website_request_confirmation_revalidates_current_schedule_and_closures(
 
 
 @pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL")
-def test_edit_reject_and_restore_lifecycle(website_queue) -> None:
+def test_edit_reject_and_restore_lifecycle(mini_client, website_queue) -> None:
     venues, request_ids, actors, fields = website_queue
     venue, request_id = venues[0], request_ids[0]
     base = f"/api/v1/venues/{venue}/website-requests"
     url = f"{base}/{request_id}"
-    client = TestClient(app)
+    client = mini_client()
     assert client.patch(url, json={"action": "unreachable", "version": 1}).status_code == 401
     client.cookies.set(SESSION_NAME, serializer().dumps(actors[2]))
     assert client.patch(url, json={"action": "unreachable", "version": 1}).status_code == 403
@@ -236,7 +236,7 @@ def test_edit_reject_and_restore_lifecycle(website_queue) -> None:
     start = Barrier(2, timeout=5)
 
     def edit(actor: int):
-        employee = TestClient(app)
+        employee = mini_client()
         employee.cookies.set(SESSION_NAME, serializer().dumps(actor))
         start.wait()
         return employee.patch(url, json={"action": "edit", "version": 1, "fields": draft})
@@ -284,7 +284,7 @@ def test_edit_reject_and_restore_lifecycle(website_queue) -> None:
 
 
 @pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL")
-def test_request_expires_at_exact_server_time_and_requires_new_slot(website_queue, monkeypatch) -> None:
+def test_request_expires_at_exact_server_time_and_requires_new_slot(mini_client, website_queue, monkeypatch) -> None:
     venues, request_ids, actors, fields = website_queue
     venue, request_id = venues[0], request_ids[0]
     base = f"/api/v1/venues/{venue}/website-requests"
@@ -301,7 +301,7 @@ def test_request_expires_at_exact_server_time_and_requires_new_slot(website_queu
             return boundary.astimezone(tz)
 
     monkeypatch.setattr(website_request_staff, "datetime", Clock)
-    client = TestClient(app)
+    client = mini_client()
     client.cookies.set(SESSION_NAME, serializer().dumps(actors[0]))
     assert client.get(url).json()["status"] == "expired"
     assert str(request_id) not in [row["id"] for row in client.get(base).json()["entries"]]
@@ -325,14 +325,14 @@ def test_request_expires_at_exact_server_time_and_requires_new_slot(website_queu
 
 
 @pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL")
-def test_competing_edit_rejection_and_confirmation_are_atomic(website_queue) -> None:
+def test_competing_edit_rejection_and_confirmation_are_atomic(mini_client, website_queue) -> None:
     venues, request_ids, actors, fields = website_queue
     venue, request_id = venues[0], request_ids[0]
     url = f"/api/v1/venues/{venue}/website-requests/{request_id}"
     barrier = Barrier(3, timeout=5)
 
     def attempt(action: str):
-        employee = TestClient(app)
+        employee = mini_client()
         employee.cookies.set(SESSION_NAME, serializer().dumps(actors[0]))
         barrier.wait()
         if action == "confirm":

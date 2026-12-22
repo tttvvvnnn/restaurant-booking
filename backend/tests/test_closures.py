@@ -3,21 +3,19 @@ from datetime import time
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.access import SESSION_NAME, serializer
 from app.booking_models import VenueRecord
 from app.bootstrap import main as bootstrap_owner
 from app.db import Staff, engine
-from app.main import app
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL",
 )
 
 
-def test_closure_preview_enforcement_and_reopening(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_closure_preview_enforcement_and_reopening(mini_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "701")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     bootstrap_owner()
@@ -29,9 +27,9 @@ def test_closure_preview_enforcement_and_reopening(monkeypatch: pytest.MonkeyPat
             hours=[{"opens": "12:00", "closes": "02:00"}] * 7,
             digest_at=time(10), reminder_minutes=30,
         ))
-    admin = TestClient(app)
+    admin = mini_client()
     admin.cookies.set(SESSION_NAME, serializer().dumps(701))
-    waiter = TestClient(app)
+    waiter = mini_client()
     waiter.cookies.set(SESSION_NAME, serializer().dumps(702))
     base = f"/api/v1/venues/{venue_id}"
     bookings, closures = base + "/reservations", base + "/closures"

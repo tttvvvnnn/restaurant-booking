@@ -9,7 +9,7 @@ const payload = { id, date: '2032-12-03', time: '18:30', count: 4, name: 'Тес
 const cookies = [process.env.TEST_SESSION_A, process.env.TEST_SESSION_B]
 assert.ok(cookies.every(Boolean))
 async function request(path, method = 'GET', body) {
-  return fetch(api + root + path, { method, headers: { Cookie: 'booking_session=' + cookies[0],
+  return fetch(api + root + path, { method, headers: { Origin: 'http://127.0.0.1:4173', Cookie: 'booking_session=' + cookies[0],
     'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 }
 const browser = await chromium.launch()

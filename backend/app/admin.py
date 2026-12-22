@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import ColumnElement, or_, select, text, update
 from sqlalchemy.orm import Session
 
-from app.access import Administrator, Role
+from app.access import Administrator, Role, db_now
 from app.booking import ConflictDetail, venue_in
 from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.db import Staff, engine
@@ -202,5 +202,8 @@ def revoke(telegram_id: StaffId, actor: Administrator) -> None:
         person = session.get(Staff, telegram_id)
         if person:
             preserve_admin(session, person)
+            if person.active:
+                person.session_epoch += 1
+                person.auth_not_before = db_now(session)
             person.active = False
             person.requested = False
