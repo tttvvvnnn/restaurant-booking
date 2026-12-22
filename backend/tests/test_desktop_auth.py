@@ -187,3 +187,25 @@ def test_expiry_and_staging_smoke_does_not_create_identity(desktop_client, monke
     with Session(engine) as db:
         assert db.scalar(select(OIDCIdentity).where(OIDCIdentity.staff_id == STAFF_ID)) is None
         assert db.scalar(select(DesktopSession).where(DesktopSession.staff_id == STAFF_ID)) is None
+
+@database
+def test_deactivated_staff_is_forbidden_and_old_sessions_stay_revoked(
+    desktop_client, monkeypatch
+):
+    monkeypatch.setattr("app.desktop_auth.exchange",
+                        lambda *_: TelegramIdentity(STAFF_ID, "subject"))
+    assert desktop_client.get(callback_url(desktop_client)).headers["location"].endswith("login=ok")
+    mini = TestClient(app, base_url="https://mini.invalid")
+    assert mini.post("/api/v1/auth/telegram",
+                     json={"init_data": signed_data(STAFF_ID)}).status_code == 204
+    with Session(engine) as db, db.begin():
+        staff = db.get(Staff, STAFF_ID)
+        staff.active = False
+        staff.session_epoch += 1
+        staff.auth_not_before = db_now(db)
+    assert desktop_client.get(DESKTOP + "/session").status_code == 403
+    assert mini.get("/api/v1/venues").status_code == 403
+    with Session(engine) as db, db.begin():
+        db.get(Staff, STAFF_ID).active = True
+    assert desktop_client.get(DESKTOP + "/session").status_code == 401
+    assert mini.get("/api/v1/venues").status_code == 401

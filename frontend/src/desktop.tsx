@@ -269,7 +269,7 @@ function DesktopApp() {
   const [mode, setMode] = useState<Mode>('off')
   const [pending, setPending] = useState(true)
   const [fault, setFault] = useState(false)
-  const [message, setMessage] = useState(messages[initialResult] ?? '')
+  const [message, setMessage] = useState(Object.hasOwn(messages, initialResult) ? messages[initialResult] : '')
   const restore = useCallback(async (signal?: AbortSignal) => {
     setPending(true)
     setFault(false)

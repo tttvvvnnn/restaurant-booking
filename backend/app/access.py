@@ -68,9 +68,10 @@ def read_mini_cookie(value: str | None) -> tuple[int, int]:
 def mini_staff(session: Session, value: str | None, *, lock: bool = False) -> Staff:
     telegram_id, epoch = read_mini_cookie(value)
     staff = session.get(Staff, telegram_id, with_for_update=lock)
-    if staff is None or staff.session_epoch != epoch:
-        raise HTTPException(401, "Сеанс истёк")
     active_role(staff)
+    assert staff is not None
+    if staff.session_epoch != epoch:
+        raise HTTPException(401, "Сеанс истёк")
     return staff
 
 
@@ -107,16 +108,16 @@ def desktop_actor(
         if locked is None:
             raise HTTPException(401, "Сеанс истёк")
         row = locked
+    active_role(staff)
+    assert staff is not None
     now = db_now(session)
     if (
-        staff is None
-        or row.epoch != staff.session_epoch
+        row.epoch != staff.session_epoch
         or row.revoked_at is not None
         or now >= row.expires_at
         or now - row.last_interaction_at >= DESKTOP_IDLE
     ):
         raise HTTPException(401, "Сеанс истёк")
-    active_role(staff)
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_origin(request, config.origin, desktop_csrf(token))
     return staff, row, token, now
