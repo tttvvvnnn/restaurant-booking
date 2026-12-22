@@ -7,7 +7,7 @@ id="${2:?bar or italia}"
 case "$id" in bar) site=beer-bar;; italia) site=restaurant;; *) exit 2;; esac
 test -f "$HOME/rest-bot-staging/.env"
 read -r image revision < "$root/$site/current"
-[[ "$image" =~ ^ghcr\.io/tttvvnnn/restaurant-booking/public-$site@sha256:[0-9a-f]{64}$ ]]
+[[ "$image" =~ ^ghcr\.io/tttvvvnnn/restaurant-booking/public-$site@sha256:[0-9a-f]{64}$ ]]
 uid="$(id -u):$(id -g)"
 work="$(mktemp -d "$root/.restore.XXXXXXXX")"
 lease=

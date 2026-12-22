@@ -67,10 +67,15 @@ if ! command -v free >/dev/null; then cp "$work/bin/sleep" "$work/bin/free"; fi
 chmod +x "$work/bin/"*
 first="$(printf '%040d' 1)"; first="${first//0/1}"
 second="${first//1/2}"
-base='ghcr.io/tttvvnnn/restaurant-booking/public-beer-bar@sha256:'
+base='ghcr.io/tttvvvnnn/restaurant-booking/public-beer-bar@sha256:'
 image1="$base$first${first:0:24}"
 image2="$base$second${second:0:24}"
 deploy() { printf 'synthetic-token\n' | bash "$script" deploy beer-bar "$1" "$2" "$3" "$4" synthetic; }
+if deploy "${image1/tttvvvnnn/tttvvnnn}" "$first" 1 1; then
+  echo 'An image from the wrong GHCR repository was accepted' >&2
+  exit 1
+fi
+[[ ! -e "$MOCK/docker.calls" ]]
 deploy "$image1" "$first" 1 1
 [[ "$(cat "$MOCK/revision")" == "$first" ]]
 [[ "$(cat "$root/beer-bar/current")" == "$image1 $first" ]]
