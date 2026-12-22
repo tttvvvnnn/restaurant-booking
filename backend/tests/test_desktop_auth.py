@@ -21,6 +21,7 @@ from app.telegram_oidc import ISSUER, OIDCRejected, TelegramIdentity, validate_i
 DESKTOP = "/api/v1/auth/desktop"
 STAFF_ID = 989_701
 BLOCKED_ID = 989_702
+REVOCATION_ID = 989_704
 database = pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1",
                               reason="requires migrated PostgreSQL")
 
@@ -86,13 +87,14 @@ def desktop_client(monkeypatch):
         monkeypatch.setenv(name, value)
     with Session(engine) as db, db.begin():
         db.add_all([Staff(telegram_id=STAFF_ID, role="waiter", active=True),
-                    Staff(telegram_id=BLOCKED_ID, role="admin", active=False)])
+                    Staff(telegram_id=BLOCKED_ID, role="admin", active=False),
+                    Staff(telegram_id=REVOCATION_ID, role="waiter", active=True)])
     with TestClient(app, base_url=STAGING_ORIGIN, follow_redirects=False) as client:
         yield client
     with Session(engine) as db, db.begin():
-        db.execute(delete(DesktopSession).where(DesktopSession.staff_id == STAFF_ID))
-        db.execute(delete(OIDCIdentity).where(OIDCIdentity.staff_id == STAFF_ID))
-        db.execute(delete(Staff).where(Staff.telegram_id.in_([STAFF_ID, BLOCKED_ID])))
+        db.execute(delete(DesktopSession).where(DesktopSession.staff_id.in_([STAFF_ID, REVOCATION_ID])))
+        db.execute(delete(OIDCIdentity).where(OIDCIdentity.staff_id.in_([STAFF_ID, REVOCATION_ID])))
+        db.execute(delete(Staff).where(Staff.telegram_id.in_([STAFF_ID, BLOCKED_ID, REVOCATION_ID])))
 
 
 def callback_url(client: TestClient) -> str:
@@ -193,19 +195,19 @@ def test_deactivated_staff_is_forbidden_and_old_sessions_stay_revoked(
     desktop_client, monkeypatch
 ):
     monkeypatch.setattr("app.desktop_auth.exchange",
-                        lambda *_: TelegramIdentity(STAFF_ID, "subject"))
+                        lambda *_: TelegramIdentity(REVOCATION_ID, "subject"))
     assert desktop_client.get(callback_url(desktop_client)).headers["location"].endswith("login=ok")
     mini = TestClient(app, base_url="https://mini.invalid")
     assert mini.post("/api/v1/auth/telegram",
-                     json={"init_data": signed_data(STAFF_ID)}).status_code == 204
+                     json={"init_data": signed_data(REVOCATION_ID)}).status_code == 204
     with Session(engine) as db, db.begin():
-        staff = db.get(Staff, STAFF_ID)
+        staff = db.get(Staff, REVOCATION_ID)
         staff.active = False
         staff.session_epoch += 1
         staff.auth_not_before = db_now(db)
     assert desktop_client.get(DESKTOP + "/session").status_code == 403
     assert mini.get("/api/v1/venues").status_code == 403
     with Session(engine) as db, db.begin():
-        db.get(Staff, STAFF_ID).active = True
+        db.get(Staff, REVOCATION_ID).active = True
     assert desktop_client.get(DESKTOP + "/session").status_code == 401
     assert mini.get("/api/v1/venues").status_code == 401
