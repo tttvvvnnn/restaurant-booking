@@ -50,11 +50,32 @@ valid_release() {
   [[ "$1" == "$image_prefix"@sha256:* && "${1##*@sha256:}" =~ ^[0-9a-f]{64}$ && "$2" =~ ^[0-9a-f]{40}$ ]]
 }
 smoke() {
-  local url="$1" revision="$2" found headers
-  headers="$(curl --fail --silent --show-error --max-time 8 -D - -o /dev/null "$url")" || return 1
-  found="$(printf '%s\n' "$headers" | tr -d '\r')"
-  grep -iqx "X-Site-Revision: $revision" <<< "$found" &&
-    grep -iqx 'X-Robots-Tag: noindex, nofollow' <<< "$found"
+  local url="$1" revision="$2" headers
+  headers="$(curl --disable --fail --silent --show-error --max-time 8 -D - -o /dev/null "$url")" || return 1
+  awk -v component="$site" -v revision="$revision" '
+    /^HTTP\// {
+      status = $2
+      sub(/\r$/, "", status)
+      # Start over for the final response after any proxy or informational response.
+      for (key in count) delete count[key]
+      for (key in value) delete value[key]
+      next
+    }
+    /^[^:]+:/ {
+      key = tolower(substr($0, 1, index($0, ":") - 1))
+      field = substr($0, index($0, ":") + 1)
+      sub(/\r$/, "", field)
+      gsub(/^[ \t]+|[ \t]+$/, "", field)
+      count[key]++
+      value[key] = field
+    }
+    END {
+      exit !(status == "200" &&
+        count["x-site-component"] == 1 && value["x-site-component"] == component &&
+        count["x-site-revision"] == 1 && ("sha:" value["x-site-revision"]) == ("sha:" revision) &&
+        count["x-robots-tag"] == 1 && value["x-robots-tag"] == "noindex, nofollow")
+    }
+  ' <<< "$headers"
 }
 resources() {
   printf 'CPU logical: '; nproc
@@ -67,6 +88,7 @@ resources() {
 if [[ "$operation" == status ]]; then
   read -r current_image current_sha < "$state/current"
   valid_release "$current_image" "$current_sha"
+  smoke "$local_url" "$current_sha"
   smoke "$external" "$current_sha"
   curl --fail --silent --show-error --max-time 8 -o /dev/null -w 'http=%{http_code} time=%{time_total} tls_verify=%{ssl_verify_result}\n' "$external"
   host="${external#https://}"; host="${host%/}"

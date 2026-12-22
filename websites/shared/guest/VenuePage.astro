@@ -13,6 +13,10 @@ const title =
     : venue.name + " · " + (page === "menu" ? "Меню кухни" : venue.card);
 const staging = process.env.PUBLIC_STAGING === "true";
 if (staging) {
+  Astro.response.headers.set(
+    "X-Site-Component",
+    venue.id === "bar" ? "beer-bar" : "restaurant",
+  );
   Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
   if (process.env.SITE_REVISION)
     Astro.response.headers.set("X-Site-Revision", process.env.SITE_REVISION);

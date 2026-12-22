@@ -31,7 +31,13 @@ docker run -d --name "$name" --user "$uid" --read-only --tmpfs /tmp:size=32m \
   -e PUBLIC_STAGING=true -e SITE_REVISION="$GITHUB_SHA" -v "$root:/content:ro" \
   -p 127.0.0.1::4321 "$image"
 address="http://$(docker port "$name" 4321/tcp)"
-curl --retry 8 --retry-all-errors --retry-delay 1 --max-time 8 -fsS "$address/" -D "$root/headers" -o "$root/html"
+status="$(curl --disable --retry 8 --retry-all-errors --retry-delay 1 --max-time 8 -fsS \
+  "$address/" -D "$root/headers" -o "$root/html" -w '%{http_code}')"
+[[ "$status" == 200 ]]
+tr -d '\r' < "$root/headers" | awk -v site="$site" '
+  tolower($1) == "x-site-component:" { count++; component = $2; fields = NF }
+  END { exit !(count == 1 && fields == 2 && component == site) }
+'
 tr -d '\r' < "$root/headers" | grep -iqx 'X-Robots-Tag: noindex, nofollow'
 tr -d '\r' < "$root/headers" | grep -iqx "X-Site-Revision: $GITHUB_SHA"
 grep -q '<meta name="robots" content="noindex, nofollow"' "$root/html"

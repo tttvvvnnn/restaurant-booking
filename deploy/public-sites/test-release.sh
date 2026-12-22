@@ -32,8 +32,33 @@ cat > "$work/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -e
 revision="$(cat "$MOCK/revision")"
-if [[ "${@: -1}" == https:* && -f "$MOCK/bad" && "$revision" == "$(cat "$MOCK/bad")" ]]; then exit 22; fi
-printf 'X-Site-Revision: %s\r\nX-Robots-Tag: noindex, nofollow\r\n' "$revision"
+component=beer-bar
+robots='noindex, nofollow'
+status='200 OK'
+if [[ -f "$MOCK/fault" ]]; then
+  read -r candidate endpoint fault < "$MOCK/fault"
+  if [[ "$revision" == "$candidate" && "${@: -1}" == "$endpoint" ]]; then
+    case "$fault" in
+      wrong-site) component=restaurant ;;
+      redirect) status='302 Found' ;;
+      wrong-sha) revision="${revision/2/a}" ;;
+      wrong-robots) robots='index, follow' ;;
+      missing-component) component= ;;
+      duplicate-component) duplicate=true ;;
+      informational-only)
+        printf 'HTTP/2 103\r\nX-Site-Component: %s\r\n\r\n' "$component"
+        component=
+        ;;
+      unavailable) exit 22 ;;
+      *) exit 99 ;;
+    esac
+  fi
+fi
+printf 'HTTP/1.1 %s\r\n' "$status"
+if [[ "$status" == 302* ]]; then printf 'Location: /elsewhere\r\n'; fi
+if [[ -n "$component" ]]; then printf 'x-site-component: %s\r\n' "$component"; fi
+if [[ "${duplicate:-false}" == true ]]; then printf 'X-Site-Component: restaurant\r\n'; fi
+printf 'X-Site-Revision: %s\r\nX-Robots-Tag: %s\r\n\r\n' "$revision" "$robots"
 MOCK
 printf '#!/usr/bin/env bash\nexit 0\n' > "$work/bin/sleep"
 # Git Bash has no flock/free. Test locking semantics in Linux CI.
@@ -49,11 +74,21 @@ deploy() { printf 'synthetic-token\n' | bash "$script" deploy beer-bar "$1" "$2"
 deploy "$image1" "$first" 1 1
 [[ "$(cat "$MOCK/revision")" == "$first" ]]
 [[ "$(cat "$root/beer-bar/current")" == "$image1 $first" ]]
-echo "$second" > "$MOCK/bad"
-if deploy "$image2" "$second" 2 1; then echo 'Broken release was accepted'; exit 1; fi
-[[ "$(cat "$MOCK/revision")" == "$first" ]]
-[[ "$(cat "$root/beer-bar/current")" == "$image1 $first" ]]
-rm "$MOCK/bad"
+for endpoint in http://127.0.0.1:28401/ https://test.bar.tvpngate.cc/; do
+  for fault in wrong-site redirect wrong-sha wrong-robots missing-component duplicate-component informational-only unavailable; do
+    printf '%s %s %s\n' "$second" "$endpoint" "$fault" > "$MOCK/fault"
+    if deploy "$image2" "$second" 2 1 > "$MOCK/rollout.log" 2>&1; then
+      echo "Broken release was accepted: $fault at $endpoint" >&2
+      exit 1
+    fi
+    grep -Fx "beer-bar restored $first" "$MOCK/rollout.log"
+    [[ "$(cat "$MOCK/revision")" == "$first" ]]
+    [[ "$(cat "$root/beer-bar/current")" == "$image1 $first" ]]
+    [[ "$(cat "$root/beer-bar/automatic")" == '1 1' ]]
+    [[ ! -e "$root/beer-bar/previous" ]]
+  done
+done
+rm "$MOCK/fault"
 deploy "$image2" "$second" 2 2
 [[ "$(cat "$MOCK/revision")" == "$second" ]]
 bash "$script" rollback beer-bar
@@ -63,4 +98,4 @@ deploy "$image2" "$second" 2 1
 [[ "$(cat "$MOCK/revision")" == "$first" ]]
 ! grep -Eq '\b(postgres|telegram|restaurant-booking-staging)\b' "$MOCK/docker.calls"
 grep -q '/content/bar:ro' "$MOCK/docker.calls"
-echo 'Initial release, rollback after failed HTTPS, retry, manual rollback and stale-run guard passed.'
+echo 'Initial release, local and HTTPS smoke failures, automatic rollback, retry, manual rollback and stale-run guard passed.'
