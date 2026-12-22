@@ -121,7 +121,8 @@ def test_desktop_callback_roles_activity_and_logout_all(desktop_client, monkeypa
     stranger = TestClient(app, base_url=STAGING_ORIGIN, follow_redirects=False)
     assert stranger.get(callback).headers["location"].endswith("login=invalid")
 
-    mini = TestClient(app, base_url="https://mini.invalid")
+    mini = TestClient(app, base_url="https://mini.invalid",
+                      headers={"Origin": "https://mini.invalid"})
     proof = signed_data(STAFF_ID)
     assert mini.post("/api/v1/auth/telegram", json={"init_data": proof}).status_code == 204
     assert mini.post("/api/v1/auth/telegram", json={"init_data": proof}).status_code == 401
@@ -197,7 +198,8 @@ def test_deactivated_staff_is_forbidden_and_old_sessions_stay_revoked(
     monkeypatch.setattr("app.desktop_auth.exchange",
                         lambda *_: TelegramIdentity(REVOCATION_ID, "subject"))
     assert desktop_client.get(callback_url(desktop_client)).headers["location"].endswith("login=ok")
-    mini = TestClient(app, base_url="https://mini.invalid")
+    mini = TestClient(app, base_url="https://mini.invalid",
+                      headers={"Origin": "https://mini.invalid"})
     assert mini.post("/api/v1/auth/telegram",
                      json={"init_data": signed_data(REVOCATION_ID)}).status_code == 204
     with Session(engine) as db, db.begin():

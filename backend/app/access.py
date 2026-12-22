@@ -2,6 +2,7 @@ import os
 from datetime import datetime, timedelta
 from hmac import compare_digest
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Cookie, Depends, HTTPException, Request
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -75,6 +76,37 @@ def mini_staff(session: Session, value: str | None, *, lock: bool = False) -> St
     return staff
 
 
+def _http_origin(url: str) -> str | None:
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.scheme not in {"http", "https"} or not parts.hostname
+            or parts.username is not None or parts.password is not None
+        ):
+            return None
+        host = parts.hostname
+        if ":" in host:
+            host = f"[{host}]"
+        port = parts.port
+        default_port = 443 if parts.scheme == "https" else 80
+        if port is not None and port != default_port:
+            host += f":{port}"
+        return f"{parts.scheme}://{host}"
+    except ValueError:
+        return None
+
+
+def require_mini_origin(request: Request) -> None:
+    # Mini App fetches run on the app's origin, including inside Telegram Web.
+    # Proxy and Host headers do not establish the browser origin.
+    expected = _http_origin(os.getenv("PUBLIC_URL", ""))
+    origins = request.headers.getlist("origin")
+    if not origins:
+        referers = request.headers.getlist("referer")
+        origins = [_http_origin(referers[0]) or ""] if len(referers) == 1 else []
+    if not expected or origins != [expected]:
+        raise HTTPException(403, "Недействительный источник запроса")
+
 def desktop_csrf(token: str) -> str:
     return digest("desktop-csrf:" + token)
 
@@ -132,7 +164,10 @@ def authenticated(
             STAGING_ORIGIN, PRODUCTION_ORIGIN,
         }:
             return desktop_actor(session, request)[0].telegram_id
-        return mini_staff(session, session_cookie).telegram_id
+        staff = mini_staff(session, session_cookie)
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            require_mini_origin(request)
+        return staff.telegram_id
 
 
 Employee = Annotated[int, Depends(authenticated)]

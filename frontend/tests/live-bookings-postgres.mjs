@@ -16,7 +16,7 @@ const target = {
 async function other(suffix, method, body, expected) {
   const response = await fetch(api + endpoint + suffix, {
     method,
-    headers: { Cookie: 'booking_session=' + sessions[1], 'Content-Type': 'application/json' },
+    headers: { Origin: 'http://127.0.0.1:4173', Cookie: 'booking_session=' + sessions[1], 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   assert.equal(response.status, expected, await response.clone().text())

@@ -4,7 +4,6 @@ from datetime import time
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,7 +11,6 @@ from app.access import SESSION_NAME, serializer
 from app.booking_models import AuditEvent, GuestProfile, NotificationJob, Reservation, VenueRecord
 from app.bootstrap import main as bootstrap_owner
 from app.db import Staff, engine
-from app.main import app
 from app.staff_profiles import record_profile
 
 pytestmark = pytest.mark.skipif(
@@ -20,12 +18,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_booking_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_booking_lifecycle(mini_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "301")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     bootstrap_owner()
     assert record_profile(301, "Мария", "Соколова", "maria_sokolova", request_access=True)
-    client = TestClient(app)
+    client = mini_client()
     client.cookies.set(SESSION_NAME, serializer().dumps(301))
     path = "/api/v1/venues/restaurant"
     payload = {
@@ -33,7 +31,16 @@ def test_booking_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
         "name": "Анна Волкова", "phone": "8 000 000-00-42", "count": 4,
         "comment": "У окна",
     }
-    created = client.post(path + "/reservations", json=payload)
+    for origin in ("https://other.invalid", "http://sibling.testserver", "null"):
+        assert client.post(path + "/reservations", json=payload,
+                           headers={"Origin": origin, "Referer": "http://testserver/"}
+                           ).status_code == 403
+    trusted_origin = client.headers.pop("Origin")
+    assert client.post(path + "/reservations", json=payload,
+                       headers={"X-Forwarded-Host": "testserver"}).status_code == 403
+    created = client.post(path + "/reservations", json=payload,
+                          headers={"Referer": "http://testserver/calendar"})
+    client.headers["Origin"] = trusted_origin
     assert created.status_code == 201, created.text
     assert created.json()["phone"] == "+70000000042"
     for phone in ("+7 (000) 000-00-42", "8 000 000-00-42", "0000000042", "0042"):
@@ -87,11 +94,11 @@ def test_booking_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "actor" not in history[0]
 
 
-def test_staff_request_grant_and_revoke(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_staff_request_grant_and_revoke(mini_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "401")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     bootstrap_owner()
-    client = TestClient(app)
+    client = mini_client()
     client.cookies.set(SESSION_NAME, serializer().dumps(401))
     path = "/api/v1/staff"
 
@@ -109,7 +116,7 @@ def test_staff_request_grant_and_revoke(monkeypatch: pytest.MonkeyPatch) -> None
     assert all(p["telegram_id"] != "402" for p in client.get(path).json())
 
 @pytest.fixture
-def replay_bookings(monkeypatch: pytest.MonkeyPatch):
+def replay_bookings(mini_client, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SESSION_SECRET", "synthetic-booking-replay")
     actors = (87301, 87302)
     venues = [f"replay-{uuid4().hex[:12]}" for _ in range(2)]
@@ -124,7 +131,7 @@ def replay_bookings(monkeypatch: pytest.MonkeyPatch):
                 digest_at=time(10), reminder_minutes=30, chat_id=-10001,
                 booking_notifications={"created": True},
             ))
-    clients = [TestClient(app), TestClient(app)]
+    clients = [mini_client(), mini_client()]
     for actor, client in zip(actors, clients, strict=True):
         client.cookies.set(SESSION_NAME, serializer().dumps(actor))
     paths = [f"/api/v1/venues/{venue}/reservations" for venue in venues]

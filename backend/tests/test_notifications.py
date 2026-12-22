@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 from aiogram import Bot
 from aiogram.enums import ParseMode
-from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,7 +16,6 @@ from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.bootstrap import main as bootstrap_owner
 from app.bot import confirm_in_chat
 from app.db import Staff, engine
-from app.main import app
 from app.notification_settings import DEFAULT_FLAGS
 from app.notifications import process
 
@@ -38,6 +36,7 @@ def new_venue(session: Session) -> VenueRecord:
 
 @pytest.mark.parametrize("event", [False, True])
 def test_slow_telegram_does_not_block_booking_update(
+    mini_client,
     monkeypatch: pytest.MonkeyPatch, event: bool,
 ) -> None:
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "501")
@@ -61,7 +60,7 @@ def test_slow_telegram_does_not_block_booking_update(
             due_at=now, attempts=0, finished=False, event_kind="created" if event else None,
         ))
 
-    client = TestClient(app)
+    client = mini_client()
     client.cookies.set(SESSION_NAME, serializer().dumps(501))
 
     async def scenario() -> None:
@@ -141,7 +140,7 @@ def test_digest_retry_resumes_from_unsent_part(monkeypatch: pytest.MonkeyPatch) 
         ]
 
 
-def test_booking_event_preferences_and_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_booking_event_preferences_and_delivery(mini_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "601")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     bootstrap_owner()
@@ -152,9 +151,9 @@ def test_booking_event_preferences_and_delivery(monkeypatch: pytest.MonkeyPatch)
         other_venue_id = new_venue(session).id
         session.add(Staff(telegram_id=602, role="waiter", active=True))
 
-    admin = TestClient(app)
+    admin = mini_client()
     admin.cookies.set(SESSION_NAME, serializer().dumps(601))
-    waiter = TestClient(app)
+    waiter = mini_client()
     waiter.cookies.set(SESSION_NAME, serializer().dumps(602))
     base = f"/api/v1/venues/{venue_id}"
     settings = admin.get(base + "/settings").json()
@@ -214,7 +213,7 @@ def test_booking_event_preferences_and_delivery(monkeypatch: pytest.MonkeyPatch)
     assert telegram.send_message.await_count == 1
 
 @pytest.fixture
-def event_booking(monkeypatch: pytest.MonkeyPatch):
+def event_booking(mini_client, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "631")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     bootstrap_owner()
@@ -224,7 +223,7 @@ def event_booking(monkeypatch: pytest.MonkeyPatch):
         venue.booking_notifications = dict.fromkeys(("created", "status_changed", "cancelled", "arrived"), True)
         venue_id = venue.id
 
-    client = TestClient(app)
+    client = mini_client()
     client.cookies.set(SESSION_NAME, serializer().dumps(631))
     base = f"/api/v1/venues/{venue_id}"
     booking_id = uuid4()

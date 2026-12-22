@@ -1,7 +1,6 @@
 import base64
 import json
 import logging
-import os
 from datetime import datetime, timedelta
 from hmac import digest as hmac_digest
 from secrets import token_urlsafe
@@ -28,6 +27,7 @@ from app.access import (
     desktop_actor,
     desktop_csrf,
     mini_staff,
+    require_mini_origin,
     require_origin,
 )
 from app.auth_models import DesktopSession, OIDCAttempt, OIDCIdentity
@@ -387,7 +387,9 @@ def logout_all(request: Request, response: Response) -> None:
         if DESKTOP_COOKIE in request.cookies:
             staff, _, _, now = desktop_actor(session, request, lock=True)
         else:
-            require_origin(request, os.getenv("PUBLIC_URL", "").rstrip("/"), "mini-app")
+            require_mini_origin(request)
+            if request.headers.get("X-Booking-CSRF") != "mini-app":
+                raise HTTPException(403, "Недействительный запрос")
             staff = mini_staff(session, request.cookies.get(SESSION_NAME), lock=True)
             now = db_now(session)
         staff.session_epoch += 1

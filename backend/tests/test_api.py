@@ -60,22 +60,26 @@ def test_openapi_documents_conflict_body_and_version_headers() -> None:
             assert header.get("required", False) == (code == "settings_version_conflict")
 
 
-def test_expired_and_tampered_telegram_data(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_expired_and_tampered_telegram_data(mini_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BOT_TOKEN", TOKEN)
-    client = TestClient(app)
+    client = mini_client()
+    response = client.post("/api/v1/auth/telegram", json={"init_data": signed_data(123)},
+                           headers={"Origin": "https://other.invalid"})
+    assert response.status_code == 403
+    assert "set-cookie" not in response.headers
     for data in [signed_data(123, age_minutes=10), signed_data(123) + "0", "x"]:
         assert client.post("/api/v1/auth/telegram", json={"init_data": data}).status_code == 401
 
 
 @pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL")
-def test_telegram_login_and_venues(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_telegram_login_and_venues(mini_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BOT_TOKEN", TOKEN)
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "123")
     monkeypatch.setenv("APP_VERSION", "0.1.0")
     monkeypatch.setenv("BOOKING_DEPLOY_ENV", "restaurant-booking-staging")
     bootstrap_owner()
-    client = TestClient(app)
+    client = mini_client()
     assert client.get("/api/health/ready").status_code == 200
     assert client.post(
         "/api/v1/auth/telegram", json={"init_data": signed_data(456)}

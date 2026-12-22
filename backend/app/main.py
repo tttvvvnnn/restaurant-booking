@@ -2,7 +2,7 @@ import os
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -14,6 +14,7 @@ from app.access import (
     Employee,
     active_role,
     db_now,
+    require_mini_origin,
     serializer,
     staff_role,
 )
@@ -66,8 +67,9 @@ def ready() -> dict[str, str]:
 
 
 @app.post("/api/v1/auth/telegram", status_code=204)
-def login(request: TelegramLogin, response: Response) -> None:
-    data = verify_init_data(request.init_data)
+def login(payload: TelegramLogin, response: Response, request: Request) -> None:
+    require_mini_origin(request)
+    data = verify_init_data(payload.init_data)
     fresh(data, datetime.now(UTC))
     if data.user is None:
         raise HTTPException(401, "Откройте приложение заново в Telegram")

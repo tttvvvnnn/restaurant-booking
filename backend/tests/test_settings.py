@@ -10,14 +10,13 @@ from sqlalchemy.orm import Session
 from app.access import SESSION_NAME, serializer
 from app.booking_models import NotificationJob, VenueRecord
 from app.db import Staff, engine
-from app.main import app
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_POSTGRES_TESTS") != "1", reason="requires migrated PostgreSQL",
 )
 
 
-def test_settings_versions_protect_two_administrators(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_settings_versions_protect_two_administrators(mini_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SESSION_SECRET", "synthetic-settings-test")
     actor_ids = (88201, 88202, 88203)
     venue_ids = [f"test-{uuid4().hex[:12]}" for _ in range(2)]
@@ -34,7 +33,7 @@ def test_settings_versions_protect_two_administrators(monkeypatch: pytest.Monkey
             ))
 
     def client(actor: int) -> TestClient:
-        result = TestClient(app)
+        result = mini_client()
         result.cookies.set(SESSION_NAME, serializer().dumps(actor))
         return result
 

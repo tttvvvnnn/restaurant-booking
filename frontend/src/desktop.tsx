@@ -4,6 +4,7 @@ import {
   ArrowRight, Building2, ChevronDown, CircleAlert, Clock3, LayoutGrid,
   LoaderCircle, LogOut, Monitor, PanelLeftClose, PanelLeftOpen, Send, ShieldCheck,
 } from 'lucide-react'
+import { checkVenueAccess } from './api'
 import type { components } from './api-schema'
 import './desktop.css'
 
@@ -145,6 +146,40 @@ function Confirm({ title, detail, busy, cancel, confirm }: {
   </dialog>
 }
 
+function Overview({ role, expired, openSessions }: {
+  role: string; expired: () => void; openSessions: () => void
+}) {
+  const [venues, setVenues] = useState('')
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    void checkVenueAccess(controller.signal).then(result => {
+      if (controller.signal.aborted) return
+      if (result.access !== 'active') {
+        expired()
+        return
+      }
+      const names = result.data.venues.map(venue => venue.name)
+      setVenues(new Intl.ListFormat('ru', { type: 'conjunction' }).format(names))
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true)
+    })
+    return () => controller.abort()
+  }, [expired])
+
+  return <>
+    <div className="page-heading"><div><h1>Обзор</h1><p>Управление доступом к панели заведений.</p></div></div>
+    <section className="panel overview-card">
+      <span className="device-icon"><ShieldCheck size={22} /></span>
+      <div><h2>Вы вошли в систему</h2><p aria-live="polite">
+        {role}{venues && ' · ' + venues}{error && ' · Не удалось загрузить заведения'}
+      </p></div>
+      <button className="secondary" onClick={openSessions}><Monitor size={16} />Активные сеансы</button>
+    </section>
+    <p className="session-note"><Clock3 size={15} />Сеанс завершается после часа бездействия.</p>
+  </>
+}
+
 function Dashboard({ session, expired, signedOut, updateSession }: {
   session: Session; expired: () => void; signedOut: () => void; updateSession: (data: Session) => void
 }) {
@@ -241,15 +276,8 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
       </header>
       <main className="content">
         {message && <div className="notice" role="alert"><CircleAlert size={18} />{message}</div>}
-        {section === 'sessions' ? <Sessions session={session} end={end} /> : <>
-          <div className="page-heading"><div><h1>Обзор</h1><p>Управление доступом к панели заведений.</p></div></div>
-          <section className="panel overview-card">
-            <span className="device-icon"><ShieldCheck size={22} /></span>
-            <div><h2>Вы вошли в систему</h2><p>{role} · ПивБар и Пицца Паста Гриль</p></div>
-            <button className="secondary" onClick={() => navigate('sessions')}><Monitor size={16} />Активные сеансы</button>
-          </section>
-          <p className="session-note"><Clock3 size={15} />Сеанс завершается после часа бездействия.</p>
-        </>}
+        {section === 'sessions' ? <Sessions session={session} end={end} /> :
+          <Overview role={role} expired={expired} openSessions={() => navigate('sessions')} />}
       </main>
     </div>
     {logoutAll && <Confirm title="Выйти на всех устройствах?"

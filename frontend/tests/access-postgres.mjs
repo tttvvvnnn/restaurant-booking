@@ -20,7 +20,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECU
 
 async function admin(path, method, status, body) {
   const response = await fetch(server + path, {
-    method, headers: { Cookie: 'booking_session=' + sessions[0], 'Content-Type': 'application/json' },
+    method, headers: { Origin: 'http://127.0.0.1:4173', Cookie: 'booking_session=' + sessions[0], 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   assert.equal(response.status, status, await response.clone().text())
