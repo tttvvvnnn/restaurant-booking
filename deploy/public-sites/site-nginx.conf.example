@@ -1,0 +1,23 @@
+# Replace SERVER_NAME, UPSTREAM and the staging certificate paths for each site.
+# Use the existing ACME configuration and validate nginx -t before reload.
+server {
+    listen 80;
+    server_name SERVER_NAME;
+    return 301 https://$host$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name SERVER_NAME;
+    ssl_certificate /etc/letsencrypt/live/SERVER_NAME/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/SERVER_NAME/privkey.pem;
+
+    proxy_hide_header X-Robots-Tag;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    location ~ ^/(api|admin|staff|sitemap\.xml)(/|$) { return 404; }
+    location / {
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_pass http://UPSTREAM;
+    }
+}

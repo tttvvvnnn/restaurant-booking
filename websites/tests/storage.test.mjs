@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import {
   mediaResponse,
   migrate,
+  verifyStore,
   publish,
   published,
   seed,
@@ -177,6 +178,7 @@ test("FIX-02 rejects reusing media keys and protects published bytes", async (t)
   await writeFile(join(dir, "objects", digest(otherImage)), original);
   assert.equal((await mediaResponse(root, "bar", "new-hero.webp")).status, 404);
   assert.equal((await published(root, "bar")).version, "v1");
+  await assert.rejects(verifyStore(root, "bar"), /integrity/);
   await assert.rejects(publish(root, "bar", "v2", "rollback"), /integrity/);
   await publish(root, "bar", "v1", "rollback");
   assert.deepEqual(
@@ -197,6 +199,7 @@ test("trusted legacy migration preserves both active and previous versions", asy
     JSON.stringify({ active: "v1", history: [v1] }),
   );
   await migrate(root, "bar");
+  assert.equal(await verifyStore(root, "bar"), "v2");
   assert.equal((await published(root, "bar")).version, "v2");
   await publish(root, "bar", "v1", "rollback");
   assert.equal((await published(root, "bar")).version, "v1");

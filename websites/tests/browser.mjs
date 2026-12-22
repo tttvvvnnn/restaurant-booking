@@ -27,6 +27,7 @@ const apps = [
   ["chooser", 4403],
 ];
 const servers = [];
+const revision = "0123456789abcdef".repeat(2) + "01234567";
 try {
   for (const id of ["bar", "italia"]) await seed(root, id, resolve("seed"));
   for (const [site, port] of apps) {
@@ -38,6 +39,8 @@ try {
       BAR_URL: base(4401),
       ITALIA_URL: base(4402),
       CHOOSER_URL: base(4403),
+      PUBLIC_STAGING: "true",
+      SITE_REVISION: revision,
     };
     delete env.SITE_TARGET;
     const server = spawn(
@@ -73,9 +76,15 @@ try {
     page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   for (const [site, port, id] of apps) {
     for (const path of id ? ["/", "/menu", "/drinks"] : ["/"]) {
+      const url = base(port) + path;
+      const response = await fetch(url, { redirect: "manual" });
+      assert.equal(response.status, 200, url);
+      assert.equal(response.headers.get("x-site-component"), site, url);
+      assert.equal(response.headers.get("x-site-revision"), revision, url);
+      assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow", url);
       for (const width of widths) {
         await page.setViewportSize({ width, height: 900 });
-        await page.goto(base(port) + path);
+        await page.goto(url);
         await page.evaluate(() => document.fonts.ready);
         assert(await check(), site + path + " overflow at " + width);
         if (output && [390, 1440].includes(width)) {

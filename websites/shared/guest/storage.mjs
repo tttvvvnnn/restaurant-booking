@@ -126,6 +126,20 @@ async function firstUsable(dir, data) {
   return null;
 }
 
+// Backup verification is stricter than SSR fallback: every retained object must be intact.
+export async function verifyStore(root, id) {
+  const dir = venuePath(root, id);
+  const states = await Promise.all(
+    journals.map((name) => readJournal(dir, name, id)),
+  );
+  if (!states[0].data || states.some((state) => state.invalid))
+    throw Error("Invalid archive journal for " + id);
+  const data = combine(states);
+  for (const [name, hash] of registeredMedia(data.history))
+    await publishedBytes(dir, name, hash);
+  return data.active;
+}
+
 export async function published(root, id) {
   const dir = venuePath(root, id);
   for (const name of journals) {
