@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { checkCmsContent } from './cms-content.mjs'
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE || undefined })
 try {
@@ -100,7 +101,7 @@ try {
   await page.goto('http://127.0.0.1:4173/desktop.html')
   await page.getByRole('button', { name: booking.name, exact: true }).waitFor()
   assert.equal(await select.inputValue(), 'one')
-  assert.equal(await nav.getByRole('button', { name: /Закрытия|Настройки/ }).count(), 0)
+  assert.equal(await nav.getByRole('button', { name: /Закрытия|Настройки|Контент/ }).count(), 0)
   assert.equal(venueRequests, 1)
   await page.getByRole('button', { name: 'Свернуть панель' }).click()
   await page.getByRole('button', { name: 'Развернуть панель' }).click()
@@ -155,6 +156,7 @@ try {
   await page.getByRole('heading', { name: 'Уведомления', exact: true }).waitFor()
   await screenshot('settings')
   assert.deepEqual(unexpected, [])
+  await checkCmsContent(page, nav)
 } finally {
   await browser.close()
 }

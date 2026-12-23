@@ -159,7 +159,7 @@ function chooserNames(snapshot) {
   return names;
 }
 
-export async function mediaResponse(root, id, name, scope = "venue") {
+export async function mediaResponse(root, id, name, scope = "venue", publishedVersion) {
   const match = mediaPattern.exec(name ?? "");
   if (!match) return new Response(null, { status: 404 });
   const dir = venuePath(root, id);
@@ -167,6 +167,7 @@ export async function mediaResponse(root, id, name, scope = "venue") {
     const { data } = await readJournal(dir, journal, id);
     const entry = data?.history.find(
       ({ snapshot, files }) =>
+        (publishedVersion === undefined || snapshot.version === publishedVersion) &&
         Object.hasOwn(files, name) &&
         (scope !== "chooser" || chooserNames(snapshot).includes(name)),
     );

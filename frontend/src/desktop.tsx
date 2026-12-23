@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowRight, Building2, CalendarDays, ChevronDown, CircleAlert, ClipboardList, Inbox, LayoutGrid, Lock, Settings,
+  ArrowRight, Building2, CalendarDays, ChevronDown, CircleAlert, ClipboardList, FileText, Inbox, LayoutGrid, Lock, Settings,
   LoaderCircle, LogOut, Monitor, PanelLeftClose, PanelLeftOpen, Send, ShieldCheck,
 } from 'lucide-react'
 import { checkVenueAccess, type VenueList } from './api'
 import { protectedBookingCall } from './bookingApi'
 import { DesktopWorkspace, type WorkSection } from './DesktopWorkspace'
+import { CmsWorkspace } from './CmsWorkspace'
+import { cmsSites } from './cmsApi'
 import { FormProtection, useLeaveForm } from './FormProtection'
+import { useLiveData } from './useLiveData'
 import type { components } from './api-schema'
 import './style.css'
 import './desktop.css'
@@ -17,7 +20,7 @@ const desktop = auth + '/desktop'
 type Session = components['schemas']['SessionView']
 type Device = components['schemas']['SessionItem']
 type Mode = 'off' | 'enabled' | 'smoke'
-type Section = WorkSection | 'sessions'
+type Section = WorkSection | 'sessions' | 'content'
 const navigation = [
   { id: 'overview', name: 'Обзор', icon: LayoutGrid },
   { id: 'calendar', name: 'Календарь', icon: CalendarDays },
@@ -25,6 +28,7 @@ const navigation = [
   { id: 'requests', name: 'Заявки', icon: Inbox },
   { id: 'closures', name: 'Закрытия', icon: Lock, restricted: true },
   { id: 'settings', name: 'Настройки', icon: Settings, restricted: true },
+  { id: 'content', name: 'Контент', icon: FileText, restricted: true },
   { id: 'sessions', name: 'Сеансы', icon: Monitor },
 ] satisfies { id: Section; name: string; icon: typeof Monitor; restricted?: boolean }[]
 
@@ -165,11 +169,12 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
   const [requestedSection, setSection] = useState<Section>('overview')
   const [accessible, setAccessible] = useState<VenueList>()
   const [venueId, setVenueId] = useState('')
+  const [siteId, setSiteId] = useState('')
   const [venueError, setVenueError] = useState(false)
   const [viewRevision, resetWorkspace] = useState(0)
   const leave = useLeaveForm()
   const admin = session.role === 'admin'
-  const section = !admin && (requestedSection === 'settings' || requestedSection === 'closures')
+  const section = !admin && (requestedSection === 'settings' || requestedSection === 'closures' || requestedSection === 'content')
     ? 'overview' : requestedSection
   const venue = accessible?.venues.find(item => item.id === venueId) ?? accessible?.venues[0]
   const scope = useMemo(() => new AbortController(), [session.csrf])
@@ -177,6 +182,13 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
   const bookingCall = useMemo(() => protectedBookingCall(scope.signal, code => {
     if (code === 401) expired()
   }, session.csrf), [scope, session.csrf, expired])
+  const content = section === 'content'
+  const sites = useLiveData(content ? 'sites' : undefined,
+    useCallback(signal => cmsSites(bookingCall, signal), [bookingCall]))
+  const siteList = sites.result?.data
+  const site = siteList?.find(item => item.id === siteId) ?? siteList?.find(item => item.id === venue?.id) ?? siteList?.[0]
+  const selection = content ? site : venue
+  const selectionLabel = content ? 'Сайт' : 'Заведение'
 
   const fetchVenues = useCallback(async (signal: AbortSignal) => {
     setVenueError(false)
@@ -262,13 +274,14 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
     </aside>
     <div className="workspace">
       <header className="topbar">
-        <label className="desk-venue"><span>Заведение</span>
-          <select aria-label="Заведение" value={venue?.id ?? ''} disabled={!venue} onChange={event => {
+        <label className="desk-venue"><span>{selectionLabel}</span>
+          <select aria-label={selectionLabel} value={selection?.id ?? ''} disabled={!selection} onChange={event => {
             const id = event.target.value
-            leave(() => { setVenueId(id); setMessage('') })
+            leave(() => { (content ? setSiteId : setVenueId)(id); setMessage('') })
           }}>
-            {!venue && <option value="">{venueError ? 'Недоступно' : 'Выберите заведение'}</option>}
-            {accessible?.venues.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            {!selection && <option value="">{(content ? sites.result?.error : venueError)
+              ? 'Недоступно' : content ? 'Выберите сайт' : 'Выберите заведение'}</option>}
+            {(content ? siteList : accessible?.venues)?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
         <details className="user" ref={menu}>
@@ -292,7 +305,11 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
       </header>
       <main className="content">
         {message && <div className="notice" role="alert"><CircleAlert size={18} />{message}</div>}
-        {section === 'sessions' ? <Sessions session={session} end={end} /> : accessible && venue
+        {section === 'content' ? site ? <CmsWorkspace key={site.id} site={site} request={bookingCall} />
+          : sites.result?.error ? <div className="desk-error" role="alert">Не удалось загрузить сайты.
+            <button className="secondary" onClick={() => sites.refresh()}>Повторить</button></div>
+            : <p role="status">{siteList ? 'Доступных сайтов нет.' : 'Загружаем сайты…'}</p>
+        : section === 'sessions' ? <Sessions session={session} end={end} /> : accessible && venue
           ? <DesktopWorkspace key={venue.id + ':' + viewRevision} venue={venue} venues={accessible.venues}
             admin={admin} section={section} selectSection={setSection} request={bookingCall} version={accessible.version ?? undefined} />
           : venueError ? <div className="desk-error" role="alert">Не удалось загрузить заведения. <button

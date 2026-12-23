@@ -20,6 +20,9 @@ export type Venue = {
   city?: string;
   kind: string;
   card: string;
+  menuTitle?: string;
+  menuNote?: string;
+  drinksNote?: string;
   logo: string;
   intro: string;
   story: string;
@@ -44,7 +47,9 @@ export type Venue = {
       photo?: string;
     }[]
   >;
-  contacts: { address?: string; phone?: string; hours: string[]; vk?: string };
+  contacts: {
+    address?: string; phone?: string; hours: string[]; vk?: string; email?: string; mapUrl?: string;
+  };
   booking: {
     enabled: boolean;
     weekday: number;
@@ -53,5 +58,5 @@ export type Venue = {
     minutes: number[];
   };
 };
-export const photo = (file: string) =>
-  "/assets/" + encodeURIComponent(file) + ".webp";
+export const photo = (file: string, assetBase = "/assets/") =>
+  assetBase + encodeURIComponent(file) + ".webp";

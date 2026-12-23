@@ -8,10 +8,12 @@ export default function Catalog({
   groups,
   drinks,
   widths,
+  assetBase = "/assets/",
 }: {
   groups: Category;
   drinks: boolean;
   widths: Record<string, number>;
+  assetBase?: string;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState("");
@@ -94,9 +96,9 @@ export default function Catalog({
                 <div key={id} className="dish">
                   {image && (
                     <img
-                      src={"/assets/" + encodeURIComponent(image) + ".webp"}
+                      src={assetBase + encodeURIComponent(image) + ".webp"}
                       loading="lazy"
-                      srcSet={sources(image, widths)}
+                      srcSet={sources(image, widths, assetBase)}
                       sizes="(max-width:700px) 92vw, 220px"
                       alt=""
                     />

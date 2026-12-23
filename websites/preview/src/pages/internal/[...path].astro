@@ -1,0 +1,51 @@
+---
+import { resolve } from "node:path";
+import Page from "../../../../shared/guest/VenuePage.astro";
+import { projectVenue } from "../../../../shared/guest/page.mjs";
+import { mediaResponse, published } from "../../../../shared/guest/storage.mjs";
+import { snapshotSchema, version } from "../../../../shared/guest/schema.mjs";
+
+const missing = () => new Response(null, { status: 404 });
+const [operation, site, choice, name, extra] = (Astro.params.path ?? "").split("/");
+if (extra || (site !== "bar" && site !== "italia")) return missing();
+
+const root = resolve(process.env.CONTENT_DIR ?? ".local-content");
+Astro.response.headers.set("Cache-Control", "private, no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+if (Astro.request.method === "GET" && operation === "snapshot" && !choice) {
+  try {
+    return Response.json(await published(root, site), { headers: Astro.response.headers });
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+}
+if (Astro.request.method === "GET" && operation === "media" && name &&
+    version.safeParse(choice).success) {
+  return mediaResponse(root, site, name, "venue", choice);
+}
+if (Astro.request.method !== "POST" || operation !== "render" || name ||
+    !["home", "menu", "drinks"].includes(choice)) return missing();
+
+const { published: original, draft, prefix } = await Astro.request.json();
+const snapshot = snapshotSchema.parse(original);
+const expectedSite = site === "bar" ? "beer-bar" : "restaurant";
+const allowedPrefix = new RegExp(
+  "^/api/v1/cms/sites/" + expectedSite + "/previews/[a-f0-9-]{36}$",
+);
+if (snapshot.id !== site || typeof prefix !== "string" || !allowedPrefix.test(prefix))
+  return missing();
+const { order, ...modules } = draft.structure;
+const venue = projectVenue({
+  ...snapshot,
+  ...draft.hero,
+  ...draft.about,
+  ...draft.feature,
+  ...draft.menu,
+  ...draft.drinks,
+  contacts: draft.contacts,
+  order,
+  modules: { ...snapshot.modules, ...modules, contacts: true },
+});
+---
+
+<Page venue={venue} page={choice} previewPrefix={prefix} />
