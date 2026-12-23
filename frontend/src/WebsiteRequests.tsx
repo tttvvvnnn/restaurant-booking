@@ -296,8 +296,8 @@ function RequestHeader({ title, venueName, back, refresh }: {
   </>
 }
 
-export function WebsiteRequests({ api, venueId, venueName, initialRequestId, onBack, onCalendar, onBooking }: {
-  api: Api; venueId: string; venueName: string; initialRequestId?: string
+export function WebsiteRequests({ api, venueId, venueName, initialRequestId, onBack, onCalendar, onBooking, desktop = false }: {
+  api: Api; venueId: string; venueName: string; initialRequestId?: string; desktop?: boolean
   onBack: () => void; onCalendar: (date: string) => void; onBooking: (booking: Booking) => void
 }) {
   const [confirmed, setConfirmed] = useState<Booking>()
@@ -308,17 +308,19 @@ export function WebsiteRequests({ api, venueId, venueName, initialRequestId, onB
   const [status, setStatus] = useState<Status | ''>('')
   const load = useCallback((signal: AbortSignal) =>
     api.websiteRequests(pageSize, offset, view, status, signal), [api, offset, view, status])
-  const queue = useLiveData(selected ? undefined : [venueId, view, status, offset, revision].join(':'), load)
+  const leave = useLeaveForm()
+  const queue = useLiveData(selected && !desktop ? undefined : [venueId, view, status, offset, revision].join(':'), load)
   const page = queue.result?.data
 
-  if (selected) return <RequestCard key={selected} api={api} id={selected} venueName={venueName}
+  const detail = selected ? <RequestCard key={selected} api={api} id={selected} venueName={venueName}
     onBack={() => setSelected(undefined)} onBooking={onBooking}
     onChanged={() => { setRevision(num => num + 1); setOffset(0) }}
     onConfirmed={booking => {
       setConfirmed(booking); setSelected(undefined); setOffset(0); setRevision(value => value + 1)
-    }} />
+    }} /> : null
+  if (detail && !desktop) return detail
 
-  return <>
+  const list = <>
     <RequestHeader title="Заявки" venueName={venueName} back={onBack} refresh={() => queue.refresh()} />
     <div className="website-request-tabs">
       {(['active', 'history'] as const).map(item => <Button key={item} variant="outline" aria-pressed={view === item}
@@ -347,7 +349,8 @@ export function WebsiteRequests({ api, venueId, venueName, initialRequestId, onB
         </section> : <ul className="stack list-none p-0" aria-label="Заявки с сайта" role="list">
           {page.entries.map(entry => <li key={entry.id}>
             <Button className="website-request-row w-full justify-between text-left"
-              onClick={() => { setConfirmed(undefined); setSelected(entry.id) }}>
+              aria-current={desktop && selected === entry.id ? "true" : undefined}
+              onClick={() => leave(() => { setConfirmed(undefined); setSelected(entry.id) })}>
               <span className="website-request-row-content"><strong className="[overflow-wrap:anywhere]">{entry.name}</strong>
                 <span className="muted">{dateLabel(entry)} · Гостей: {entry.count}</span>
                 <span><StatusBadge status={entry.status} /></span></span>
@@ -363,4 +366,10 @@ export function WebsiteRequests({ api, venueId, venueName, initialRequestId, onB
           <Button variant="outline" onClick={() => setOffset(value => value + pageSize)}>Следующие</Button>}
       </div>}
   </>
+  return desktop ? <div className="desk-columns desk-requests">
+    <section className="desk-card">{list}</section>
+    <section className="desk-card desk-editor" aria-label="Карточка заявки">
+      {detail ?? <p className="desk-empty">Выберите заявку из списка.</p>}
+    </section>
+  </div> : list
 }

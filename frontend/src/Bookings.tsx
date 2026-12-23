@@ -23,26 +23,26 @@ import { useLiveData } from './useLiveData'
 import { WebsiteRequests } from './WebsiteRequests'
 import { fieldMessages } from './apiErrors'
 
-const statuses: Record<Status, string> = {
+export const statuses: Record<Status, string> = {
   new: 'Новая', confirmed: 'Подтверждена', arrived: 'Гости пришли',
   no_show: 'Не пришли', cancelled: 'Отменена',
 }
-const statusEntries = Object.entries(statuses) as [Status, string][]
+export const statusEntries = Object.entries(statuses) as [Status, string][]
 const statusIcons = { new: Clock, confirmed: Check, arrived: CheckCheck, no_show: UserX, cancelled: CloseIcon }
 type Api = ReturnType<typeof venueApi>
 const clock = (time: string) => time.slice(0, 5)
 const message = (error: unknown) => error instanceof Error ? error.message : 'Произошла ошибка.'
 const dayKey = (date: Date) => date.toISOString().slice(0, 10)
-const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
+export const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const plural = new Intl.PluralRules('ru')
 const noShowNoun: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'неявка', few: 'неявки' }
 
-function closuresOnDay(closures: Closure[], day: string) {
+export function closuresOnDay(closures: Closure[], day: string) {
   return closures.filter((item) => item.starts_at.slice(0, 10) <= day && item.ends_at.slice(0, 16) > day + 'T00:00')
 }
 
-function fullyClosed(closures: Closure[], day: string) {
+export function fullyClosed(closures: Closure[], day: string) {
   let end = day + 'T00:00'
   for (const item of closures) {
     const starts = item.starts_at.slice(0, 16)
@@ -53,7 +53,7 @@ function fullyClosed(closures: Closure[], day: string) {
   return end >= offsetDay(day, 1) + 'T00:00'
 }
 
-function closureWarning(entry: Booking, closures: Closure[]) {
+export function closureWarning(entry: Booking, closures: Closure[]) {
   if (!['new', 'confirmed', 'arrived'].includes(entry.status)) return undefined
   const starts = entry.date + 'T' + clock(entry.time)
   if (closures.some((item) => item.starts_at.slice(0, 16) <= starts && starts < item.ends_at.slice(0, 16))) return 0
@@ -522,7 +522,7 @@ function BookingRow({ entry, showDate, overlap, revealed, reveal, onOpen, onCall
   </div>
 }
 
-function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
+export function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
   const number = useRef<HTMLInputElement>(null)
   const [feedback, setFeedback] = useState('')
   const telegram = window.Telegram?.WebApp
@@ -558,7 +558,7 @@ function CallSheet({ phone, onClose }: { phone: string; onClose: () => void }) {
   </Sheet>
 }
 
-function StatusSheet({ entry, pending, onClose, onSelect }: {
+export function StatusSheet({ entry, pending, onClose, onSelect }: {
   entry: Booking; pending: boolean; onClose: () => void; onSelect: (status: Status) => void
 }) {
   return <Sheet onClose={() => { if (!pending) onClose() }}>
@@ -580,7 +580,7 @@ function invalidBookingFields(fields: Fields) {
   }
 }
 
-function BookingForm({ api, venue, initial, day, onStatus, onCall, onEdit, onReplayOpen, done }: {
+export function BookingForm({ api, venue, initial, day, onStatus, onCall, onEdit, onReplayOpen, done }: {
   api: Api; venue: Venue; initial?: Booking; day: string
   onStatus: (booking: Booking) => void
   onCall: (phone: string) => void
