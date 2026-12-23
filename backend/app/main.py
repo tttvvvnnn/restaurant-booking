@@ -22,6 +22,7 @@ from app.admin import router as admin_router
 from app.booking import router as booking_router
 from app.booking_models import VenueRecord
 from app.closures import router as closure_router
+from app.cms import router as cms_router
 from app.db import Staff, engine
 from app.desktop_auth import router as desktop_auth_router
 from app.mini_auth import consume_proof, fresh, verify_init_data
@@ -33,6 +34,7 @@ app.include_router(admin_router)
 app.include_router(desktop_auth_router)
 app.include_router(closure_router)
 app.include_router(website_request_router)
+app.include_router(cms_router)
 
 
 class TelegramLogin(BaseModel):

@@ -30,6 +30,15 @@ function toCatalog(categories) {
     ]),
   );
 }
+export function projectVenue(snapshot) {
+  return {
+    ...snapshot,
+    menu: toCatalog(snapshot.menu),
+    drinks: toCatalog(snapshot.drinks),
+    photos: snapshot.gallery.map(({ photo }) => photo),
+    captions: snapshot.gallery.map(({ alt }) => alt),
+  };
+}
 export async function venuePage(id, path) {
   try {
     const cfg = validateConfig(id);
@@ -42,13 +51,7 @@ export async function venuePage(id, path) {
         !snapshot[page].some((category) => category.items.length))
     )
       return missing();
-    const venue = {
-      ...snapshot,
-      menu: toCatalog(snapshot.menu),
-      drinks: toCatalog(snapshot.drinks),
-      photos: snapshot.gallery.map(({ photo }) => photo),
-      captions: snapshot.gallery.map(({ alt }) => alt),
-    };
+    const venue = projectVenue(snapshot);
     return { venue, page, chooser: cfg.chooser ? cfg.CHOOSER_URL : undefined };
   } catch (error) {
     return unavailable(error);

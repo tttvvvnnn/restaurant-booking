@@ -8,10 +8,14 @@ interface Props {
   page: string;
   base: string;
   chooser?: string;
+  assetBase?: string;
+  preview?: boolean;
 }
-const { v, page, base } = Astro.props;
+const { v, page, base, assetBase = "/assets/", preview = false } = Astro.props;
 const sectionLabels: Record<string, string> = labels;
 const home = page === "home";
+const homeLink = preview ? base + "home" : base;
+const menuTitle = v.menuTitle ?? "Меню кухни";
 const drinks = page === "drinks";
 const pdf = drinks ? v.drinksPdf : v.pdf;
 const hasItems = (items: Venue["menu"]) =>
@@ -24,7 +28,9 @@ const order = v.order.filter(
           v.contacts.address ||
           v.contacts.phone ||
           v.contacts.hours.length ||
-          v.contacts.vk
+          v.contacts.vk ||
+          v.contacts.email ||
+          v.contacts.mapUrl
         )
       : k === "about"
         ? !!(v.story || v.text)
@@ -40,7 +46,7 @@ const order = v.order.filter(
                 : !["events", "promos"].includes(k) || v.news[k]?.length),
 );
 const links = [
-  ["menu", "Меню кухни"],
+  ["menu", menuTitle],
   ["drinks", v.card],
 ].filter(
   ([key]) =>
@@ -52,8 +58,8 @@ const { chooser } = Astro.props;
 ---
 
 <header>
-  <a href={base} aria-label={v.name + ", главная"}>
-    <img class="logo" src={"/assets/" + v.logo} alt={v.name} />
+  <a href={homeLink} aria-label={v.name + ", главная"}>
+    <img class="logo" src={assetBase + v.logo} alt={v.name} />
   </a>
   <nav>
     {links.map(([key, label]) => (
@@ -64,11 +70,11 @@ const { chooser } = Astro.props;
     {(["gallery", "about", "contacts"] as const)
       .filter((k) => order.includes(k))
       .map((k) => (
-        <a href={base + "#" + k}>{sectionLabels[k]}</a>
+        <a href={homeLink + "#" + k}>{sectionLabels[k]}</a>
       ))}
   </nav>
   {v.modules.booking !== false && (
-    <button class="primary" data-act="book">
+    <button class="primary" data-act="book" disabled={preview}>
       Забронировать
     </button>
   )}
@@ -93,9 +99,9 @@ const { chooser } = Astro.props;
           <img
             class={"shot-" + v.hero}
             fetchpriority="high"
-            srcset={sources(v.hero, v.imageWidths)}
+            srcset={sources(v.hero, v.imageWidths, assetBase)}
             sizes="(max-width: 700px) 100vw, 55vw"
-            src={photo(v.hero)}
+            src={photo(v.hero, assetBase)}
             alt={v.heroAlt}
           />
         )}
@@ -119,9 +125,9 @@ const { chooser } = Astro.props;
                 <img
                   loading="lazy"
                   decoding="async"
-                  srcset={sources(v.aboutPhoto, v.imageWidths)}
+                  srcset={sources(v.aboutPhoto, v.imageWidths, assetBase)}
                   sizes="(max-width: 700px) 100vw, 50vw"
-                  src={photo(v.aboutPhoto)}
+                  src={photo(v.aboutPhoto, assetBase)}
                   alt={v.aboutAlt}
                 />
               </div>
@@ -138,9 +144,9 @@ const { chooser } = Astro.props;
               <img
                 loading="lazy"
                 decoding="async"
-                srcset={sources(v.featurePhoto, v.imageWidths)}
+                srcset={sources(v.featurePhoto, v.imageWidths, assetBase)}
                 sizes="(max-width: 700px) 100vw, 50vw"
-                src={photo(v.featurePhoto)}
+                src={photo(v.featurePhoto, assetBase)}
                 alt={v.feature}
               />
             )}
@@ -159,9 +165,9 @@ const { chooser } = Astro.props;
                       <img
                         loading="lazy"
                         decoding="async"
-                        srcset={sources(story.photo, v.imageWidths)}
+                        srcset={sources(story.photo, v.imageWidths, assetBase)}
                         sizes="(max-width: 700px) 100vw, 50vw"
-                        src={photo(story.photo)}
+                        src={photo(story.photo, assetBase)}
                         alt=""
                       />
                     )}
@@ -180,9 +186,9 @@ const { chooser } = Astro.props;
                       <img
                         loading="lazy"
                         decoding="async"
-                        srcset={sources(story.photo, v.imageWidths)}
+                        srcset={sources(story.photo, v.imageWidths, assetBase)}
                         sizes="(max-width: 700px) 100vw, 50vw"
-                        src={photo(story.photo)}
+                        src={photo(story.photo, assetBase)}
                         alt=""
                       />
                     )}
@@ -212,9 +218,9 @@ const { chooser } = Astro.props;
                 <img
                   loading="lazy"
                   decoding="async"
-                  srcset={sources(v.photos[last], v.imageWidths)}
+                  srcset={sources(v.photos[last], v.imageWidths, assetBase)}
                   sizes="(max-width: 700px) 100vw, 90vw"
-                  src={photo(v.photos[last])}
+                  src={photo(v.photos[last], assetBase)}
                   alt={v.captions[last] || "Фото " + (last + 1)}
                 />
               </button>
@@ -225,7 +231,7 @@ const { chooser } = Astro.props;
           <>
             <h2>Забронировать столик</h2>
             <p>Оставьте заявку. Мы свяжемся с вами для подтверждения.</p>
-            <button class="primary" data-act="book">
+            <button class="primary" data-act="book" disabled={preview}>
               Забронировать
             </button>
           </>
@@ -253,16 +259,17 @@ const { chooser } = Astro.props;
                     ))
                   : "Телефон и часы работы уточняются."}
               </p>
-              {c.address && (
+              {(c.address || c.mapUrl) && (
                 <a
                   href={
-                    "https://yandex.ru/maps/?rtext=~" +
-                    encodeURIComponent(c.address)
+                    c.mapUrl || "https://yandex.ru/maps/?rtext=~" +
+                    encodeURIComponent(c.address ?? "")
                   }
                 >
                   Построить маршрут ↗
                 </a>
               )}
+              {c.email && <p><a href={"mailto:" + c.email}>{c.email}</a></p>}
               {c.vk && c.vk.startsWith("https://") && (
                 <>
                   {" "}
@@ -285,7 +292,7 @@ const { chooser } = Astro.props;
     <div class="title">
       <div>
         <small>{v.name}</small>
-        <h1>{drinks ? v.card : "Меню кухни"}</h1>
+        <h1>{drinks ? v.card : menuTitle}</h1>
         <div class="switch">
           {links.map(([key, label]) => (
             <a
@@ -298,26 +305,27 @@ const { chooser } = Astro.props;
         </div>
       </div>
       {pdf && (
-        <a class="pdf" href={"/assets/" + pdf} download>
+        <a class="pdf" href={assetBase + pdf} download>
           Скачать PDF ↓
         </a>
       )}
     </div>
     <p class="note">
       {drinks
-        ? "Демо · Названия, объёмы и цены приведены для примера."
-        : "Выдержки из опубликованного меню. Цены требуют сверки."}
+        ? v.drinksNote ?? "Демо · Названия, объёмы и цены приведены для примера."
+        : v.menuNote ?? "Выдержки из опубликованного меню. Цены требуют сверки."}
     </p>
     <Catalog
       client:load
       groups={drinks ? v.drinks : v.menu}
       widths={v.imageWidths}
+      assetBase={assetBase}
       drinks={drinks}
     />
     {v.modules.booking !== false && (
       <section id="reserve">
         <h2>За столом</h2>
-        <button class="primary" data-act="book">
+        <button class="primary" data-act="book" disabled={preview}>
           Забронировать
         </button>
       </section>
@@ -325,7 +333,7 @@ const { chooser } = Astro.props;
   </main>
 )}
 <footer>
-  <a href={base}>{v.name}</a>
+  <a href={homeLink}>{v.name}</a>
   {links.map(([key, label]) => (
     <a href={base + key}>{label}</a>
   ))}
@@ -334,17 +342,17 @@ const { chooser } = Astro.props;
 </footer>
 <template id="nav" data-title="Разделы">
   <div class="links">
-    <a href={base}>Главная</a>
+    <a href={homeLink}>Главная</a>
     {links.map(([key, label]) => (
       <a href={base + key}>{label}</a>
     ))}
     {order
       .filter((k) => !["reserve", "kitchen"].includes(k))
       .map((k) => (
-        <a href={base + "#" + k}>{sectionLabels[k]}</a>
+        <a href={homeLink + "#" + k}>{sectionLabels[k]}</a>
       ))}
     {v.modules.booking !== false && (
-      <button class="primary" data-act="book">
+      <button class="primary" data-act="book" disabled={preview}>
         Забронировать
       </button>
     )}

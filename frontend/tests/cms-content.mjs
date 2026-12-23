@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+
+const prefix = '/api/v1/cms/sites'
+const stamp = '2026-12-22T11:32:00Z'
+const sites = [{ id: 'beer-bar', name: 'ПивБар' }, { id: 'restaurant', name: 'Пицца Паста Гриль' }]
+const fixtures = name => Object.fromEntries(Object.entries({
+  hero: { name, kind: 'Вечера в хорошей компании', intro: 'Встречаемся за общим столом.', heroAlt: 'Зал ресторана' },
+  about: { story: 'О нас', text: 'Вечера в хорошей компании.', aboutAlt: '' },
+  feature: { feature: 'Авторская кухня', detail: 'Блюда в печи.' },
+  menu: { menuTitle: 'Меню кухни', menuNote: 'Основное меню.' },
+  drinks: { card: 'Карта напитков', drinksNote: 'Сезонные напитки.' },
+  contacts: { address: 'Примерная улица, 12', phone: '+7 000 000‑00‑01', email: 'hello@example.com',
+    vk: 'https://vk.example/pub', mapUrl: '', hours: ['Пн–Чт 12:00–23:00', 'Пт–Сб 12:00–01:00'] },
+  structure: { order: ['about', 'kitchen', 'feature', 'gallery', 'promos', 'events', 'reserve', 'contacts'],
+    about: true, kitchen: true, feature: true, gallery: true, promos: false, events: false,
+    reserve: true, menu: true, drinks: true },
+}).map(([key, data]) => [key, { key, revision: 0, data, updatedAt: null, updatedBy: null }]))
+
+export async function checkCmsContent(page, nav) {
+  const bar = fixtures('ПивБар')
+  const restaurant = fixtures('Пицца Паста Гриль')
+  let initialized = false
+  let concurrent = false
+  let writes = 0
+  async function screenshot(name) {
+    if (process.env.CMS05_SCREENSHOTS) await page.screenshot({
+      path: join(process.env.CMS05_SCREENSHOTS, 'cms05-' + name + '.png'), fullPage: true,
+    })
+  }
+  await page.route('**/api/v1/cms/**', async route => {
+    const request = route.request()
+    const { pathname } = new URL(request.url())
+    if (pathname === prefix) return route.fulfill({ json: sites })
+    const [, id, endpoint] = pathname.slice(prefix.length).split('/')
+    const target = id === 'beer-bar' ? bar : restaurant
+    if (endpoint === 'sections' && request.method() === 'GET') {
+      return route.fulfill({ json: initialized ? Object.values(target) : [] })
+    }
+    if (endpoint === 'sections' && request.method() === 'POST') {
+      assert.equal(request.headers()['x-booking-csrf'], 'fixture')
+      initialized = true
+      return route.fulfill({ json: Object.values(target) })
+    }
+    if (endpoint === 'sections' && request.method() === 'PATCH') {
+      assert.equal(id, 'beer-bar')
+      assert.equal(request.headers()['x-booking-csrf'], 'fixture')
+      assert.match(request.headers()['idempotency-key'], /^[0-9a-f-]{36}$/)
+      const key = pathname.split('/').at(-1)
+      const row = target[key]
+      const patch = request.postDataJSON()
+      writes++
+      if (concurrent && key === 'hero') {
+        concurrent = false
+        row.data.kind = 'Место для тёплых встреч'
+        row.revision++
+        row.updatedAt = stamp
+        row.updatedBy = 'Алексей'
+        return route.fulfill({ status: 409, json: { detail: {
+          code: 'cms_conflict', current: row, fields: ['kind'],
+        } } })
+      }
+      assert.equal(patch.baseRevision, row.revision)
+      Object.assign(row.data, patch.changes)
+      row.revision++
+      row.updatedAt = stamp
+      row.updatedBy = 'Елена Смирнова'
+      return route.fulfill({ json: row })
+    }
+    const previewId = 'c0c76dd5-0509-4638-822b-3885ee31f8fc'
+    if (endpoint === 'previews' && request.method() === 'POST') {
+      assert.equal(request.headers()['x-booking-csrf'], 'fixture')
+      assert.deepEqual(request.postDataJSON().revisions, Object.fromEntries(
+        Object.entries(target).map(([key, row]) => [key, row.revision]),
+      ))
+      return route.fulfill({ status: 201, json: { id: previewId, expiresAt: '2026-12-22T12:15:00Z' } })
+    }
+    const renderer = process.env.CMS05_RENDERER
+    if (endpoint === 'previews' && pathname.endsWith('/page/home')) {
+      if (!renderer) return route.fulfill({ contentType: 'text/html', body: '<h1>ПивБар</h1>' })
+      const published = await (await fetch(renderer + '/internal/snapshot/bar')).json()
+      const response = await fetch(renderer + '/internal/render/bar/home', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ published, draft: Object.fromEntries(
+          Object.entries(target).map(([key, row]) => [key, row.data]),
+        ), prefix: prefix + '/' + id + '/previews/' + previewId }),
+      })
+      assert.equal(response.status, 200)
+      return route.fulfill({ contentType: 'text/html', body: await response.text() })
+    }
+    if (renderer && endpoint === 'previews' && pathname.includes('/assets/')) {
+      const file = pathname.split('/').at(-1)
+      const resource = file === 'site.css' || file === 'layout.css' ? '/' + file
+        : file.endsWith('.font') || file === 'fonts.css' ? '/assets/' + file : '/internal/media/bar/v1/' + file
+      const response = await fetch(renderer + resource)
+      return route.fulfill({
+        status: response.status, contentType: response.headers.get('content-type') ?? undefined,
+        body: Buffer.from(await response.arrayBuffer()),
+      })
+    }
+    return route.fulfill({ status: 404 })
+  })
+
+  await nav.getByRole('button', { name: 'Контент' }).click()
+  const name = page.getByRole('textbox', { name: 'Название заведения' })
+  const kind = page.getByRole('textbox', { name: 'Подзаголовок' })
+  await name.waitFor()
+  await screenshot('pages')
+  await page.getByRole('button', { name: 'Разделы', exact: true }).click()
+  await screenshot('sections')
+  await page.getByRole('button', { name: 'Контакты', exact: true }).click()
+  await screenshot('contacts')
+  await page.getByRole('textbox', { name: 'Адрес' }).fill('Синтетический адрес, 26')
+  await page.getByRole('button', { name: 'Сохранить сейчас' }).click()
+  await page.getByRole('status').filter({ hasText: 'Сохранено в' }).waitFor()
+  assert.equal(bar.contacts.data.address, 'Синтетический адрес, 26')
+  await page.getByRole('button', { name: 'Страницы', exact: true }).click()
+  await kind.fill('Вечера и ужины')
+  await page.getByRole('status').filter({ hasText: 'Сохранено в' }).waitFor({ timeout: 10_000 })
+  assert.equal(bar.hero.data.kind, 'Вечера и ужины')
+  concurrent = true
+  await kind.fill('Мой подзаголовок')
+  await page.getByRole('button', { name: 'Сохранить сейчас' }).click()
+  await page.getByText('Последнее сохранение · Алексей', { exact: false }).waitFor()
+  await screenshot('conflict')
+  await page.getByRole('radio', { name: 'Мой вариант' }).check()
+  await page.getByRole('button', { name: 'Сохранить выбранный вариант' }).click()
+  await page.getByRole('status').filter({ hasText: 'Сохранено в' }).waitFor()
+  assert.equal(bar.hero.data.kind, 'Мой подзаголовок')
+  const selector = page.getByRole('combobox', { name: 'Сайт' })
+  await selector.selectOption('restaurant')
+  await name.waitFor()
+  assert.equal(await name.inputValue(), 'Пицца Паста Гриль')
+  await selector.selectOption('beer-bar')
+  await kind.waitFor()
+  assert.equal(await kind.inputValue(), 'Мой подзаголовок')
+  assert.equal(writes, 4)
+  await page.getByRole('button', { name: 'Предпросмотр' }).click()
+  await page.frameLocator('iframe[title="Предпросмотр страницы"]').getByRole('heading', { name: 'ПивБар' }).waitFor()
+  if (process.env.CMS05_RENDERER) {
+    const hero = page.frameLocator('iframe[title="Предпросмотр страницы"]').locator('.opening .window img')
+    await hero.evaluate(image => image.decode())
+  }
+  await screenshot('preview')
+}

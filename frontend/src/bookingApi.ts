@@ -21,7 +21,7 @@ export type WebsiteRequestDetail = Models['WebsiteRequestDetail']
 
 export class BookingApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string | null,
-    readonly fields: Record<string, string> = {}) {
+    readonly fields: Record<string, string> = {}, readonly details?: unknown) {
     super(message)
   }
 }
@@ -33,10 +33,11 @@ export class BookingCreationReplayError extends BookingApiError {
 }
 
 type Denial = (status: 401 | 403) => void
-export type BookingCall = <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal) => Promise<T>
+export type BookingCall = <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal,
+  headers?: Record<string, string>) => Promise<T>
 
 async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal,
-  denied?: Denial, csrf?: string): Promise<T> {
+  extraHeaders?: Record<string, string>, denied?: Denial, csrf?: string): Promise<T> {
   const checkActive = () => {
     if (signal?.aborted) throw new BookingApiError(networkError, 0, null)
   }
@@ -46,9 +47,11 @@ async function call<T>(path: string, method = 'GET', body?: unknown, signal?: Ab
     response = await fetch('/api/v1' + path, {
       method, signal,
       cache: 'no-store',
-      headers: csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method)
-        ? { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), 'X-Booking-CSRF': csrf }
-        : body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: {
+        ...extraHeaders,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-Booking-CSRF': csrf } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -68,7 +71,7 @@ async function call<T>(path: string, method = 'GET', body?: unknown, signal?: Ab
       throw new BookingCreationReplayError(data.detail)
     }
     const { message, fields } = describeApiError(response.status, data?.detail)
-    throw new BookingApiError(message, response.status, code, fields)
+    throw new BookingApiError(message, response.status, code, fields, data?.detail)
   }
   if (response.status === 204) return undefined as T
   const data = await response.json().catch(() => {
@@ -79,14 +82,15 @@ async function call<T>(path: string, method = 'GET', body?: unknown, signal?: Ab
 }
 
 export function protectedBookingCall(session: AbortSignal, denied: Denial, csrf?: string): BookingCall {
-  return async <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal) => {
-    if (!signal) return call<T>(path, method, body, session, denied, csrf)
+  return async <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal,
+    headers?: Record<string, string>) => {
+    if (!signal) return call<T>(path, method, body, session, headers, denied, csrf)
     const request = new AbortController()
     const abort = () => request.abort()
     if (session.aborted || signal.aborted) abort()
     session.addEventListener('abort', abort)
     signal.addEventListener('abort', abort)
-    try { return await call<T>(path, method, body, request.signal, denied, csrf) }
+    try { return await call<T>(path, method, body, request.signal, headers, denied, csrf) }
     finally {
       session.removeEventListener('abort', abort)
       signal.removeEventListener('abort', abort)
