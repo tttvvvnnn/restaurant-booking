@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowRight, Building2, ChevronDown, CircleAlert, Clock3, LayoutGrid,
+  ArrowRight, Building2, CalendarDays, ChevronDown, CircleAlert, ClipboardList, Inbox, LayoutGrid, Lock, Settings,
   LoaderCircle, LogOut, Monitor, PanelLeftClose, PanelLeftOpen, Send, ShieldCheck,
 } from 'lucide-react'
-import { checkVenueAccess } from './api'
+import { checkVenueAccess, type VenueList } from './api'
+import { protectedBookingCall } from './bookingApi'
+import { DesktopWorkspace, type WorkSection } from './DesktopWorkspace'
+import { FormProtection, useLeaveForm } from './FormProtection'
 import type { components } from './api-schema'
+import './style.css'
 import './desktop.css'
 
 const auth = '/api/v1/auth'
@@ -13,7 +17,16 @@ const desktop = auth + '/desktop'
 type Session = components['schemas']['SessionView']
 type Device = components['schemas']['SessionItem']
 type Mode = 'off' | 'enabled' | 'smoke'
-type Section = 'overview' | 'sessions'
+type Section = WorkSection | 'sessions'
+const navigation = [
+  { id: 'overview', name: 'Обзор', icon: LayoutGrid },
+  { id: 'calendar', name: 'Календарь', icon: CalendarDays },
+  { id: 'bookings', name: 'Брони', icon: ClipboardList },
+  { id: 'requests', name: 'Заявки', icon: Inbox },
+  { id: 'closures', name: 'Закрытия', icon: Lock, restricted: true },
+  { id: 'settings', name: 'Настройки', icon: Settings, restricted: true },
+  { id: 'sessions', name: 'Сеансы', icon: Monitor },
+] satisfies { id: Section; name: string; icon: typeof Monitor; restricted?: boolean }[]
 
 const messages: Record<string, string> = {
   denied: 'Для этой учётной записи нет доступа. Обратитесь к администратору.',
@@ -146,44 +159,35 @@ function Confirm({ title, detail, busy, cancel, confirm }: {
   </dialog>
 }
 
-function Overview({ role, expired, openSessions }: {
-  role: string; expired: () => void; openSessions: () => void
-}) {
-  const [venues, setVenues] = useState('')
-  const [error, setError] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    void checkVenueAccess(controller.signal).then(result => {
-      if (controller.signal.aborted) return
-      if (result.access !== 'active') {
-        expired()
-        return
-      }
-      const names = result.data.venues.map(venue => venue.name)
-      setVenues(new Intl.ListFormat('ru', { type: 'conjunction' }).format(names))
-    }).catch(() => {
-      if (!controller.signal.aborted) setError(true)
-    })
-    return () => controller.abort()
-  }, [expired])
-
-  return <>
-    <div className="page-heading"><div><h1>Обзор</h1><p>Управление доступом к панели заведений.</p></div></div>
-    <section className="panel overview-card">
-      <span className="device-icon"><ShieldCheck size={22} /></span>
-      <div><h2>Вы вошли в систему</h2><p aria-live="polite">
-        {role}{venues && ' · ' + venues}{error && ' · Не удалось загрузить заведения'}
-      </p></div>
-      <button className="secondary" onClick={openSessions}><Monitor size={16} />Активные сеансы</button>
-    </section>
-    <p className="session-note"><Clock3 size={15} />Сеанс завершается после часа бездействия.</p>
-  </>
-}
-
 function Dashboard({ session, expired, signedOut, updateSession }: {
   session: Session; expired: () => void; signedOut: () => void; updateSession: (data: Session) => void
 }) {
-  const [section, setSection] = useState<Section>('overview')
+  const [requestedSection, setSection] = useState<Section>('overview')
+  const [accessible, setAccessible] = useState<VenueList>()
+  const [venueId, setVenueId] = useState('')
+  const [venueError, setVenueError] = useState(false)
+  const [viewRevision, resetWorkspace] = useState(0)
+  const leave = useLeaveForm()
+  const admin = session.role === 'admin'
+  const section = !admin && (requestedSection === 'settings' || requestedSection === 'closures')
+    ? 'overview' : requestedSection
+  const venue = accessible?.venues.find(item => item.id === venueId) ?? accessible?.venues[0]
+  const scope = useMemo(() => new AbortController(), [session.csrf])
+  useEffect(() => () => scope.abort(), [scope])
+  const bookingCall = useMemo(() => protectedBookingCall(scope.signal, code => {
+    if (code === 401) expired()
+  }, session.csrf), [scope, session.csrf, expired])
+
+  const fetchVenues = useCallback(async (signal: AbortSignal) => {
+    setVenueError(false)
+    try {
+      const result = await checkVenueAccess(signal)
+      if (signal.aborted) return
+      if (result.access === 'active') setAccessible(result.data)
+      else expired()
+    } catch { if (!signal.aborted) setVenueError(true) }
+  }, [expired])
+  useEffect(() => { void fetchVenues(scope.signal) }, [fetchVenues, scope])
   const [collapsed, setCollapsed] = useState(false)
   const [message, setMessage] = useState('')
   const [logoutAll, setLogoutAll] = useState(false)
@@ -235,28 +239,38 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
   }
 
   function navigate(next: Section) {
-    setSection(next)
-    setMessage('')
     if (menu.current) menu.current.open = false
+    if (next !== section) leave(() => {
+      setSection(next)
+      resetWorkspace(value => value + 1)
+      setMessage('')
+    })
   }
 
   return <div className={'shell' + (collapsed ? ' collapsed' : '')}>
     <aside className="sidebar">
       <Brand />
       <nav aria-label="Панель управления">
-        <button aria-current={section === 'overview' ? 'page' : undefined} onClick={() => navigate('overview')}
-          title="Обзор"><LayoutGrid size={19} /><span>Обзор</span></button>
-        <button aria-current={section === 'sessions' ? 'page' : undefined} onClick={() => navigate('sessions')}
-          title="Сеансы"><Monitor size={19} /><span>Сеансы</span></button>
+        {navigation.filter(item => !('restricted' in item) || admin).map(({ id, name, icon: Icon }) =>
+          <button key={id} aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}
+            title={name}><Icon size={19} /><span>{name}</span></button>)}
       </nav>
-      <button className="collapse" aria-label={collapsed ? 'Развернуть панель' : 'Свернуть панель'}
+      <button className="collapse-sidebar" aria-label={collapsed ? 'Развернуть панель' : 'Свернуть панель'}
         aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
         {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}<span>Свернуть</span>
       </button>
     </aside>
     <div className="workspace">
       <header className="topbar">
-        <span className="crumb">Управление заведениями</span>
+        <label className="desk-venue"><span>Заведение</span>
+          <select aria-label="Заведение" value={venue?.id ?? ''} disabled={!venue} onChange={event => {
+            const id = event.target.value
+            leave(() => { setVenueId(id); setMessage('') })
+          }}>
+            {!venue && <option value="">{venueError ? 'Недоступно' : 'Выберите заведение'}</option>}
+            {accessible?.venues.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
         <details className="user" ref={menu}>
           <summary><span className="avatar">{name.trim().slice(0, 1).toUpperCase() || 'С'}</span>
             <span className="identity"><strong>{name}</strong><small>{role}</small></span><ChevronDown size={16} />
@@ -264,20 +278,26 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
           <div className="user-menu">
             <button onClick={() => navigate('sessions')}><Monitor size={17} />Активные сеансы</button>
             <button disabled={ending} onClick={() => {
-              setEnding(true)
-              void end(desktop + '/logout', 'POST', true).finally(() => setEnding(false))
+              leave(() => {
+                setEnding(true)
+                void end(desktop + '/logout', 'POST', true).finally(() => setEnding(false))
+              })
             }}><LogOut size={17} />Выйти</button>
             <button onClick={() => {
               if (menu.current) menu.current.open = false
-              setLogoutAll(true)
+              leave(() => setLogoutAll(true))
             }}><LogOut size={17} />Выйти на всех устройствах</button>
           </div>
         </details>
       </header>
       <main className="content">
         {message && <div className="notice" role="alert"><CircleAlert size={18} />{message}</div>}
-        {section === 'sessions' ? <Sessions session={session} end={end} /> :
-          <Overview role={role} expired={expired} openSessions={() => navigate('sessions')} />}
+        {section === 'sessions' ? <Sessions session={session} end={end} /> : accessible && venue
+          ? <DesktopWorkspace key={venue.id + ':' + viewRevision} venue={venue} venues={accessible.venues}
+            admin={admin} section={section} selectSection={setSection} request={bookingCall} version={accessible.version ?? undefined} />
+          : venueError ? <div className="desk-error" role="alert">Не удалось загрузить заведения. <button
+            className="secondary" onClick={() => void fetchVenues(scope.signal)}>Повторить</button></div>
+            : <p role="status">{accessible ? 'Доступных заведений нет.' : 'Загружаем заведения…'}</p>}
       </main>
     </div>
     {logoutAll && <Confirm title="Выйти на всех устройствах?"
@@ -324,7 +344,7 @@ function DesktopApp() {
   const expired = useCallback(() => { setSession(null); setMessage(messages.expired) }, [])
   const signedOut = useCallback(() => { setSession(null); setMessage('') }, [])
   return session
-    ? <Dashboard session={session} expired={expired} signedOut={signedOut} updateSession={setSession} />
+    ? <FormProtection><Dashboard session={session} expired={expired} signedOut={signedOut} updateSession={setSession} /></FormProtection>
     : <Login mode={mode} pending={pending} message={message} retry={fault ? () => {
       setMessage('')
       void restore()

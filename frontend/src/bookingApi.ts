@@ -36,7 +36,7 @@ type Denial = (status: 401 | 403) => void
 export type BookingCall = <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal) => Promise<T>
 
 async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal,
-  denied?: Denial): Promise<T> {
+  denied?: Denial, csrf?: string): Promise<T> {
   const checkActive = () => {
     if (signal?.aborted) throw new BookingApiError(networkError, 0, null)
   }
@@ -46,7 +46,9 @@ async function call<T>(path: string, method = 'GET', body?: unknown, signal?: Ab
     response = await fetch('/api/v1' + path, {
       method, signal,
       cache: 'no-store',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method)
+        ? { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), 'X-Booking-CSRF': csrf }
+        : body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -76,15 +78,15 @@ async function call<T>(path: string, method = 'GET', body?: unknown, signal?: Ab
   return data
 }
 
-export function protectedBookingCall(session: AbortSignal, denied: Denial): BookingCall {
+export function protectedBookingCall(session: AbortSignal, denied: Denial, csrf?: string): BookingCall {
   return async <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal) => {
-    if (!signal) return call<T>(path, method, body, session, denied)
+    if (!signal) return call<T>(path, method, body, session, denied, csrf)
     const request = new AbortController()
     const abort = () => request.abort()
     if (session.aborted || signal.aborted) abort()
     session.addEventListener('abort', abort)
     signal.addEventListener('abort', abort)
-    try { return await call<T>(path, method, body, request.signal, denied) }
+    try { return await call<T>(path, method, body, request.signal, denied, csrf) }
     finally {
       session.removeEventListener('abort', abort)
       signal.removeEventListener('abort', abort)

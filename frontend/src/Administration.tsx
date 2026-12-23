@@ -18,8 +18,8 @@ const roles: Record<Staff['role'], string> = { admin: 'Администрато�
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось сохранить.'
 const employeeName = (person: Staff) => person.display_name || (person.username && '@' + person.username) || 'Сотрудник'
 
-export function Administration({ venue, venues, version, request }: {
-  venue: Venue; venues: Venue[]; version?: string; request: BookingCall
+export function Administration({ venue, venues, version, request, desktop = false }: {
+  venue: Venue; venues: Venue[]; version?: string; request: BookingCall; desktop?: boolean
 }) {
   const [selected, selectVenue] = useState(venue.id)
   const [settings, setSettings] = useState<Settings>()
@@ -140,11 +140,13 @@ export function Administration({ venue, venues, version, request }: {
       setBase(undefined); setSettings(undefined); setError(''); setNotice(''); setOpenDay(undefined); selectVenue(id)
     })
   }}>
-    <TabsList className="venue-switch" aria-label="Заведение">{venues.map((item) =>
-      <TabsTrigger key={item.id} value={item.id} disabled={pending}>{item.name}</TabsTrigger>)}</TabsList>
-    <TabsContent value={selected}>
+    {!desktop && <TabsList className="venue-switch" aria-label="Заведение">{venues.map((item) =>
+      <TabsTrigger key={item.id} value={item.id} disabled={pending}>{item.name}</TabsTrigger>)}</TabsList>}
+    <TabsContent value={selected} {...(desktop ? {
+      role: 'region', 'aria-labelledby': undefined, 'aria-label': 'Настройки заведения',
+    } : {})}>
     {settings ? <form id="venue-settings" className="stack settings-form" inert={pending || Boolean(review)} onSubmit={save}>
-      <Disclosure className="panel" title={<>График работы <small>{settings.step} мин · шаг</small></>}>
+      <Disclosure className="panel" defaultOpen={desktop} title={<>График работы <small>{settings.step} мин · шаг</small></>}>
         <div className="schedule-week">{days.map((day, i) => {
           const hours = settings.hours[i]
           function setHours(value: NonNullable<Settings['hours'][number]> | null) {
