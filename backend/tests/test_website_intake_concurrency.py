@@ -39,9 +39,18 @@ def test_concurrent_intake_creates_one_request_and_one_set_of_jobs(monkeypatch, 
         return save(venues[0], payload).status_code
 
     try:
-        retry = data if reuse_uuid else data.model_copy(update={"id": uuid4()})
+        retry = data.model_copy(update={
+            "id": data.id if reuse_uuid else uuid4(),
+            "phone": "8 (000) 000-00-42",
+        })
         with ThreadPoolExecutor(max_workers=2) as pool:
             assert sorted(pool.map(send, [data, retry])) == expected
+        with Session(engine) as db:
+            stored_id = db.scalars(select(WebsiteBookingRequest.id).where(
+                WebsiteBookingRequest.venue_id == venues[0],
+            )).one()
+        committed = data.model_copy(update={"id": stored_id, "phone": "000 000-00-42"})
+        assert save(venues[0], committed).body == b'{"code":"accepted"}'
         with Session(engine) as db:
             requests = db.scalars(select(WebsiteBookingRequest).where(
                 WebsiteBookingRequest.venue_id == venues[0],
@@ -51,7 +60,8 @@ def test_concurrent_intake_creates_one_request_and_one_set_of_jobs(monkeypatch, 
                 NotificationJob.website_request_id == requests[0].id,
             )).all()
             assert sorted(jobs) == ["website_reminder", "website_request"]
-            stored_id = requests[0].id
+            assert requests[0].id == stored_id
+            assert requests[0].phone == "+70000000042"
         changed = data.model_copy(update={"id": uuid4(), "count": 4})
         assert save(venues[0], changed).body == b'{"code":"duplicate_changed"}'
         same_uuid_changed = changed.model_copy(update={"id": stored_id})

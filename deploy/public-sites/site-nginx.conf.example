@@ -13,7 +13,7 @@ server {
 
     proxy_hide_header X-Robots-Tag;
     add_header X-Robots-Tag "noindex, nofollow" always;
-    # Optional on venue sites only. Enable after configuring a tester IP ACL
+    # Required on venue sites before enabling staging intake. Configure a tester IP ACL
     # and a request zone in http {} keyed by $binary_remote_addr.
     # location = /api/booking-request {
     #     allow TESTER_IP;
