@@ -30,7 +30,7 @@ const servers = [];
 const revision = "0123456789abcdef".repeat(2) + "01234567";
 try {
   for (const id of ["bar", "italia"]) await seed(root, id, resolve("seed"));
-  for (const [site, port] of apps) {
+  for (const [site, port] of [...apps, ["beer-bar", 4404]]) {
     const env = {
       ...process.env,
       HOST: "127.0.0.1",
@@ -41,6 +41,7 @@ try {
       CHOOSER_URL: base(4403),
       PUBLIC_STAGING: "true",
       SITE_REVISION: revision,
+      WEBSITE_SITE_INTAKE_MODE: port === 4404 ? "synthetic" : "off",
     };
     delete env.SITE_TARGET;
     const server = spawn(
@@ -135,7 +136,7 @@ try {
         assert.equal(await page.inputValue("textarea"), "Synthetic");
         await page.context().setOffline(false);
         await submit();
-        await page.getByText("Заявка получена", { exact: true }).waitFor();
+        await page.getByText("Демонстрационная заявка", { exact: true }).waitFor();
         await page.keyboard.press("Escape");
         const original = JSON.parse(
           await readFile(resolve("seed", id + ".json")),
@@ -230,6 +231,37 @@ try {
     200,
   );
   assert.deepEqual(failures, []);
+
+  // The backend accepts the first attempt but the response is lost.
+  const retryPage = await browser.newPage({ reducedMotion: "reduce" });
+  retryPage.setDefaultTimeout(7500);
+  let stored;
+  let requests = 0;
+  await retryPage.route("**/api/booking-request", async (route) => {
+    requests++;
+    const payload = route.request().postDataJSON();
+    if (!stored) {
+      stored = payload;
+      await route.abort("connectionreset");
+      return;
+    }
+    assert.deepEqual(payload, stored);
+    await route.fulfill({ status: 201, json: { code: "accepted" } });
+  });
+  await retryPage.goto(base(4404));
+  await retryPage.locator("header .primary").click();
+  await retryPage.fill("[name=date]", "2035-10-10");
+  await retryPage.selectOption("[name=time]", "19:00");
+  await retryPage.fill("[name=name]", "Тест WEB-02");
+  await retryPage.fill("[name=phone]", "+70000000042");
+  await retryPage.check("[name=consent]");
+  await retryPage.getByRole("button", { name: "Отправить заявку" }).click();
+  await retryPage.getByText("Не удалось проверить, отправлена ли заявка. Попробуйте ещё раз.").waitFor();
+  assert.match(stored.id, /^[0-9a-f-]{36}$/);
+  assert.equal(await retryPage.inputValue("[name=phone]"), "+7 (000) 000-00-42");
+  await retryPage.getByRole("button", { name: "Повторить отправку" }).click();
+  await retryPage.getByText("Спасибо! Ваша заявка принята.", { exact: false }).waitFor();
+  assert.equal(requests, 2);
 } finally {
   for (const server of servers) server.kill();
   await browser.close();

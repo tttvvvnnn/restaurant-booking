@@ -145,10 +145,25 @@ remove_site() {
   if docker container inspect "$name" >/dev/null 2>&1; then docker rm -f "$name" >/dev/null; fi
 }
 start_site() {
+  local intake_env="$state/booking-intake.env" network=restaurant-booking-staging-intake members
+  local -a intake_args=()
+  if [[ -n "$venue" && -f "$intake_env" ]]; then
+    if [[ -L "$intake_env" || ! -O "$intake_env" || "$(stat -c '%a' "$intake_env")" != 600 ]]; then
+      echo "$site booking intake disabled: invalid configuration file permissions" >&2
+    elif [[ "$(grep '^WEBSITE_SITE_INTAKE_MODE=' "$intake_env" || true)" == WEBSITE_SITE_INTAKE_MODE=synthetic ]]; then
+      if members="$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' "$network" 2>/dev/null)" &&
+        grep -Fxq restaurant-booking-staging-api-1 <<< "$members"; then
+        intake_args=(--env-file "$intake_env" --network "$network")
+      else
+        echo "$site booking intake disabled: staging API network unavailable" >&2
+      fi
+    fi
+  fi
   docker run -d --init --name "$name" --restart unless-stopped --user "$uid" \
     --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:size=32m \
     --memory 512m --log-opt max-size=10m --log-opt max-file=3 \
     -p "$bind:$port:4321" -v "$base_mount:$mount_point:ro" \
+    "${intake_args[@]}" \
     -e PUBLIC_STAGING=true -e SITE_REVISION="$2" \
     -e BAR_URL="$bar" -e ITALIA_URL="$italia" -e CHOOSER_URL="$chooser" "$1"
 }

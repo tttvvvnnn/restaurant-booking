@@ -21,6 +21,11 @@ echo "$*" >> "$MOCK/docker.calls"
 case "$1" in
  login) read -r token ;;
  pull|stats|inspect) ;;
+ network)
+   [[ "$*" == "network inspect --format "*restaurant-booking-staging-intake ]]
+   test -f "$MOCK/network-members"
+   cat "$MOCK/network-members"
+   ;;
  image) [[ "$*" != *--format* ]] || { hash="${@: -1}"; hash="${hash##*:}"; echo "${hash:0:40}"; } ;;
  container) test -f "$MOCK/revision" ;;
  rm) rm -f "$MOCK/revision" ;;
@@ -50,6 +55,7 @@ if [[ -f "$MOCK/fault" ]]; then
         component=
         ;;
       unavailable) exit 22 ;;
+      network-lost) rm -f "$MOCK/network-members"; exit 22 ;;
       *) exit 99 ;;
     esac
   fi
@@ -103,4 +109,38 @@ deploy "$image2" "$second" 2 1
 [[ "$(cat "$MOCK/revision")" == "$first" ]]
 ! grep -Eq '\b(postgres|telegram|restaurant-booking-staging)\b' "$MOCK/docker.calls"
 grep -q '/content/bar:ro' "$MOCK/docker.calls"
-echo 'Initial release, local and HTTPS smoke failures, automatic rollback, retry, manual rollback and stale-run guard passed.'
+intake_env="$root/beer-bar/booking-intake.env"
+printf 'WEBSITE_SITE_INTAKE_MODE=off\n' > "$intake_env"
+chmod 600 "$intake_env"
+# Git Bash cannot represent POSIX file modes. Linux CI checks the real mode.
+if [[ "$(uname -s)" == MINGW* ]]; then
+  printf '#!/usr/bin/env bash\necho 600\n' > "$work/bin/stat"
+  chmod +x "$work/bin/stat"
+fi
+deploy "$image2" "$second" 3 1
+[[ $(grep -c '^network inspect' "$MOCK/docker.calls" || true) == 0 ]]
+[[ $(grep -c '^run .* --network' "$MOCK/docker.calls" || true) == 0 ]]
+printf 'WEBSITE_SITE_INTAKE_MODE=synthetic\n' > "$intake_env"
+deploy "$image1" "$first" 4 1
+[[ "$(cat "$MOCK/revision")" == "$first" ]]
+[[ $(grep -c '^run .* --network' "$MOCK/docker.calls" || true) == 0 ]]
+touch "$MOCK/network-members"
+deploy "$image2" "$second" 5 1
+[[ $(grep -c '^run .* --network' "$MOCK/docker.calls" || true) == 0 ]]
+printf 'restaurant-booking-staging-api-1\n' > "$MOCK/network-members"
+deploy "$image1" "$first" 6 1
+grep '^run .*--env-file .* --network restaurant-booking-staging-intake' "$MOCK/docker.calls" >/dev/null
+printf '%s %s network-lost\n' "$second" https://test.bar.tvpngate.cc/ > "$MOCK/fault"
+if deploy "$image2" "$second" 7 1 > "$MOCK/rollout.log" 2>&1; then
+  echo 'Broken release was accepted after the intake network disappeared' >&2
+  exit 1
+fi
+grep -Fx "beer-bar restored $first" "$MOCK/rollout.log"
+[[ "$(cat "$MOCK/revision")" == "$first" ]]
+[[ $(grep '^run ' "$MOCK/docker.calls" | tail -1) != *--network* ]]
+rm "$MOCK/fault"
+bash "$script" rollback beer-bar
+[[ "$(cat "$MOCK/revision")" == "$second" ]]
+[[ $(grep '^run ' "$MOCK/docker.calls" | tail -1) != *--network* ]]
+
+echo 'Release, smoke failures, automatic and manual rollback, intake network gating and stale-run guard passed.'
