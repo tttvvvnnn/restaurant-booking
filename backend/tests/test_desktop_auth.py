@@ -16,7 +16,13 @@ from app.auth_models import DesktopSession, OIDCIdentity
 from app.db import Staff, engine
 from app.desktop_config import DESKTOP_COOKIE, STAGING_ORIGIN, DesktopConfig
 from app.main import app
-from app.telegram_oidc import ISSUER, OIDCRejected, TelegramIdentity, validate_id_token
+from app.telegram_oidc import (
+    ISSUER,
+    OIDCRejected,
+    TelegramIdentity,
+    telegram_id_as_int,
+    validate_id_token,
+)
 
 DESKTOP = "/api/v1/auth/desktop"
 STAFF_ID = 989_701
@@ -52,7 +58,7 @@ def test_signed_token(signing_keys, change):
     }.get(change, {}))
     token = jwt.encode({"alg": "RS256", "kid": "exercise"}, claims,
                        other if change == "signature" else key)
-    if change == "ok":
+    if change in {"ok", "string_id"}:
         assert validate_id_token(token, keys, config, "nonce") == TelegramIdentity(STAFF_ID, "999")
     else:
         with pytest.raises(OIDCRejected):
@@ -213,3 +219,17 @@ def test_deactivated_staff_is_forbidden_and_old_sessions_stay_revoked(
         db.get(Staff, REVOCATION_ID).active = True
     assert desktop_client.get(DESKTOP + "/session").status_code == 401
     assert mini.get("/api/v1/venues").status_code == 401
+
+
+@pytest.mark.parametrize("value", [
+    True, False, 1.0, None, [], {}, 0, "0", -1, "-1", "+1", " 1",
+    "1.0", "1e2", "１２", "١", "", 2**63, str(2**63), "9" * 6000,
+])
+def test_id_format_and_range(value):
+    with pytest.raises(OIDCRejected):
+        telegram_id_as_int(value)
+
+
+@pytest.mark.parametrize("value", [2**63 - 1, str(2**63 - 1), "000" + str(2**63 - 1)])
+def test_id_upper_bound(value):
+    assert telegram_id_as_int(value) == 2**63 - 1
