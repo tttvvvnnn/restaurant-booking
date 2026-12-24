@@ -12,6 +12,7 @@ interface Props {
   preview?: boolean;
 }
 const { v, page, base, assetBase = "/assets/", preview = false } = Astro.props;
+const intakeMode = process.env.WEBSITE_SITE_INTAKE_MODE;
 const sectionLabels: Record<string, string> = labels;
 const home = page === "home";
 const homeLink = preview ? base + "home" : base;
@@ -367,6 +368,7 @@ const { chooser } = Astro.props;
   data-config={JSON.stringify({
     name: v.name,
     booking: v.booking,
+    intakeMode: !preview && ["synthetic", "live"].includes(intakeMode ?? "") ? intakeMode : undefined,
     imageWidths: home ? v.imageWidths : {},
     photos: home && order.includes("gallery") ? v.photos : [],
     captions: home ? v.captions : [],

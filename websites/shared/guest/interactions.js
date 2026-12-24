@@ -1,3 +1,4 @@
+import { sendBooking } from "./booking-client";
 import { demoBooking } from "./demo-booking";
 const $ = (s) => document.querySelector(s);
 const modal = $("dialog");
@@ -116,6 +117,10 @@ document.addEventListener("click", (e) => {
   if (act === "photo" || act === "thumb") zoom(Number(num));
   if (act === "prev" || act === "next")
     zoom(currentPhoto + (act === "next" ? 1 : -1));
+  if (act === "edit-time") {
+    booking(0);
+    panel.querySelector('[name="time"]').focus();
+  }
   if (act === "book") booking(service.enabled ? 0 : 5);
   const template = document.getElementById(act);
   if (template instanceof HTMLTemplateElement)
@@ -146,6 +151,15 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
 }
 
 let draft = {};
+let submission;
+let sending = false;
+const retryMessage = {
+  4: "Не удалось проверить, отправлена ли заявка. Попробуйте ещё раз.",
+  8: "На это время уже получена заявка с другими данными. Для уточнения свяжитесь с заведением.",
+  9: "Эта попытка отправки уже использована с другими данными. Проверьте поля и повторите отправку.",
+  10: "Проверьте заполненные поля заявки.",
+  11: "Слишком много попыток. Подождите минуту и попробуйте ещё раз.",
+};
 const minDate = service.today();
 const fields = ["date", "time", "guests", "name", "phone", "consent"];
 const errors = [
@@ -162,15 +176,26 @@ function booking(state) {
   const title = "Заявка на столик";
   if (state === 2)
     return show(
-      "Отправляем заявку",
-      '<progress aria-label="Отправка"></progress><p>Демонстрация без передачи данных.</p>',
+      "Отправляем заявку…",
+      '<progress aria-label="Отправка"></progress>' +
+        (v.intakeMode ? "" : "<p>Демонстрация без передачи данных.</p>"),
     );
   if (state === 3)
     return show(
-      "Заявка получена",
-      "<p>Столик пока не забронирован. Сотрудник свяжется с вами для согласования и подтверждения.</p>" +
+      v.intakeMode ? "Заявка получена" : "Демонстрационная заявка",
+      (v.intakeMode
+        ? "<p>Спасибо! Ваша заявка принята. Мы свяжемся с вами для подтверждения бронирования.</p>"
+        : "<p>Это демонстрация. Данные не отправлены.</p>") +
         btn("close", "Понятно", "primary"),
     );
+  if (state === 6)
+    return show("Заявка уже получена",
+      "<p>Заявка на это время уже получена. Дождитесь подтверждения или свяжитесь с заведением.</p>" +
+      btn("close", "Понятно", "primary"));
+  if (state === 7)
+    return show("Время недоступно",
+      "<p>К сожалению, выбранное время недоступно. Пожалуйста, выберите другое.</p>" +
+      btn("edit-time", "Изменить время", "primary"));
   if (state === 5)
     return show(
       "Бронирование закрыто",
@@ -181,7 +206,7 @@ function booking(state) {
   show(
     title,
     `<p>${v.name} · Для подтверждения мы свяжемся с вами.</p>
- ${state === 4 ? '<p role="alert" class="error">Заявка не отправлена. Данные сохранены в форме. Повторите попытку.</p>' : ""}
+ ${retryMessage[state] ? `<p role="alert" class="error">${retryMessage[state]}</p>` : ""}
  <form novalidate><div class="wide">Все поля обязательны, кроме комментария.</div>
  <label>Дата<input type="date" name="date" min="${minDate}">${error("date")}</label>
  <label>Время<select name="time"></select>${error("time")}</label>
@@ -192,8 +217,9 @@ function booking(state) {
  <label class="wide">Комментарий<textarea name="comment" rows="2"></textarea></label>
  <div class="wide"><label class="check"><input type="checkbox" name="consent">Согласен на обработку персональных данных</label>${error("consent")}
  <details><summary>Политика и условия согласия</summary>Место для утверждённых документов.</details></div>
- <button class="primary wide">${state === 4 ? "Повторить отправку" : "Отправить заявку"}</button>
- <div class="wide">Демо без отправки. Используйте вымышленные данные.</div></form>`,
+ <button class="primary wide">${retryMessage[state] ? "Повторить отправку" : "Отправить заявку"}</button>
+ <div hidden><label>Компания<input name="company" tabindex="-1" autocomplete="off"></label></div>
+ ${v.intakeMode === "live" ? "" : '<div class="wide">' + (v.intakeMode === "synthetic" ? "Тестовый режим. Используйте имя «Тест WEB-02», номер +7 000 000-00-XX и оставьте комментарий пустым." : "Демо без отправки. Используйте вымышленные данные.") + "</div>"}</form>`,
   );
   const form = $("form");
   const f = form.elements;
@@ -286,21 +312,31 @@ function booking(state) {
   if (state === 1) validate();
   form.onsubmit = (e) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (sending || !validate()) return;
     draft = {
       ...Object.fromEntries(new FormData(form)),
       consent: f.consent.checked,
     };
+    const fingerprint = JSON.stringify(draft);
+    if (v.intakeMode && submission?.fingerprint !== fingerprint)
+      submission = { fingerprint, id: crypto.randomUUID() };
+    sending = true;
     booking(2);
     const attempt = new AbortController();
     pending = attempt;
-    service
-      .submit(attempt.signal)
+    const result = v.intakeMode
+      ? sendBooking(draft, submission.id, attempt.signal)
+      : service.submit(attempt.signal).then((status) => status === "received" ? 3 : 4);
+    result
       .then((result) => {
-        if (!attempt.signal.aborted) booking(result === "received" ? 3 : 4);
+        if (!attempt.signal.aborted) {
+          sending = false;
+          if (result === 9) submission = undefined;
+          booking(result);
+        }
       })
       .catch(() => {
-        if (!attempt.signal.aborted) booking(4);
+        if (!attempt.signal.aborted) { sending = false; booking(4); }
       });
   };
 }
@@ -308,5 +344,6 @@ modal.addEventListener("close", () => {
   if (modal.open) return;
   pending?.abort();
   draft = {};
+  sending = false;
   panel.replaceChildren();
 });

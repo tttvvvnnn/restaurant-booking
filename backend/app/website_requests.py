@@ -97,7 +97,7 @@ def utc_start(venue: VenueRecord, fields: BookingFields) -> datetime:
     try:
         return local.astimezone(UTC)
     except OverflowError as error:
-        raise HTTPException(422, "Выберите доступное время заведения") from error
+        raise HTTPException(422, "Выберите доступное время заведения", headers={"X-Website-Intake-Error": "slot_unavailable"}) from error
 
 
 def validate_website_slot(
@@ -106,18 +106,18 @@ def validate_website_slot(
     local = datetime.combine(fields.date, fields.time, ZoneInfo(venue.timezone))
     if (local.utcoffset() != local.replace(fold=1).utcoffset() or starts_at <= now
             or fields.time.strftime("%H:%M") not in slots(venue, fields.date)):
-        raise HTTPException(422, "Выберите доступное время заведения")
+        raise HTTPException(422, "Выберите доступное время заведения", headers={"X-Website-Intake-Error": "slot_unavailable"})
     closed = session.scalar(select(BookingClosure.id).where(
         BookingClosure.venue_id == venue.id, BookingClosure.active.is_(True),
         BookingClosure.starts_at <= starts_at, BookingClosure.ends_at > starts_at,
     ).limit(1))
     if closed is not None:
-        raise HTTPException(409, "Приём заявок на это время закрыт")
+        raise HTTPException(409, "Приём заявок на это время закрыт", headers={"X-Website-Intake-Error": "slot_unavailable"})
 
 
 def create_website_booking_request(
     session: Session, venue_id: str, request_id: UUID, data: BookingFields,
-    *, notify_staff: bool = False,
+    *, notify_staff: bool = False, deduplicate_for: timedelta | None = None,
 ) -> UUID:
     """Accept an application only. Site routing must supply a trusted venue ID."""
     venue = venue_in(session, venue_id, lock=True)
@@ -135,13 +135,31 @@ def create_website_booking_request(
         if isinstance(timestamp, str):
             saved["starts_at"] = datetime.fromisoformat(timestamp).astimezone(UTC).isoformat()
         if existing.venue_id != venue.id or saved != original:
-            raise HTTPException(409, "Не удалось повторно отправить заявку")
+            raise HTTPException(409, "Не удалось повторно отправить заявку", headers={"X-Website-Intake-Error": "uuid_conflict"})
         return existing.id
 
     existing = session.get(WebsiteBookingRequest, request_id)
     if existing is not None:
         return matching_receipt(existing)
 
+    if deduplicate_for is not None:
+        # The venue row lock serializes submissions for this venue.
+        recent = session.scalars(select(WebsiteBookingRequest).where(
+            WebsiteBookingRequest.venue_id == venue.id,
+            WebsiteBookingRequest.created_at >= now - deduplicate_for,
+        ))
+        for candidate in recent:
+            # Staff can edit a request, so compare against the original submission.
+            submitted = candidate.original
+            timestamp = submitted.get("starts_at")
+            if (
+                submitted.get("phone") == fields.phone
+                and isinstance(timestamp, str)
+                and datetime.fromisoformat(timestamp) == starts_at
+            ):
+                if submitted != original:
+                    raise HTTPException(409, "Заявка на это время уже получена с другими данными", headers={"X-Website-Intake-Error": "duplicate_changed"})
+                raise HTTPException(409, "Заявка на это время уже получена", headers={"X-Website-Intake-Error": "duplicate"})
     validate_website_slot(session, venue, fields, starts_at, now)
     created = session.scalar(insert(WebsiteBookingRequest).values(
         id=request_id, venue_id=venue.id, starts_at=starts_at, name=fields.name, phone=fields.phone,
@@ -157,5 +175,5 @@ def create_website_booking_request(
     # Under PostgreSQL READ COMMITTED this separate statement sees the winner.
     existing = session.get(WebsiteBookingRequest, request_id)
     if existing is None:
-        raise HTTPException(409, "Не удалось повторно отправить заявку")
+        raise HTTPException(409, "Не удалось повторно отправить заявку", headers={"X-Website-Intake-Error": "uuid_conflict"})
     return matching_receipt(existing)

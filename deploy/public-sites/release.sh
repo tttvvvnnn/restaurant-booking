@@ -35,6 +35,12 @@ state="$root/$site"
 mkdir -p "$state" "$root/content"
 exec 9>"$state/rollout.lock"
 flock -x 9
+intake_args=()
+intake_env="$state/booking-intake.env"
+if [[ -n "$venue" && -f "$intake_env" ]]; then
+  test ! -L "$intake_env" && test -O "$intake_env" && test "$(stat -c '%a' "$intake_env")" = 600
+  intake_args=(--env-file "$intake_env" --network restaurant-booking-staging-intake)
+fi
 local_url="http://$bind:$port/"
 image_prefix="ghcr.io/tttvvvnnn/restaurant-booking/public-$site"
 base_mount="$root/content"
@@ -149,6 +155,7 @@ start_site() {
     --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:size=32m \
     --memory 512m --log-opt max-size=10m --log-opt max-file=3 \
     -p "$bind:$port:4321" -v "$base_mount:$mount_point:ro" \
+    "${intake_args[@]}" \
     -e PUBLIC_STAGING=true -e SITE_REVISION="$2" \
     -e BAR_URL="$bar" -e ITALIA_URL="$italia" -e CHOOSER_URL="$chooser" "$1"
 }

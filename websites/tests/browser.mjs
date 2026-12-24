@@ -135,7 +135,7 @@ try {
         assert.equal(await page.inputValue("textarea"), "Synthetic");
         await page.context().setOffline(false);
         await submit();
-        await page.getByText("Заявка получена", { exact: true }).waitFor();
+        await page.getByText("Демонстрационная заявка", { exact: true }).waitFor();
         await page.keyboard.press("Escape");
         const original = JSON.parse(
           await readFile(resolve("seed", id + ".json")),

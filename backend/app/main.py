@@ -26,6 +26,7 @@ from app.cms import router as cms_router
 from app.db import Staff, engine
 from app.desktop_auth import router as desktop_auth_router
 from app.mini_auth import consume_proof, fresh, verify_init_data
+from app.website_intake import router as website_intake_router
 from app.website_request_staff import router as website_request_router
 
 app = FastAPI(title="Restaurant Booking")
@@ -34,6 +35,7 @@ app.include_router(admin_router)
 app.include_router(desktop_auth_router)
 app.include_router(closure_router)
 app.include_router(website_request_router)
+app.include_router(website_intake_router)
 app.include_router(cms_router)
 
 
