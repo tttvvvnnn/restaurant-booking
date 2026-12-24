@@ -50,6 +50,17 @@ def authorization_url(config: DesktopConfig, state: str, verifier: str, nonce: s
     return url
 
 
+def telegram_id_as_int(value: object) -> int:
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        digits = value.lstrip("0")
+        if not 1 <= len(digits) <= 19:
+            raise OIDCRejected()
+        value = int(digits)
+    if type(value) is not int or not 0 < value < 2**63:
+        raise OIDCRejected()
+    return value
+
+
 def validate_id_token(
     raw: str, keys: KeySet, config: DesktopConfig, nonce: str
 ) -> TelegramIdentity:
@@ -72,15 +83,13 @@ def validate_id_token(
             or claims.get("azp", config.client_id) != config.client_id
             or not isinstance(subject, str)
             or not 0 < len(subject) <= 255
-            or type(telegram_id) is not int
-            or not 0 < telegram_id < 2**63
             or type(claims["iat"]) is not int
             or type(claims["exp"]) is not int
             or not now - 300 <= claims["iat"] <= now + 30
             or not claims["exp"] > max(claims["iat"], now)
         ):
             raise OIDCRejected()
-        return TelegramIdentity(telegram_id, subject)
+        return TelegramIdentity(telegram_id_as_int(telegram_id), subject)
     except (JoseError, ValueError, TypeError, KeyError) as error:
         raise OIDCRejected() from error
 
