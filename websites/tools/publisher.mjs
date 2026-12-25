@@ -9,7 +9,7 @@ const root = resolve(process.env.CONTENT_DIR ?? "/content");
 const maxBody = 16 * 1024 * 1024;
 const config = {
   host: process.env.HOST ?? "127.0.0.1",
-  port: Number(process.env.PORT ?? "4190"),
+  port: Number(process.env.PORT ?? "4191"),
 };
 
 function reply(response, code, body) {

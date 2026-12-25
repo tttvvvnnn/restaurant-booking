@@ -2,7 +2,7 @@
 services:
   api:
     environment:
-      CMS_PUBLISHER_URL: http://cms-publisher:4190
+      CMS_PUBLISHER_URL: http://cms-publisher:4191
     networks:
       default:
       cms-publisher:
@@ -33,7 +33,7 @@ services:
     pids_limit: 32
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4190/health/ready',{signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4191/health/ready',{signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

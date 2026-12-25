@@ -329,7 +329,7 @@ process.stdout.write(await response.text());
 
     def writer(site, action="", data=None):
         nonlocal lost
-        result = request(publisher, 4190, "/internal/publication/" + cms.SITES[site] + action, data)
+        result = request(publisher, 4191, "/internal/publication/" + cms.SITES[site] + action, data)
         if action == "/activate" and lost:
             lost = False
             raise cms.error(503, "cms_publisher", "ACK lost after durable activation")
