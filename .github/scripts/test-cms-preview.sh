@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+image="${1:?Pass the preview image}"
+source_dir="$(cd "$(dirname "$0")/../.." && pwd)/websites"
+scratch="$(mktemp -d)"
+container=
+cleanup() {
+  if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$source_dir/shared:/app/shared:ro" -v "$source_dir/tools:/app/tools:ro" \
+  -v "$source_dir/seed:/app/seed:ro" -v "$scratch:/content" \
+  "$image" node tools/content.mjs seed
+container="$(docker run -d --network none --read-only --tmpfs /tmp:size=16m \
+  -v "$scratch:/content:ro" "$image")"
+docker exec -i "$container" node --input-type=module - <<'JS'
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+
+const base = "http://127.0.0.1:4188";
+let started = false;
+for (let i = 0; i < 30 && !started; i++) {
+  started = await fetch(base + "/internal/snapshot/bar").then((r) => r.ok, () => false);
+  if (!started) await delay(250);
+}
+assert(started, "Preview did not start");
+for (const [site, venue] of [["bar", "beer-bar"], ["italia", "restaurant"]]) {
+  const snapshot = await fetch(base + "/internal/snapshot/" + site).then((r) => r.json());
+  assert.equal(snapshot.id, site);
+  const draft = {
+    structure: { ...snapshot.modules, order: snapshot.order },
+    hero: { name: "Synthetic preview title" },
+    contacts: snapshot.contacts,
+  };
+  const prefix = "/api/v1/cms/sites/" + venue + "/previews/00000000-0000-0000-0000-000000000000";
+  for (const page of ["home", "menu", "drinks"]) {
+    const rendered = await fetch(base + "/internal/render/" + site + "/" + page, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ published: snapshot, draft, prefix }),
+    });
+    assert.equal(rendered.status, 200);
+    const html = await rendered.text();
+    assert(html.includes("Synthetic preview title"));
+    assert(html.includes(prefix + "/assets/"));
+  }
+  const logo = await fetch(base + "/internal/media/" + site + "/" + snapshot.version + "/" + snapshot.logo);
+  assert.equal(logo.status, 200);
+  assert((await logo.arrayBuffer()).byteLength > 0);
+  const original = await fetch(base + "/internal/snapshot/" + site).then((r) => r.json());
+  assert.deepEqual(original, snapshot);
+}
+assert.equal((await fetch(base + "/")).status, 404);
+const invalid = await fetch(base + "/internal/render/bar/home", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: "{invalid",
+});
+assert.equal(invalid.status, 422);
+assert.equal(await invalid.text(), "");
+JS
