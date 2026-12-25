@@ -1,6 +1,7 @@
 ---
 import { resolve } from "node:path";
 import Page from "../../../../shared/guest/VenuePage.astro";
+import { withDraftCatalogs } from "../../../../shared/guest/draft-catalog.mjs";
 import { projectVenue } from "../../../../shared/guest/page.mjs";
 import { mediaResponse, published } from "../../../../shared/guest/storage.mjs";
 import { snapshotSchema, version } from "../../../../shared/guest/schema.mjs";
@@ -41,7 +42,7 @@ const allowedPrefix = new RegExp(
 if (snapshot.id !== site || typeof prefix !== "string" || !allowedPrefix.test(prefix))
   return missing();
 const { order, ...modules } = draft.structure;
-const venue = projectVenue({
+const venue = projectVenue(withDraftCatalogs({
   ...snapshot,
   ...draft.hero,
   ...draft.about,
@@ -51,7 +52,7 @@ const venue = projectVenue({
   contacts: draft.contacts,
   order,
   modules: { ...snapshot.modules, ...modules, contacts: true },
-});
+}, draft));
 ---
 
 <Page venue={venue} page={choice} previewPrefix={prefix} />

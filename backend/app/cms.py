@@ -15,6 +15,15 @@ from sqlalchemy.orm import Session
 from app.access import desktop_actor
 from app.auth_models import DesktopSession
 from app.booking_models import VenueRecord
+from app.cms_catalog import (
+    CATALOGS,
+    MenuCategories,
+    categories_adapter,
+    from_snapshot,
+    image_keys,
+    loses_items_with_category,
+    validate_catalog,
+)
 from app.cms_models import CmsPreview, CmsSave, CmsSection, CmsSectionRevision
 from app.db import Staff, engine
 from app.desktop_config import digest
@@ -49,7 +58,7 @@ ASSETS = {
 }
 MEDIA = {"webp": "image/webp", "png": "image/png", "pdf": "application/pdf"}
 
-Value = str | bool | list[str]
+Value = str | bool | list[str] | MenuCategories
 Page = Literal["home", "menu", "drinks"]
 
 
@@ -115,6 +124,20 @@ def valid_url(value: str) -> bool:
 
 
 def checked(key: str, data: dict[str, Value], *, all_fields: bool = False) -> dict[str, Value]:
+    if key in CATALOGS:
+        allowed = {"categories", "photos"} if all_fields else {"categories"}
+        if data.keys() != allowed:
+            raise error(422, "cms_fields", "Черновик меню содержит неизвестные или отсутствующие поля.")
+        try:
+            categories = categories_adapter.validate_python(data["categories"])
+            if all_fields:
+                photos = data["photos"]
+                if not isinstance(photos, list) or not all(isinstance(photo, str) for photo in photos):
+                    raise ValueError("Invalid media references")
+                validate_catalog(categories, [photo for photo in photos if isinstance(photo, str)])
+        except ValueError as failure:
+            raise error(422, "cms_catalog", "Проверьте категории, позиции, варианты и изображения.") from failure
+        return data
     limits = FIELDS[key]
     allowed = set(limits)
     if key == "contacts":
@@ -133,11 +156,13 @@ def checked(key: str, data: dict[str, Value], *, all_fields: bool = False) -> di
                 valid = valid and bool(re.fullmatch(r"[^\s@:/?#]+@[^\s@:/?#]+\.[^\s@:/?#]+", value))
         elif field == "hours":
             valid = isinstance(value, list) and len(value) <= 14 and all(
-                len(line) <= 160 and all(ord(c) >= 32 for c in line) for line in value
+                isinstance(line, str) and len(line) <= 160 and all(ord(c) >= 32 for c in line) for line in value
             )
         elif field == "order":
             valid = (isinstance(value, list) and len(value) == len(ORDER)
-                     and set(value) == set(ORDER) and value[-1] == "contacts")
+                     and all(isinstance(entry, str) for entry in value)
+                     and {entry for entry in value if isinstance(entry, str)} == set(ORDER)
+                     and value[-1] == "contacts")
         elif key == "structure" and field in FLAGS:
             valid = isinstance(value, bool)
         if not valid:
@@ -210,6 +235,15 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
     return values
 
 
+def catalog_defaults(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
+    try:
+        photos = image_keys(snapshot)
+        return {key: {"categories": from_snapshot(snapshot.get(field), photos), "photos": photos}
+                for key, field in CATALOGS.items()}
+    except (ValueError, KeyError, TypeError, ArithmeticError) as failure:
+        raise error(503, "cms_renderer", "Меню исходного сайта недоступно.") from failure
+
+
 def section_data(row: CmsSection) -> dict[str, Value]:
     return {key: value for key, value in row.data.items()
             if isinstance(value, (str, bool, list))}
@@ -228,7 +262,7 @@ def existing(db: Session, site: str) -> list[CmsSection]:
 
 
 def row_for(db: Session, site: str, key: str, *, lock: bool = False) -> CmsSection:
-    if key not in FIELDS or (row := db.get(CmsSection, (site, key), with_for_update=lock)) is None:
+    if (key not in FIELDS and key not in CATALOGS) or (row := db.get(CmsSection, (site, key), with_for_update=lock)) is None:
         raise error(404, "cms_missing", "Раздел не найден.")
     return row
 
@@ -258,23 +292,26 @@ def initialize_sections(site: str, request: Request, response: Response) -> list
     with Session(engine) as db:
         admin(db, request)
         site_record(db, site)
-        if rows := existing(db, site):
+        rows = existing(db, site)
+        if {row.key for row in rows} >= FIELDS.keys() | CATALOGS.keys():
             return [view(db, row) for row in rows]
-    defaults = initial(source(site))
-    # Materialize the initial published baseline once, serialized by venue.
+    snapshot = source(site)
+    defaults = initial(snapshot) | catalog_defaults(snapshot)
+    # Materialize missing sections once, serialized by venue and without replacing existing drafts.
     with Session(engine) as db, db.begin():
         admin(db, request, lock=True)
         site_record(db, site, lock=True)
-        if not (rows := existing(db, site)):
-            rows = []
-            for key, values in defaults.items():
-                current = CmsSection(site_id=site, key=key, revision=0, data=values)
-                rows.append(current)
-                db.add(current)
-            db.flush()
-            db.add_all(CmsSectionRevision(site_id=site, key=row.key, revision=0, data=row.data)
-                       for row in rows)
-        return [view(db, row) for row in rows]
+        rows = existing(db, site)
+        found = {row.key for row in rows}
+        added = [
+            CmsSection(site_id=site, key=key, revision=0, data=dict(values))
+            for key, values in defaults.items() if key not in found
+        ]
+        db.add_all(added)
+        db.flush()
+        db.add_all(CmsSectionRevision(site_id=site, key=row.key, revision=0, data=row.data)
+                   for row in added)
+        return [view(db, row) for row in sorted(rows + added, key=lambda row: row.key)]
 
 
 @router.get("/sites/{site}/sections/{key}")
@@ -311,6 +348,11 @@ def save(site: str, key: str, patch: WriteSection, request: Request, response: R
             raise error(409, "cms_conflict", "Раздел изменился после загрузки.",
                         current=view(db, current).model_dump(mode="json"), fields=conflicts)
         merged = checked(key, data | edits, all_fields=True)
+        if key in CATALOGS and loses_items_with_category(
+            categories_adapter.validate_python(data["categories"]),
+            categories_adapter.validate_python(merged["categories"]),
+        ):
+            raise error(422, "cms_catalog", "Перед удалением категории переместите её позиции.")
         if merged != data:
             current.data = dict(merged)
             current.revision += 1

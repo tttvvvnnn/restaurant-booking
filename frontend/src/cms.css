@@ -45,3 +45,9 @@
 .cms-preview iframe { display: block; border: 0; width: 100%; height: 75vh; margin-inline: auto; }
 .cms-preview .cms-preview-narrow { max-width: 390px; }
 @media (max-width: 900px) { .cms-page-grid, .cms-columns { grid-template-columns: 1fr; } }
+
+.cms-preview .cms-preview-tablet { max-width: 768px; }
+.cms-menu-kinds { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.cms-menu-kinds [aria-pressed=true] { border-color: var(--green); color: var(--green); background: var(--tint); }
+.cms-compare details ul { padding-inline-start: 20px; margin-block: 4px; }
+.cms-compare details summary { cursor: pointer; }

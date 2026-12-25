@@ -9,7 +9,11 @@ const fixtures = name => Object.fromEntries(Object.entries({
   about: { story: 'О нас', text: 'Вечера в хорошей компании.', aboutAlt: '' },
   feature: { feature: 'Авторская кухня', detail: 'Блюда в печи.' },
   menu: { menuTitle: 'Меню кухни', menuNote: 'Основное меню.' },
-  drinks: { card: 'Карта напитков', drinksNote: 'Сезонные напитки.' },
+  drinks: { card: name === 'ПивБар' ? 'Пивная карта' : 'Винная карта', drinksNote: 'Сезонные напитки.' },
+  menuCatalog: { photos: [], categories: [{ id: 'mains', name: 'Основное', description: '', visible: true,
+    items: [{ id: 'example', title: 'Пробная позиция', description: '', composition: '', visible: true, available: true,
+      variants: [{ id: 'portion', size: '100', unit: 'г', amountMinor: 39000, available: true }] }] }] },
+  drinksCatalog: { photos: [], categories: [] },
   contacts: { address: 'Примерная улица, 12', phone: '+7 000 000‑00‑01', email: 'hello@example.com',
     vk: 'https://vk.example/pub', mapUrl: '', hours: ['Пн–Чт 12:00–23:00', 'Пт–Сб 12:00–01:00'] },
   structure: { order: ['about', 'kitchen', 'feature', 'gallery', 'promos', 'events', 'reserve', 'contacts'],
@@ -35,7 +39,7 @@ export async function checkCmsContent(page, nav) {
     const [, id, endpoint] = pathname.slice(prefix.length).split('/')
     const target = id === 'beer-bar' ? bar : restaurant
     if (endpoint === 'sections' && request.method() === 'GET') {
-      return route.fulfill({ json: initialized ? Object.values(target) : [] })
+      return route.fulfill({ json: Object.values(target).filter(section => initialized || !section.key.endsWith('Catalog')) })
     }
     if (endpoint === 'sections' && request.method() === 'POST') {
       assert.equal(request.headers()['x-booking-csrf'], 'fixture')
@@ -106,6 +110,10 @@ export async function checkCmsContent(page, nav) {
   const kind = page.getByRole('textbox', { name: 'Подзаголовок' })
   await name.waitFor()
   await screenshot('pages')
+  await kind.fill('Правка, которую отменим')
+  await page.getByRole('button', { name: 'Отменить несохранённое' }).click()
+  assert.equal(await kind.inputValue(), 'Вечера в хорошей компании')
+  assert.equal(writes, 0)
   await page.getByRole('button', { name: 'Разделы', exact: true }).click()
   await screenshot('sections')
   await page.getByRole('button', { name: 'Контакты', exact: true }).click()
@@ -141,5 +149,39 @@ export async function checkCmsContent(page, nav) {
     const hero = page.frameLocator('iframe[title="Предпросмотр страницы"]').locator('.opening .window img')
     await hero.evaluate(image => image.decode())
   }
+  await page.getByRole('combobox', { name: 'Ширина' }).selectOption('tablet')
+  assert.equal(await page.locator('iframe.cms-preview-tablet').count(), 1)
   await screenshot('preview')
+  await page.getByRole('button', { name: 'Вернуться к редактору' }).click()
+  await page.getByRole('button', { name: 'Меню', exact: true }).click()
+  await page.getByText('Пробная позиция', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Создать категорию' }).click()
+  const category = page.getByRole('dialog', { name: 'Новая категория' })
+  await category.getByRole('textbox', { name: 'Название', exact: true }).fill('Сезонное')
+  await category.getByRole('button', { name: 'Применить к черновику' }).click()
+  await page.getByRole('button', { name: 'Новая позиция' }).click()
+  const item = page.getByRole('dialog', { name: 'Новая позиция' })
+  await item.getByRole('textbox', { name: 'Название', exact: true }).fill('Тестовое блюдо')
+  await item.getByLabel('Цена, ₽').fill('240,55')
+  await item.getByRole('button', { name: 'Применить к черновику' }).click()
+  await page.getByRole('button', { name: 'Сохранить сейчас' }).click()
+  await page.getByRole('status').filter({ hasText: 'Сохранено в' }).waitFor()
+  const saved = bar.menuCatalog.data.categories.find(category => category.name === 'Сезонное')
+  assert.equal(saved.items[0].title, 'Тестовое блюдо')
+  assert.equal(saved.items[0].variants[0].amountMinor, 24055)
+  await page.getByLabel('Выбрать: Тестовое блюдо').check()
+  await page.getByRole('button', { name: 'В стоп-лист', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Статус', exact: true }).selectOption('unavailable')
+  await page.getByText('Тестовое блюдо', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 1024, height: 768 })
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.getByRole('button', { name: 'Сохранить сейчас' }).click()
+  await page.getByRole('status').filter({ hasText: 'Сохранено в' }).waitFor()
+  assert.equal(bar.menuCatalog.data.categories.find(category => category.name === 'Сезонное').items[0].available, false)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.getByRole('button', { name: 'Пивная карта', exact: true }).click()
+  assert.equal(await page.getByText('Пробная позиция', { exact: true }).count(), 0)
+  await selector.selectOption('restaurant')
+  await page.getByRole('button', { name: 'Меню', exact: true }).click()
+  await page.getByRole('button', { name: 'Винная карта', exact: true }).waitFor()
 }

@@ -684,6 +684,153 @@
         "title": "Hours",
         "type": "object"
       },
+      "MenuCategory": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MenuItem"
+            },
+            "maxItems": 300,
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "visible": {
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "visible",
+          "items"
+        ],
+        "title": "MenuCategory",
+        "type": "object"
+      },
+      "MenuItem": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "composition": {
+            "maxLength": 2000,
+            "title": "Composition",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "photo": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
+            "title": "Photo",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/MenuVariant"
+            },
+            "maxItems": 24,
+            "minItems": 1,
+            "title": "Variants",
+            "type": "array"
+          },
+          "visible": {
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "composition",
+          "visible",
+          "available",
+          "variants"
+        ],
+        "title": "MenuItem",
+        "type": "object"
+      },
+      "MenuVariant": {
+        "additionalProperties": false,
+        "properties": {
+          "amountMinor": {
+            "anyOf": [
+              {
+                "maximum": 99999999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amountminor"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "size": {
+            "maxLength": 120,
+            "title": "Size",
+            "type": "string"
+          },
+          "unit": {
+            "maxLength": 32,
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amountMinor",
+          "size",
+          "unit",
+          "available"
+        ],
+        "title": "MenuVariant",
+        "type": "object"
+      },
       "NewBooking": {
         "properties": {
           "comment": {
@@ -988,6 +1135,13 @@
                   "items": {
                     "type": "string"
                   },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/MenuCategory"
+                  },
+                  "maxItems": 50,
                   "type": "array"
                 }
               ]
@@ -1648,6 +1802,13 @@
                   "items": {
                     "type": "string"
                   },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/MenuCategory"
+                  },
+                  "maxItems": 50,
                   "type": "array"
                 }
               ]

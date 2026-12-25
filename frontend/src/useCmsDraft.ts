@@ -31,7 +31,7 @@ function errorMessage(error: unknown) {
   return describe(error)
 }
 
-export function useCmsDraft(site: string, request: BookingCall) {
+export function useCmsDraft(site: string, request: BookingCall, editing = false) {
   const client = useMemo(() => cmsApi(request, site), [request, site])
   const scope = useRef<AbortController | null>(null)
   const flight = useRef(false)
@@ -81,7 +81,7 @@ export function useCmsDraft(site: string, request: BookingCall) {
   }, [load])
 
   const dirty = Object.values(drafts).some(draft => Object.keys(changes(draft.base.data, draft.values)).length > 0)
-  useProtectForm(dirty || Boolean(waiting.current), busy)
+  useProtectForm(editing || dirty || Boolean(waiting.current), busy)
 
   function setField(section: string, key: string, value: Value) {
     const active = latest.current[section]
@@ -92,7 +92,7 @@ export function useCmsDraft(site: string, request: BookingCall) {
 
   const flush = useCallback(async (openPreview = false, drain = true, resolvedConflict = false) => {
     const signal = scope.current?.signal
-    if (!signal || signal.aborted || !editSessionId.current || flight.current ||
+    if (!signal || signal.aborted || !editSessionId.current || flight.current || editing ||
         conflict && !resolvedConflict || failure?.blocked || !navigator.onLine) return
     flight.current = true
     setBusy(true)
@@ -145,7 +145,7 @@ export function useCmsDraft(site: string, request: BookingCall) {
       flight.current = false
       if (!signal.aborted) setBusy(false)
     }
-  }, [client, conflict, failure?.blocked, putDrafts])
+  }, [client, conflict, editing, failure?.blocked, putDrafts])
 
   useEffect(() => {
     if (!dirty || busy || conflict || !online || failure) return
@@ -177,8 +177,22 @@ export function useCmsDraft(site: string, request: BookingCall) {
     void flush(false, true, true)
   }
 
+  function discardLocalChanges() {
+    // A disconnected save can already be committed. Replay it before discarding.
+    if (flight.current || waiting.current) return
+    const reset = Object.fromEntries(Object.entries(latest.current).map(([key, draft]) => {
+      const base = conflict?.current.key === key ? conflict.current : draft.base
+      return [key, { base, values: base.data }]
+    }))
+    putDrafts(reset)
+    setConflict(undefined)
+    setFailure(undefined)
+    setPreviewError('')
+  }
+
   return {
     ready, drafts, dirty, busy, online, failure, conflict, preview, previewError, loadError,
+    canDiscard: dirty && !busy && !waiting.current, discardLocalChanges,
     resetPreview: () => setPreview(undefined), previewPage: client.previewPage,
     retryLoad: () => { if (scope.current) void load(scope.current.signal) },
     resolveConflict, setField, flush,
