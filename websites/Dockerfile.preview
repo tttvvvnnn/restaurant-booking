@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1
+FROM node:24.18.0-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit
+COPY shared ./shared
+COPY preview ./preview
+RUN node node_modules/astro/bin/astro.mjs build --root preview
+
+FROM node:24.18.0-bookworm-slim
+WORKDIR /app
+ENV ASTRO_TELEMETRY_DISABLED=1 HOST=0.0.0.0 PORT=4188 CONTENT_DIR=/content \
+    NODE_OPTIONS=--max-old-space-size=144
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/preview/dist ./dist
+USER node
+CMD ["node", "dist/server/entry.mjs"]

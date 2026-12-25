@@ -26,8 +26,14 @@ if (Astro.request.method === "GET" && operation === "media" && name &&
 if (Astro.request.method !== "POST" || operation !== "render" || name ||
     !["home", "menu", "drinks"].includes(choice)) return missing();
 
-const { published: original, draft, prefix } = await Astro.request.json();
-const snapshot = snapshotSchema.parse(original);
+const badInput = () => new Response(null, { status: 422 });
+const payload = await Astro.request.json().catch(() => undefined);
+if (!payload || typeof payload !== "object") return badInput();
+const { published: original, draft, prefix } = payload;
+const result = snapshotSchema.safeParse(original);
+if (!result.success || !draft?.structure || !draft.contacts ||
+    !Array.isArray(draft.structure.order)) return badInput();
+const snapshot = result.data;
 const expectedSite = site === "bar" ? "beer-bar" : "restaurant";
 const allowedPrefix = new RegExp(
   "^/api/v1/cms/sites/" + expectedSite + "/previews/[a-f0-9-]{36}$",

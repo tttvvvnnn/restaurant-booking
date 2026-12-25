@@ -13,6 +13,10 @@ flock -x 9
 tar -xf "$root/upload-$release_id.tar" -C "$release"
 
 staging_intake_args=()
+staging_preview=false
+preview_services() {
+  [[ "$staging_preview" == true && -f "$1/compose.staging-preview.yml" && -f "$1/preview.env" ]]
+}
 compose_release() {
   local dir="$1"
   shift
@@ -20,7 +24,17 @@ compose_release() {
     # shellcheck source=/dev/null
     source "$dir/images.env"
     export API_IMAGE WEB_IMAGE
-    docker compose --env-file "$root/.env" -f "$dir/compose.yml" "${staging_intake_args[@]}" "$@"
+    local preview_args=()
+    if preview_services "$dir"; then
+      source "$dir/preview.env"
+      [[ "$PREVIEW_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+/cms-preview@sha256:[a-f0-9]{64}$ ]]
+      export PREVIEW_IMAGE
+      export CMS_PREVIEW_CONTENT="$root/public-sites/content"
+      export CMS_PREVIEW_USER="$(id -u):$(id -g)"
+      [[ "$CMS_PREVIEW_USER" != 0:* ]]
+      preview_args=(-f "$dir/compose.staging-preview.yml")
+    fi
+    docker compose --env-file "$root/.env" -f "$dir/compose.yml" "${staging_intake_args[@]}" "${preview_args[@]}" "$@"
   )
 }
 
@@ -87,6 +101,14 @@ PY
       fi
       staging_intake_args=(-f "$intake_overlay")
     fi
+    if grep -qx 'CMS_PREVIEW_ENABLED=1' "$root/.env"; then
+      staging_preview=true
+      if ! preview_services "$release" ||
+        [[ ! -d "$root/public-sites/content/bar" || ! -d "$root/public-sites/content/italia" ]]; then
+        echo "CMS preview requires the preview bundle and both published content directories" >&2
+        exit 1
+      fi
+    fi
     ;;
   *) exit 2 ;;
 esac
@@ -115,7 +137,9 @@ if ! compose_release "$release" run --rm migrate; then
   echo "Migration failed; notification delivery remains stopped" >&2
   exit 1
 fi
-if compose_release "$release" up -d --wait --wait-timeout 120 db api web &&
+targets=(db api web)
+if preview_services "$release"; then targets+=(cms-preview); fi
+if compose_release "$release" up -d --wait --wait-timeout 120 "${targets[@]}" &&
    runtime_images_match &&
    curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
      --max-time 10 "${public_url%/}/api/health/live" &&
@@ -135,8 +159,22 @@ fi
 
 if [[ -f "$previous/compose.yml" ]]; then
   echo "Release failed; restoring the previous API and web. Notification delivery remains stopped." >&2
-  compose_release "$previous" up -d --wait --wait-timeout 120 db api web
+  targets=(db api web)
+  if preview_services "$previous"; then
+    targets+=(cms-preview)
+  elif preview_services "$release"; then
+    compose_release "$release" stop cms-preview || echo "CMS preview did not stop; continuing API rollback" >&2
+  fi
+  compose_release "$previous" up -d --wait --wait-timeout 120 "${targets[@]}"
+  if [[ "$staging_preview" == true ]]; then
+    if curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
+      --max-time 10 "${public_url%/}/api/health/ready"; then
+      echo "Staging API readiness restored"
+    else
+      echo "Staging API readiness could not be restored" >&2
+    fi
+  fi
 else
-  compose_release "$release" --profile telegram stop api web bot notifications
+  compose_release "$release" --profile telegram stop "${targets[@]:1}" bot notifications
 fi
 exit 1

@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!preview/
+!preview/**
+!shared/
+!shared/**
+preview/dist/
+preview/.astro/
+preview/node_modules/
+shared/**/node_modules/

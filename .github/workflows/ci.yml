@@ -59,6 +59,10 @@ jobs:
           docker build --tag booking-api:ci-auth backend
           docker run --rm --network none booking-api:ci-auth python -c \
             'from app.main import app; from httpx2 import Client; from joserfc import jwt; from authlib.integrations.httpx_client import OAuth2Client; assert OAuth2Client.__mro__.count(Client) == 1; assert "/api/v1/auth/desktop/callback" in app.openapi()["paths"]'
+      - name: Check isolated Astro preview image
+        run: |
+          docker build --tag cms-preview:ci -f websites/Dockerfile.preview websites
+          bash .github/scripts/test-cms-preview.sh cms-preview:ci
       - name: Generate TypeScript API types
         working-directory: frontend
         run: |
@@ -176,6 +180,7 @@ jobs:
     outputs:
       api: ${{ steps.images.outputs.api }}
       web: ${{ steps.images.outputs.web }}
+      preview: ${{ steps.images.outputs.preview }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -192,6 +197,7 @@ jobs:
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
           export API_IMAGE="$registry/api:$GITHUB_SHA"
           export WEB_IMAGE="$registry/web:$GITHUB_SHA"
+          PREVIEW_IMAGE="$registry/cms-preview:$GITHUB_SHA"
           export BOOKING_COMPOSE_PROJECT=restaurant-booking-ci
           image_labels=(
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
@@ -199,6 +205,7 @@ jobs:
           )
           docker build "${image_labels[@]}" --build-arg "APP_VERSION=$APP_VERSION" -t "$API_IMAGE" backend
           docker build "${image_labels[@]}" -t "$WEB_IMAGE" -f frontend/Dockerfile .
+          docker build "${image_labels[@]}" -t "$PREVIEW_IMAGE" -f websites/Dockerfile.preview websites
           compose() { docker compose --env-file .env.example "$@"; }
           trap 'compose down -v' EXIT
           compose run --rm migrate
@@ -213,15 +220,17 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$API_IMAGE"
           docker push "$WEB_IMAGE"
+          docker push "$PREVIEW_IMAGE"
           if [[ "$TAGGED_RELEASE" == true ]]; then
             for component in api web; do
               docker tag "$registry/$component:$GITHUB_SHA" "$registry/$component:$APP_VERSION"
               docker push "$registry/$component:$APP_VERSION"
             done
           fi
-          printf 'api=%s\nweb=%s\n' \
+          printf 'api=%s\nweb=%s\npreview=%s\n' \
             "$(docker image inspect --format '{{index .RepoDigests 0}}' "$API_IMAGE")" \
-            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$WEB_IMAGE")" >> "$GITHUB_OUTPUT"
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$WEB_IMAGE")" \
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$PREVIEW_IMAGE")" >> "$GITHUB_OUTPUT"
 
   staging:
     if: vars.STAGING_ENABLED == 'true'
@@ -243,6 +252,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           API_IMAGE: ${{ needs.publish.outputs.api }}
           WEB_IMAGE: ${{ needs.publish.outputs.web }}
+          PREVIEW_IMAGE: ${{ needs.publish.outputs.preview }}
           OFFICIAL_TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
@@ -254,12 +264,13 @@ jobs:
           target="$SSH_USER@$SSH_HOST"
           release_id="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           bundle="$(mktemp -d)"
-          cp compose.yml deploy/compose.staging-intake.yml deploy/release.sh deploy/backup.sh deploy/backup.py deploy/restore.sh deploy/receive.sh "$bundle/"
+          cp compose.yml deploy/compose.staging-intake.yml deploy/compose.staging-preview.yml deploy/release.sh deploy/backup.sh deploy/backup.py deploy/restore.sh deploy/receive.sh "$bundle/"
           printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$API_IMAGE" "$WEB_IMAGE" > "$bundle/images.env"
+          printf 'PREVIEW_IMAGE=%s\n' "$PREVIEW_IMAGE" > "$bundle/preview.env"
           jq -n --argjson run_id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             --arg sha "$GITHUB_SHA" --arg tag "$OFFICIAL_TAG" --arg api "$API_IMAGE" --arg web "$WEB_IMAGE" \
             '{run_id:$run_id,attempt:$attempt,sha:$sha,tag:$tag,api:$api,web:$web}' > "$bundle/promotion.json"
-          tar -cf "$bundle.tar" -C "$bundle" compose.yml compose.staging-intake.yml release.sh backup.sh backup.py restore.sh receive.sh images.env promotion.json
+          tar -cf "$bundle.tar" -C "$bundle" compose.yml compose.staging-intake.yml compose.staging-preview.yml release.sh backup.sh backup.py restore.sh receive.sh images.env preview.env promotion.json
           cp "$bundle.tar" "$RUNNER_TEMP/release.tar"
           ssh "${ssh_options[@]}" "$target" 'test -f "$HOME/rest-bot-staging/.env"'
           scp "${ssh_options[@]}" "$bundle.tar" "$target:rest-bot-staging/upload-$release_id.tar"

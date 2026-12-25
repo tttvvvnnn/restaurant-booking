@@ -1,0 +1,40 @@
+# Only deploy/release.sh enables this overlay, and only for staging.
+services:
+  api:
+    environment:
+      CMS_PREVIEW_URL: http://cms-preview:4188
+    networks:
+      default:
+      cms-preview:
+  cms-preview:
+    image: ${PREVIEW_IMAGE:?Set the digest-pinned PREVIEW_IMAGE from images.env}
+    user: "${CMS_PREVIEW_USER:?Set the unprivileged content owner UID and GID}"
+    networks:
+      cms-preview:
+    volumes:
+      - type: bind
+        source: ${CMS_PREVIEW_CONTENT:?Set the absolute staging public content directory}
+        target: /content
+        read_only: true
+        bind:
+          create_host_path: false
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "--input-type=module", "-e", "for (const site of ['bar','italia']) { const r = await fetch('http://127.0.0.1:4188/internal/snapshot/' + site, {signal: AbortSignal.timeout(3000)}); if (!r.ok || (await r.json()).id !== site) process.exit(1); }"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 8s
+
+networks:
+  cms-preview:
+    internal: true
