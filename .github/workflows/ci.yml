@@ -254,12 +254,12 @@ jobs:
           target="$SSH_USER@$SSH_HOST"
           release_id="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           bundle="$(mktemp -d)"
-          cp compose.yml deploy/release.sh deploy/backup.sh deploy/backup.py deploy/restore.sh deploy/receive.sh "$bundle/"
+          cp compose.yml deploy/compose.staging-intake.yml deploy/release.sh deploy/backup.sh deploy/backup.py deploy/restore.sh deploy/receive.sh "$bundle/"
           printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$API_IMAGE" "$WEB_IMAGE" > "$bundle/images.env"
           jq -n --argjson run_id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             --arg sha "$GITHUB_SHA" --arg tag "$OFFICIAL_TAG" --arg api "$API_IMAGE" --arg web "$WEB_IMAGE" \
             '{run_id:$run_id,attempt:$attempt,sha:$sha,tag:$tag,api:$api,web:$web}' > "$bundle/promotion.json"
-          tar -cf "$bundle.tar" -C "$bundle" compose.yml release.sh backup.sh backup.py restore.sh receive.sh images.env promotion.json
+          tar -cf "$bundle.tar" -C "$bundle" compose.yml compose.staging-intake.yml release.sh backup.sh backup.py restore.sh receive.sh images.env promotion.json
           cp "$bundle.tar" "$RUNNER_TEMP/release.tar"
           ssh "${ssh_options[@]}" "$target" 'test -f "$HOME/rest-bot-staging/.env"'
           scp "${ssh_options[@]}" "$bundle.tar" "$target:rest-bot-staging/upload-$release_id.tar"

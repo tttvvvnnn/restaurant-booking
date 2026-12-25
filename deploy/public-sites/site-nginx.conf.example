@@ -13,11 +13,10 @@ server {
 
     proxy_hide_header X-Robots-Tag;
     add_header X-Robots-Tag "noindex, nofollow" always;
-    # Required on venue sites before enabling staging intake. Configure a tester IP ACL
-    # and a request zone in http {} keyed by $binary_remote_addr.
+    # Required on venue sites before enabling synthetic staging intake.
+    # Define a request zone in http {} keyed by $binary_remote_addr.
     # location = /api/booking-request {
-    #     allow TESTER_IP;
-    #     deny all;
+    #     if ($request_method != POST) { return 405; }
     #     client_max_body_size 8k;
     #     limit_req zone=booking_intake burst=4 nodelay;
     #     limit_req_status 429;

@@ -12,6 +12,7 @@ exec 9>"$root/deploy.lock"
 flock -x 9
 tar -xf "$root/upload-$release_id.tar" -C "$release"
 
+staging_intake_args=()
 compose_release() {
   local dir="$1"
   shift
@@ -19,7 +20,7 @@ compose_release() {
     # shellcheck source=/dev/null
     source "$dir/images.env"
     export API_IMAGE WEB_IMAGE
-    docker compose --env-file "$root/.env" -f "$dir/compose.yml" "$@"
+    docker compose --env-file "$root/.env" -f "$dir/compose.yml" "${staging_intake_args[@]}" "$@"
   )
 }
 
@@ -41,7 +42,7 @@ check_freshness() {
 
 previous="$(readlink -f "$root/current" || true)"
 configuration="$(docker compose --env-file "$root/.env" -f "$release/compose.yml" config --format json |
-  python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["name"]); print(c["services"]["api"]["environment"]["PUBLIC_URL"])')"
+  python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["name"]); print(c["services"]["api"]["environment"]["PUBLIC_URL"]); print(c["services"]["api"]["environment"].get("WEBSITE_INTAKE_MODE", "off"))')"
 mapfile -t deployment <<< "$configuration"
 case "$root" in
   "$HOME/rest-bot")
@@ -74,7 +75,19 @@ PY
     read -r official_tag official_sha < "$release/release-version"
     check_freshness
     ;;
-  "$HOME/rest-bot-staging") [[ "${deployment[0]}" == restaurant-booking-staging ]] ;;
+  "$HOME/rest-bot-staging")
+    [[ "${deployment[0]}" == restaurant-booking-staging ]]
+    if [[ "${deployment[2]}" == synthetic ]]; then
+      # Keep the overlay from this bundle when restoring a previous Compose file.
+      intake_overlay="$release/compose.staging-intake.yml"
+      if [[ ! -f "$intake_overlay" ]] ||
+        ! docker network inspect restaurant-booking-staging-intake >/dev/null 2>&1; then
+        echo "Synthetic intake requires the staging Compose overlay and the existing intake network" >&2
+        exit 1
+      fi
+      staging_intake_args=(-f "$intake_overlay")
+    fi
+    ;;
   *) exit 2 ;;
 esac
 public_url="${deployment[1]}"
