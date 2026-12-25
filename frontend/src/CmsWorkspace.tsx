@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
+import { CmsMenuEditor, type MenuCategory } from './CmsMenuEditor'
 import type { BookingCall } from './bookingApi'
 import type { CmsPage, CmsSite, CmsValues } from './cmsApi'
 import { useCmsDraft } from './useCmsDraft'
 import './cms.css'
 
-type Tab = 'pages' | 'sections' | 'contacts'
+type Tab = 'pages' | 'sections' | 'contacts' | 'menus'
+type MenuPage = Exclude<CmsPage, 'home'>
+type PreviewWidth = 'desktop' | 'tablet' | 'mobile'
 type Value = CmsValues[string]
 type Draft = ReturnType<typeof useCmsDraft>
 type Field = [name: string, label: string, length: number, tag?: 'textarea' | 'url' | 'email' | 'tel']
@@ -39,9 +42,9 @@ const labels: Record<string, string> = {
 }
 const sectionLabel = (key: string, field: string) =>
   sectionFields[key]?.find(([id]) => id === field)?.[1] ?? labels[field] ?? field
-const list = (value: Value) => Array.isArray(value) ? value : []
-const fieldText = (value: Value) => Array.isArray(value) ? value.map(key => sections[key] ?? key).join(' → ')
-  : typeof value === 'boolean' ? value ? 'Показывать' : 'Скрыть' : value || 'Пусто'
+const list = (value: Value) => Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
+const fieldText = (value: Value) => Array.isArray(value) ? list(value).map(key => sections[key] ?? key).join(' → ')
+  : typeof value === 'boolean' ? value ? 'Показывать' : 'Скрыть' : typeof value === 'string' && value || 'Пусто'
 const time = (stamp: string) => new Date(stamp).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })
 
 function Fields({ section, draft }: { section: string; draft: Draft }) {
@@ -131,7 +134,52 @@ function Contacts({ draft }: { draft: Draft }) {
   </div>
 }
 
-function Conflict({ draft }: { draft: Draft }) {
+const catalogKeys = { menu: 'menuCatalog', drinks: 'drinksCatalog' } as const
+const categoriesFrom = (value: Value): MenuCategory[] => Array.isArray(value) ? value as MenuCategory[] : []
+const price = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' })
+const menuTitle = (draft: Draft, page: MenuPage) => {
+  const title = draft.drafts[page]?.values[page === 'menu' ? 'menuTitle' : 'card']
+  return typeof title === 'string' && title.trim() ? title : pages[page]
+}
+
+function Menus({ draft, page, select, onEditingChange }: {
+  draft: Draft; page: MenuPage; select: (page: MenuPage) => void; onEditingChange: (editing: boolean) => void
+}) {
+  const key = catalogKeys[page]
+  const catalog = draft.drafts[key]?.values
+  if (!catalog) return <div className="cms-notice" role="status">
+    Каталог пока недоступен. Сохраните текущие правки и повторите загрузку.
+    <button className="secondary" disabled={draft.busy || draft.dirty} onClick={draft.retryLoad}>Повторить загрузку</button>
+  </div>
+  return <>
+    <div className="cms-menu-kinds" aria-label="Виды меню">
+      {(['menu', 'drinks'] as const).map(id => <button key={id} className="secondary"
+        aria-pressed={page === id} onClick={() => select(id)}>{menuTitle(draft, id)}</button>)}
+    </div>
+    <CmsMenuEditor key={key} value={categoriesFrom(catalog.categories)} photos={list(catalog.photos)}
+      disabled={draft.busy} onEditingChange={onEditingChange} onChange={value => draft.setField(key, 'categories', value as Value)} />
+  </>
+}
+
+function CatalogSummary({ value }: { value: Value }) {
+  const categories = categoriesFrom(value)
+  return <details>
+    <summary>Категорий: {categories.length}. Позиций: {categories.reduce((count, category) => count + category.items.length, 0)}</summary>
+    <ul>{categories.map(category => <li key={category.id}>{category.name}{!category.visible && ' · скрыта'}
+      <ul>{category.items.map(item => <li key={item.id}>
+        {item.title}{!item.visible ? ' · скрыта' : !item.available ? ' · стоп-лист' : ''}
+        {item.description && <div>{item.description}</div>}
+        {item.composition && <div>{item.composition}</div>}
+        <ul>{item.variants.map(variant => <li key={variant.id}>
+          {[variant.size, variant.unit, variant.amountMinor === null ? 'Без цены' : price.format(variant.amountMinor / 100)]
+            .filter(Boolean).join(' ')}{!variant.available && ' · нет в наличии'}
+        </li>)}</ul>
+      </li>)}</ul>
+    </li>)}</ul>
+  </details>
+}
+
+function Conflict({ draft, onEditingChange }: { draft: Draft; onEditingChange: (editing: boolean) => void }) {
   const conflict = draft.conflict!
   const [choices, setChoices] = useState<Record<string, 'local' | 'server'>>({})
   const local = draft.drafts[conflict.current.key]
@@ -142,13 +190,15 @@ function Conflict({ draft }: { draft: Draft }) {
     {!comparing ? <button className="secondary" onClick={() => setComparing(true)}>Сравнить изменения</button>
       : <section className="desk-card cms-stack">
         {conflict.fields.map(field => <fieldset key={field} className="cms-compare">
-          <legend>{sectionLabel(conflict.current.key, field)}</legend>
+          <legend>{field === 'categories' ? 'Категории и позиции меню' : sectionLabel(conflict.current.key, field)}</legend>
           <div className="cms-columns">
             {(['local', 'server'] as const).map(choice => <label key={choice}>
               <span><input type="radio" name={'cms-' + field} checked={choices[field] === choice}
                 onChange={() => setChoices(values => ({ ...values, [field]: choice }))} />
                 {choice === 'local' ? 'Мой вариант' : 'Последнее сохранение'}</span>
-              <p>{fieldText((choice === 'local' ? local.values : conflict.current.data)[field])}</p>
+              {field === 'categories'
+                  ? <CatalogSummary value={(choice === 'local' ? local.values : conflict.current.data)[field]} />
+                  : <p>{fieldText((choice === 'local' ? local.values : conflict.current.data)[field])}</p>}
             </label>)}
           </div>
         </fieldset>)}
@@ -160,10 +210,13 @@ function Conflict({ draft }: { draft: Draft }) {
         </div>
       </section>}
     {!comparing && <div className="desk-card cms-stack cms-conflict-edit">
-      <p>Продолжайте править текст. Для сохранения потребуется сравнить изменённые поля.</p>
+      <p>Продолжайте редактировать. Для сохранения потребуется сравнить изменённые поля.</p>
       {conflict.current.key === 'structure' ? <Structure draft={draft} />
         : conflict.current.key === 'contacts' ? <Contacts draft={draft} />
-          : <Fields section={conflict.current.key} draft={draft} />}
+          : conflict.current.key === 'menuCatalog' || conflict.current.key === 'drinksCatalog'
+            ? <CmsMenuEditor value={categoriesFrom(local.values.categories)} photos={list(local.values.photos)}
+              onEditingChange={onEditingChange} onChange={value => draft.setField(conflict.current.key, 'categories', value as Value)} />
+            : <Fields section={conflict.current.key} draft={draft} />}
     </div>}
   </>
 }
@@ -171,7 +224,7 @@ function Conflict({ draft }: { draft: Draft }) {
 function Preview({ draft, site, page, select }: {
   draft: Draft; site: CmsSite; page: CmsPage; select: (page: CmsPage) => void
 }) {
-  const [narrow, setNarrow] = useState(false)
+  const [width, setWidth] = useState<PreviewWidth>('desktop')
   const [expired, setExpired] = useState(false)
   const current = draft.preview!
   useEffect(() => {
@@ -189,18 +242,19 @@ function Preview({ draft, site, page, select }: {
         <label>Страница <select value={page} onChange={event => select(event.target.value as CmsPage)}>
           {Object.entries(pages).map(([id, title]) => <option value={id} key={id}>{title}</option>)}
         </select></label>
-        <label>Ширина <select value={narrow ? 'mobile' : 'desktop'} onChange={event => setNarrow(event.target.value === 'mobile')}>
-          <option value="desktop">Компьютер</option><option value="mobile">Телефон</option>
+        <label>Ширина <select value={width} onChange={event => setWidth(event.target.value as PreviewWidth)}>
+          <option value="desktop">Компьютер</option><option value="tablet">Планшет</option><option value="mobile">Телефон</option>
         </select></label>
       </div>
-      <iframe title="Предпросмотр страницы" className={narrow ? 'cms-preview-narrow' : undefined}
+      <iframe title="Предпросмотр страницы" className={width === 'mobile' ? 'cms-preview-narrow' : width === 'tablet' ? 'cms-preview-tablet' : undefined}
         src={draft.previewPage(current, page)} sandbox="allow-same-origin" referrerPolicy="no-referrer" />
     </section>}
   </>
 }
 
 export function CmsWorkspace({ site, request }: { site: CmsSite; request: BookingCall }) {
-  const draft = useCmsDraft(site.id, request)
+  const [editing, setEditing] = useState(false)
+  const draft = useCmsDraft(site.id, request, editing)
   const [tab, selectTab] = useState<Tab>('pages')
   const [page, selectPage] = useState<CmsPage>('home')
   const last = Object.values(draft.drafts).map(({ base }) => base)
@@ -208,8 +262,8 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
   const label = draft.conflict ? 'Требуется выбор' : draft.busy ? 'Сохраняем…'
     : !draft.online ? 'Связь потеряна' : draft.failure ? 'Не сохранено' : draft.dirty ? 'Изменения ожидают сохранения'
       : last?.updatedAt ? 'Сохранено в ' + time(last.updatedAt) + ' · ' + last.updatedBy : 'Черновик открыт'
-  const locked = !draft.ready || draft.busy || Boolean(draft.conflict || draft.failure?.blocked) || !draft.online
-  if (draft.preview) return <div className="cms-work"><Preview draft={draft} site={site} page={page} select={selectPage} /></div>
+  const locked = !draft.ready || draft.busy || editing || Boolean(draft.conflict || draft.failure?.blocked) || !draft.online
+  if (draft.preview) return <div className="cms-work"><Preview key={draft.preview.id} draft={draft} site={site} page={page} select={selectPage} /></div>
 
   return <div className="cms-work">
     <div className="page-heading"><div><h1>Контент сайта</h1><p>{site.name}</p></div>
@@ -217,6 +271,9 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
         {draft.ready && <span className={'cms-status' + (draft.failure || draft.conflict || !draft.online ? ' cms-warning' : '')}
           role="status">{label}</span>}
         <button className="secondary" disabled={locked} onClick={() => void draft.flush(true)}>Предпросмотр</button>
+        {draft.canDiscard && <button className="secondary" onClick={draft.discardLocalChanges}>
+          Отменить несохранённое
+        </button>}
         <button className="primary" disabled={locked || !draft.dirty && !draft.failure}
           onClick={() => void draft.flush()}>Сохранить сейчас</button>
       </div>
@@ -227,15 +284,16 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
     {!draft.ready && !draft.loadError && <p role="status">Загружаем контент…</p>}
     {draft.ready && <>
       <div className="cms-tabs" aria-label="Вкладки контента">
-        {([['pages', 'Страницы'], ['sections', 'Разделы'], ['contacts', 'Контакты']] as const).map(([key, name]) =>
-          <button key={key} aria-pressed={tab === key} onClick={() => selectTab(key)}>{name}</button>)}
+        {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты']] as const).map(([key, name]) =>
+          <button key={key} aria-pressed={tab === key} onClick={() => { selectTab(key); if (key === 'menus' && page === 'home') selectPage('menu') }}>{name}</button>)}
       </div>
       {!draft.online && <p className="cms-notice" role="alert">Связь потеряна. Правки остаются в открытой вкладке.</p>}
       {draft.failure && <p className="cms-notice" role="alert">{draft.failure.message}</p>}
       {draft.previewError && <p className="cms-notice" role="alert">{draft.previewError}</p>}
-      {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} />
+      {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
         : tab === 'pages' ? <Pages draft={draft} page={page} selectPage={selectPage} />
-          : tab === 'sections' ? <Structure draft={draft} /> : <Contacts draft={draft} />}
+          : tab === 'menus' ? <Menus draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
+            : tab === 'sections' ? <Structure draft={draft} /> : <Contacts draft={draft} />}
     </>}
   </div>
 }

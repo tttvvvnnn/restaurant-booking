@@ -14,10 +14,11 @@ function unavailable(error) {
 }
 function toCatalog(categories) {
   return Object.fromEntries(
-    categories.map(({ id, name, items }) => [
+    categories.map(({ id, name, description, items }) => [
       id,
       {
         name,
+        description,
         items: items.map(({ id, title, description, size, price, photo }) => [
           title,
           description,

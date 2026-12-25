@@ -39,6 +39,22 @@ for (const [site, venue] of [["bar", "beer-bar"], ["italia", "restaurant"]]) {
     structure: { ...snapshot.modules, order: snapshot.order },
     hero: { name: "Synthetic preview title" },
     contacts: snapshot.contacts,
+    menuCatalog: { categories: [
+      { id: "preview-food", name: "Synthetic category", description: "Synthetic category description", visible: true,
+        items: [
+          { id: "preview-item", title: "Synthetic available dish", description: "", composition: "", visible: true,
+            available: true, variants: [
+              { id: "preview-small", amountMinor: 24055, size: "20", unit: "см", available: true },
+              { id: "preview-large", amountMinor: 38000, size: "30", unit: "см", available: false },
+            ] },
+          { id: "preview-stop", title: "Synthetic stopped dish", description: "", composition: "", visible: true,
+            available: false, variants: [{ id: "preview-size", amountMinor: null, size: "", unit: "", available: true }] },
+          { id: "preview-hidden", title: "Synthetic hidden dish", description: "", composition: "", visible: false,
+            available: true, variants: [{ id: "preview-hide-size", amountMinor: null, size: "", unit: "", available: true }] },
+        ] },
+      { id: "preview-hidden-category", name: "Synthetic hidden category", description: "", visible: false, items: [] },
+      { id: "preview-empty", name: "Synthetic empty category", description: "", visible: true, items: [] },
+    ] },
   };
   const prefix = "/api/v1/cms/sites/" + venue + "/previews/00000000-0000-0000-0000-000000000000";
   for (const page of ["home", "menu", "drinks"]) {
@@ -51,6 +67,16 @@ for (const [site, venue] of [["bar", "beer-bar"], ["italia", "restaurant"]]) {
     const html = await rendered.text();
     assert(html.includes("Synthetic preview title"));
     assert(html.includes(prefix + "/assets/"));
+    if (page === "menu") {
+      assert(html.includes("Synthetic available dish"));
+      assert(html.includes("Synthetic category description"));
+      assert(html.includes("Synthetic empty category"));
+      assert(html.includes("240,55"));
+      assert(html.includes("30 см · Нет в наличии"));
+      assert(html.includes("Временно недоступно"));
+      assert(!html.includes("Synthetic hidden dish"));
+      assert(!html.includes("Synthetic hidden category"));
+    }
   }
   const logo = await fetch(base + "/internal/media/" + site + "/" + snapshot.version + "/" + snapshot.logo);
   assert.equal(logo.status, 200);

@@ -9,22 +9,25 @@ export default function Catalog({
   drinks,
   widths,
   assetBase = "/assets/",
+  preview = false,
 }: {
   groups: Category;
   drinks: boolean;
   widths: Record<string, number>;
   assetBase?: string;
+  preview?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState("");
   const needle = normalize(query);
   const filtered = Object.entries(groups)
-    .map(([key, { name, items }]) => ({
+    .map(([key, { name, description, items }]) => ({
       name,
+      description,
       id: "cat-" + key,
       items: items.filter(([title]) => normalize(title).includes(needle)),
     }))
-    .filter((group) => group.items.length);
+    .filter((group) => group.items.length || (preview && !needle));
   useEffect(() => {
     const sections = [
       ...document.querySelectorAll<HTMLElement>(".catalog section[id^=cat]"),
@@ -85,9 +88,10 @@ export default function Catalog({
           </button>
         </div>
       )}
-      {filtered.map(({ name, id, items }) => (
+      {filtered.map(({ name, id, description, items }) => (
         <section key={id} id={id}>
           <h2>{name}</h2>
+          {description && <p className="note">{description}</p>}
           <div>
             {items.map(([title, desc, size, price, image, id]) => {
               const sizes = Array.isArray(size) ? size : [size];

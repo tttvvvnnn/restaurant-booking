@@ -1,5 +1,5 @@
 import type { components } from './api-schema'
-import type { BookingCall } from './bookingApi'
+import { BookingApiError, type BookingCall } from './bookingApi'
 
 type Models = components['schemas']
 export type CmsSite = Models['Site']
@@ -13,7 +13,15 @@ export function cmsApi(request: BookingCall, site: string) {
   return {
     sections: async (signal: AbortSignal) => {
       const current = await request<CmsSection[]>(base + '/sections', 'GET', undefined, signal)
-      return current.length ? current : request<CmsSection[]>(base + '/sections', 'POST', undefined, signal)
+      const keys = new Set(current.map(section => section.key))
+      if (keys.has('menuCatalog') && keys.has('drinksCatalog')) return current
+      try {
+        return await request<CmsSection[]>(base + '/sections', 'POST', undefined, signal)
+      } catch (error) {
+        const textReady = ['hero', 'about', 'feature', 'structure', 'contacts', 'menu', 'drinks'].every(key => keys.has(key))
+        if (error instanceof BookingApiError && error.status === 503 && textReady) return current
+        throw error
+      }
     },
     save: (key: string, patch: Models['WriteSection'], requestId: string, signal: AbortSignal) =>
       request<CmsSection>(base + '/sections/' + encodeURIComponent(key), 'PATCH', patch, signal, {

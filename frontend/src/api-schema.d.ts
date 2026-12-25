@@ -975,6 +975,51 @@ export interface components {
             /** Opens */
             opens: string;
         };
+        /** MenuCategory */
+        MenuCategory: {
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Items */
+            items: components["schemas"]["MenuItem"][];
+            /** Name */
+            name: string;
+            /** Visible */
+            visible: boolean;
+        };
+        /** MenuItem */
+        MenuItem: {
+            /** Available */
+            available: boolean;
+            /** Composition */
+            composition: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Photo */
+            photo?: string;
+            /** Title */
+            title: string;
+            /** Variants */
+            variants: components["schemas"]["MenuVariant"][];
+            /** Visible */
+            visible: boolean;
+        };
+        /** MenuVariant */
+        MenuVariant: {
+            /** Amountminor */
+            amountMinor: number | null;
+            /** Available */
+            available: boolean;
+            /** Id */
+            id: string;
+            /** Size */
+            size: string;
+            /** Unit */
+            unit: string;
+        };
         /** NewBooking */
         NewBooking: {
             /**
@@ -1109,7 +1154,7 @@ export interface components {
         Section: {
             /** Data */
             data: {
-                [key: string]: string | boolean | string[];
+                [key: string]: string | boolean | string[] | components["schemas"]["MenuCategory"][];
             };
             /** Key */
             key: string;
@@ -1370,7 +1415,7 @@ export interface components {
             baseRevision: number;
             /** Changes */
             changes: {
-                [key: string]: string | boolean | string[];
+                [key: string]: string | boolean | string[] | components["schemas"]["MenuCategory"][];
             };
             /** Editsessionid */
             editSessionId: string;

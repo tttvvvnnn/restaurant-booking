@@ -6,7 +6,7 @@ export type Entry = [
   (string | undefined)?,
   string?,
 ];
-export type Category = Record<string, { name: string; items: Entry[] }>;
+export type Category = Record<string, { name: string; description?: string; items: Entry[] }>;
 export type VenueId = "bar" | "italia";
 export type Venue = {
   id: VenueId;
