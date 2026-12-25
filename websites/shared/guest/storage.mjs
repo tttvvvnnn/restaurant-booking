@@ -316,7 +316,7 @@ function sameSnapshot(left, right) {
 
 export class PublicationRejected extends Error {}
 
-export async function activatePublication(root, id, baseVersion, raw) {
+export async function activatePublication(root, id, baseVersion, raw, { afterRename } = {}) {
   const dir = venuePath(root, id);
   const candidate = validate(raw, id);
   const base = version.parse(baseVersion);
@@ -348,6 +348,7 @@ export async function activatePublication(root, id, baseVersion, raw) {
       await replace(dir, "published.json", {
         active: candidate.version, history: [...current.history, { snapshot: candidate, files }],
       });
+      await afterRename?.();
     }
     // A replay after rename is successful only after repeating durability checks.
     const active = await strictState(dir, id);

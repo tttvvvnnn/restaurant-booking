@@ -5,12 +5,14 @@ image="${1:?Pass the publisher image}"
 scratch="$(mktemp -d)"
 source_dir="$(cd "$(dirname "$0")/../.." && pwd)/websites"
 container=
+preview=
 cleanup() {
   result=$?
   if [[ -n "$container" ]]; then
     if (( result )); then docker logs "$container" >&2; fi
     docker rm -f "$container" >/dev/null
   fi
+  if [[ -n "$preview" ]]; then docker rm -f "$preview" >/dev/null; fi
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
@@ -55,3 +57,21 @@ const { published } = await import("./shared/guest/storage.mjs");
 assert.deepEqual(await published("/content", "bar"), candidate);
 assert.deepEqual(await published("/content", "italia"), other);
 JS
+
+if [[ -n "${2:-}" ]]; then
+  preview="$(docker run -d --network none --read-only --tmpfs /tmp:size=16m \
+    --user "$(id -u):$(id -g)" -v "$scratch:/content:ro" "$2")"
+  docker exec -i "$preview" node --input-type=module - <<'JS'
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+let ready = false;
+for (let i = 0; i < 30 && !ready; i++) {
+  ready = await fetch("http://127.0.0.1:4188/internal/snapshot/bar").then(r => r.ok, () => false);
+  if (!ready) await delay(250);
+}
+assert(ready, "Astro could not read the file published by the isolated writer");
+JS
+  cd "$source_dir/../backend"
+  CMS_PUBLICATION_TEST_WRITER="$container" CMS_PUBLICATION_TEST_SSR="$preview" \
+    uv run --locked pytest tests/test_cms.py -k real_publication_recovery_from_lost_receipt
+fi

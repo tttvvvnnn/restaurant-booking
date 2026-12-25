@@ -66,7 +66,7 @@ jobs:
       - name: Check isolated CMS publisher image
         run: |
           docker build --tag cms-publisher:ci -f websites/Dockerfile.publisher websites
-          bash .github/scripts/test-cms-publisher.sh cms-publisher:ci
+          bash .github/scripts/test-cms-publisher.sh cms-publisher:ci cms-preview:ci
       - name: Generate TypeScript API types
         working-directory: frontend
         run: |

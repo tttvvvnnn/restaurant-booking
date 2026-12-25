@@ -56,7 +56,10 @@ test("conditional activation verifies immutable assets and can reconcile a dead 
     const lock = join(root, "bar", ".publishing");
     await mkdir(lock);
     await writeFile(join(lock, "cms-owner"), "00000000-0000-0000-0000-000000000000");
-    assert.deepEqual(await activatePublication(root, "bar", base.version, candidate), candidate);
+    await assert.rejects(activatePublication(root, "bar", base.version, candidate, {
+      afterRename() { throw Error("Injected crash before directory fsync"); },
+    }), /Injected crash/);
+    assert.deepEqual(await published(root, "bar"), candidate);
     assert.deepEqual(await activatePublication(root, "bar", base.version, candidate), candidate);
     assert.deepEqual(await published(root, "bar"), candidate);
     assert.deepEqual(await published(root, "italia"), other);
