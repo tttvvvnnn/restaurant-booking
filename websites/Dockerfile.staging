@@ -4,7 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit
 COPY tools/content.mjs tools/staging-seed.mjs ./tools/
-COPY shared/guest/storage.mjs shared/guest/media-store.mjs shared/guest/schema.mjs shared/guest/labels.json ./shared/guest/
+COPY shared/guest/storage.mjs shared/guest/media-store.mjs shared/guest/schema.mjs shared/guest/draft-catalog.mjs shared/guest/publication-lock.mjs shared/guest/labels.json ./shared/guest/
 COPY seed /seed-source
 ARG SITE
 RUN node tools/staging-seed.mjs "$SITE"
