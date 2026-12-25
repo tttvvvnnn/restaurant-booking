@@ -21,16 +21,27 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$source_dir/seed:/app/seed:ro" -v "$scratch:/content" \
   "$image" node tools/content.mjs seed
 container="$(docker run -d --network none --read-only --tmpfs /tmp:size=16m \
-  --user "$(id -u):$(id -g)" -v "$scratch:/content" "$image")"
+  --user "$(id -u):$(id -g)" -e HOST=127.0.0.1 -e PORT=4190 -e CONTENT_DIR=/content -v "$scratch:/content:rw" "$image")"
 docker exec -i "$container" node --input-type=module - <<'JS'
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { access, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+for (const dir of ["/content/bar", "/content/italia"]) {
+  const info = await stat(dir);
+  await access(dir, constants.R_OK | constants.W_OK).catch(({code}) => {
+    throw Error("Publisher test volume access denied: " + code + " directory UID " + info.uid + " process UID " + process.getuid());
+  });
+}
 let ready = false;
+let last = "";
 for (let i = 0; i < 30 && !ready; i++) {
-  ready = await fetch("http://127.0.0.1:4190/health/ready").then(r => r.ok, () => false);
+  await fetch("http://127.0.0.1:4190/health/ready")
+    .then(async (r) => { ready = r.ok; last = String(r.status) + " " + await r.text(); },
+      (error) => { last = String(error.cause?.code ?? error.name); });
   if (!ready) await delay(250);
 }
-assert(ready, "CMS publisher did not start");
+assert(ready, "CMS publisher did not start: " + last);
 assert(process.getuid() !== 0, "CMS publisher ran as root");
 assert.equal((await fetch("http://127.0.0.1:4190/")).status, 404);
 const url = "http://127.0.0.1:4190/internal/publication/";
