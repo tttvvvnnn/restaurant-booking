@@ -6,7 +6,11 @@ source_dir="$(cd "$(dirname "$0")/../.." && pwd)/websites"
 scratch="$(mktemp -d)"
 container=
 cleanup() {
-  if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
+  local status=$?
+  if [[ -n "$container" ]]; then
+    if (( status != 0 )); then docker logs "$container" >&2 || true; fi
+    docker rm -f "$container" >/dev/null
+  fi
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
@@ -15,7 +19,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$source_dir/shared:/app/shared:ro" -v "$source_dir/tools:/app/tools:ro" \
   -v "$source_dir/seed:/app/seed:ro" -v "$scratch:/content" \
   "$image" node tools/content.mjs seed
-container="$(docker run -d --network none --read-only --tmpfs /tmp:size=16m \
+container="$(docker run -d --network none --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:size=16m \
   -v "$scratch:/content:ro" "$image")"
 docker exec -i "$container" node --input-type=module - <<'JS'
 import assert from "node:assert/strict";
