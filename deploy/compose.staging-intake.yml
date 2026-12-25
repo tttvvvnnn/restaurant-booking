@@ -1,0 +1,13 @@
+# Apply to the staging booking project only while synthetic intake is enabled.
+services:
+  api:
+    networks:
+      default:
+      staging-intake:
+        aliases:
+          - web03-booking-api
+
+networks:
+  staging-intake:
+    external: true
+    name: restaurant-booking-staging-intake
