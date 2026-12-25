@@ -163,9 +163,17 @@ if [[ -f "$previous/compose.yml" ]]; then
   if preview_services "$previous"; then
     targets+=(cms-preview)
   elif preview_services "$release"; then
-    compose_release "$release" stop cms-preview
+    compose_release "$release" stop cms-preview || echo "CMS preview did not stop; continuing API rollback" >&2
   fi
   compose_release "$previous" up -d --wait --wait-timeout 120 "${targets[@]}"
+  if [[ "$staging_preview" == true ]]; then
+    if curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
+      --max-time 10 "${public_url%/}/api/health/ready"; then
+      echo "Staging API readiness restored"
+    else
+      echo "Staging API readiness could not be restored" >&2
+    fi
+  fi
 else
   compose_release "$release" --profile telegram stop "${targets[@]:1}" bot notifications
 fi

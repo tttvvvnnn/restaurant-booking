@@ -2,17 +2,17 @@
 set -euo pipefail
 
 source_dir="$(cd "$(dirname "$0")/../.." && pwd)"
-root="$HOME/rest-bot"
-# This harness is intended for a clean runner or a disposable local container.
-mkdir -- "$root" || { echo "Use a clean test runner" >&2; exit 1; }
 scratch="$(mktemp -d)"
-trap 'rm -rf -- "$root" "$scratch"' EXIT
+trap 'rm -rf -- "$scratch"' EXIT
+export HOME="$scratch/home"
+root="$HOME/rest-bot"
+mkdir -p "$root"
 export REST_BOT_HOME="$root" PATH="$scratch:$PATH"
-export MOCK_LOG="$scratch/calls"
+export MOCK_LOG="$scratch/calls" TEST_PROJECT=restaurant-booking
 previous="$root/previous"
 mkdir "$previous"
 ln -s "$previous" "$root/current"
-: > "$root/.env"
+printf 'CMS_PREVIEW_ENABLED=1\n' > "$root/.env"
 printf 'v0.2.0 %040d\n' 0 > "$previous/release-version"
 touch "$previous/compose.yml"
 printf 'API_IMAGE=previous-api\nWEB_IMAGE=previous-web\n' > "$previous/images.env"
@@ -22,7 +22,7 @@ cat > "$scratch/docker" <<'SH'
 set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_LOG"
 case " $* " in
-  *" config --format json "*) printf '%s\n' '{"name":"restaurant-booking","services":{"api":{"environment":{"PUBLIC_URL":"https://synthetic.invalid","BOT_TOKEN":"synthetic"}}}}' ;;
+  *" config --format json "*) printf '{"name":"%s","services":{"api":{"environment":{"PUBLIC_URL":"https://synthetic.invalid","BOT_TOKEN":"synthetic","WEBSITE_INTAKE_MODE":"synthetic"}}}}\n' "$TEST_PROJECT" ;;
   *"pg_database_size"*) printf '1024' ;;
   *" psql "*) printf '0010_notification_health' ;;
   *" df -Pk "*) printf 'fs 9999999 1 9999998 1%% /' ;;
@@ -36,6 +36,7 @@ case " $* " in
   *" inspect "*" web-container "*)
     if [[ "$TEST_MODE" == digest ]]; then number=3; else number=2; fi
     printf 'ghcr.io/example/reservations/web@sha256:%064d' "$number" ;;
+  *" stop cms-preview "*) [[ "$TEST_MODE" != preview_stop_failed ]] ;;
   *" app.notification_diagnostics "*) exit 1 ;; # Telegram degraded, public API healthy
 esac
 SH
@@ -43,7 +44,14 @@ cat > "$scratch/curl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_LOG"
-[[ "$TEST_MODE" != readiness || "${*: -1}" != */api/health/ready ]]
+if [[ "${*: -1}" == */api/health/ready ]]; then
+  case "$TEST_MODE" in
+    readiness) exit 1 ;;
+    preview_rollback|preview_stop_failed|preview_previous)
+      grep -q '^compose .*/previous/compose.yml .* up -d ' "$MOCK_LOG" ;;
+    preview_unhealthy) exit 1 ;;
+  esac
+fi
 SH
 chmod +x "$scratch/docker" "$scratch/curl"
 
@@ -87,6 +95,7 @@ import sys
 from pathlib import Path
 mode, log = sys.argv[1:]
 lines = Path(log).read_text().splitlines()
+assert not any("cms-preview" in text or "compose.staging-intake.yml" in text for text in lines), lines
 if mode in {"newer", "stale"}:
     assert not any(" pull" in line or " migrate" in line for line in lines), lines
     assert ("locked freshness check" in lines) == (mode == "newer")
@@ -113,5 +122,60 @@ else:
         assert line("/api/health/ready") < line("up -d --no-deps bot notifications")
         assert line("up -d --no-deps bot notifications") < line("app.notification_diagnostics")
 print("Deployment branch verified:", mode)
+PY
+done
+
+root="$HOME/rest-bot-staging"
+export REST_BOT_HOME="$root" TEST_PROJECT=restaurant-booking-staging
+mkdir -p "$root/public-sites/content/"{bar,italia} "$root/previous"
+previous="$root/previous"
+ln -s "$previous" "$root/current"
+printf 'CMS_PREVIEW_ENABLED=1
+' > "$root/.env"
+touch "$previous/compose.yml"
+printf 'API_IMAGE=previous-api
+WEB_IMAGE=previous-web
+' > "$previous/images.env"
+touch "$bundle/compose.staging-intake.yml" "$bundle/compose.staging-preview.yml"
+printf 'PREVIEW_IMAGE=ghcr.io/example/reservations/cms-preview@sha256:%064d
+' 4 > "$bundle/preview.env"
+tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml compose.staging-intake.yml   compose.staging-preview.yml images.env preview.env backup.py
+for mode in preview_rollback preview_stop_failed preview_unhealthy preview_previous; do
+  export TEST_MODE="$mode"
+  : > "$MOCK_LOG"
+  if [[ "$mode" == preview_previous ]]; then
+    cp "$bundle/compose.staging-preview.yml" "$previous/"
+    printf 'PREVIEW_IMAGE=ghcr.io/example/reservations/cms-preview@sha256:%064d
+' 5 > "$previous/preview.env"
+  fi
+  if bash "$source_dir/deploy/release.sh" "$id" > "$scratch/rollback.log" 2>&1; then
+    echo "Expected candidate deployment to fail" >&2
+    exit 1
+  fi
+  [[ "$(readlink -f "$root/current")" == "$previous" ]]
+  python3 - "$mode" "$MOCK_LOG" "$scratch/rollback.log" <<'PY'
+import sys
+from pathlib import Path
+mode, path, output = sys.argv[1:]
+lines = Path(path).read_text().splitlines()
+starts = [i for i, line in enumerate(lines) if " up -d " in line]
+assert len(starts) == 2, lines
+candidate, restored = starts
+assert "cms-preview" in lines[candidate], lines
+assert "/previous/compose.yml" in lines[restored], lines
+assert all("compose.staging-intake.yml" in lines[i] for i in starts), lines
+stops = [i for i, line in enumerate(lines) if " stop cms-preview" in line]
+if mode == "preview_previous":
+    assert "/previous/compose.staging-preview.yml" in lines[restored] and not stops, lines
+else:
+    assert len(stops) == 1 and candidate < stops[0] < restored, lines
+    assert "cms-preview" not in lines[restored] and "compose.staging-preview.yml" not in lines[restored], lines
+assert any("/api/health/ready" in line for line in lines[restored + 1:]), lines
+assert not any("up -d --no-deps bot notifications" in line for line in lines), lines
+message = Path(output).read_text()
+assert ("readiness could not be restored" if mode == "preview_unhealthy" else "readiness restored") in message
+if mode == "preview_stop_failed":
+    assert "continuing API rollback" in message
+print("Staging preview rollback verified:", mode)
 PY
 done
