@@ -373,7 +373,19 @@ def preview_data(site: str, preview_id: UUID, request: Request) -> dict[str, obj
 def preview_html(site: str, preview_id: UUID, page: Page, request: Request) -> Response:
     data = preview_data(site, preview_id, request)
     prefix = f"/api/v1/cms/sites/{site}/previews/{preview_id}"
-    html = renderer(f"/internal/render/{SITES[site]}/{page}", payload=data | {"prefix": prefix})
+    try:
+        html = renderer(f"/internal/render/{SITES[site]}/{page}", payload=data | {"prefix": prefix})
+    except HTTPException as failure:
+        if failure.status_code != 503:
+            raise
+        return Response(
+            '<!doctype html><html lang="ru"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<title>Предпросмотр недоступен</title>'
+            '<h1>Предпросмотр временно недоступен</h1>'
+            '<p>Вернитесь в редактор и откройте предпросмотр снова.</p></html>',
+            status_code=503, media_type="text/html", headers=PREVIEW_HEADERS,
+        )
     return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
 
 

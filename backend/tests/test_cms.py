@@ -123,6 +123,23 @@ def test_cms_scoped_draft_merge_conflict_and_replay(editors):
     assert load(admin, RESTAURANT)["hero"]["revision"] == 0
 
 
+def test_preview_page_renders_safe_unavailable_message(monkeypatch):
+    monkeypatch.setattr(cms, "preview_data", lambda *_args: {})
+
+    def offline(*_args, **_kwargs):
+        raise cms.error(503, "cms_renderer", "Internal diagnostic fixture")
+
+    monkeypatch.setattr(cms, "renderer", offline)
+    with TestClient(app, base_url=STAGING_ORIGIN) as client:
+        response = client.get(BAR + f"/previews/{uuid4()}/page/home")
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "script-src 'none'" in response.headers["content-security-policy"]
+    assert "Предпросмотр временно недоступен" in response.text
+    assert "Internal diagnostic fixture" not in response.text
+
+
 @database
 def test_preview_pins_saved_content_and_guards_every_resource(editors):
     admin, waiter = editors
