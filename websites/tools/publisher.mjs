@@ -1,0 +1,92 @@
+import { access } from "node:fs/promises";
+import { constants } from "node:fs";
+import { createServer } from "node:http";
+import { join, resolve } from "node:path";
+import { projectPublication } from "../shared/guest/publication-projection.mjs";
+import { activatePublication, activePublication, PublicationRejected, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+
+const root = resolve(process.env.CONTENT_DIR ?? "/content");
+const maxBody = 16 * 1024 * 1024;
+const config = {
+  host: process.env.HOST ?? "127.0.0.1",
+  port: Number(process.env.PORT ?? "4190"),
+};
+
+function reply(response, code, body) {
+  response.writeHead(code, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(JSON.stringify(body));
+}
+
+async function parsedBody(request) {
+  if (request.headers["content-type"]?.split(";")[0] !== "application/json")
+    throw Error("Invalid media type");
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    length += chunk.length;
+    if (length > maxBody) throw Error("Body exceeds limit");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+const server = createServer(async (request, response) => {
+  const match = /^\/internal\/publication\/(bar|italia)(?:\/(plan|activate))?$/.exec(request.url ?? "");
+  if (request.method === "GET" && request.url === "/health/ready") {
+    try {
+      await Promise.all(["bar", "italia"].map((site) => access(join(root, site), constants.R_OK | constants.W_OK)));
+      reply(response, 200, { status: "ok" });
+    } catch {
+      reply(response, 503, { code: "publisher_unavailable" });
+    }
+  } else if (match && request.method === "GET" && !match[2]) {
+    try {
+      reply(response, 200, await activePublication(root, match[1]));
+    } catch {
+      reply(response, 503, { code: "publisher_unavailable" });
+    }
+  } else if (match && request.method === "POST" && match[2]) {
+    let payload;
+    try {
+      payload = await parsedBody(request);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload))
+        throw Error("Invalid request");
+    } catch {
+      request.resume();
+      reply(response, 422, { code: "invalid_snapshot" });
+      return;
+    }
+    const [, site, operation] = match;
+    if (operation === "plan") {
+      try {
+        const candidate = projectPublication(payload.published, payload.draft);
+        if (candidate.id !== site) throw Error("Site mismatch");
+        await verifyCandidateMedia(root, site, candidate);
+        reply(response, 200, candidate);
+      } catch {
+        reply(response, 422, { code: "invalid_snapshot_or_media" });
+      }
+    } else {
+      try {
+        reply(response, 200, await activatePublication(root, site, payload.baseVersion, payload.snapshot));
+      } catch (error) {
+        if (error instanceof PublicationRejected) {
+          reply(response, 409, { code: "activation_rejected" });
+          return;
+        }
+        // A failed response can follow rename. The coordinator must reconcile
+        // using the durable intent, never infer success from the HTTP status.
+        reply(response, 503, { code: "activation_unconfirmed" });
+      }
+    }
+  } else {
+    reply(response, 404, { code: "not_found" });
+  }
+});
+server.requestTimeout = 30_000;
+server.headersTimeout = 10_000;
+server.listen(config.port, config.host);

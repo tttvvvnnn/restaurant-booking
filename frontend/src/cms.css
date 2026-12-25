@@ -51,3 +51,17 @@
 .cms-menu-kinds [aria-pressed=true] { border-color: var(--green); color: var(--green); background: var(--tint); }
 .cms-compare details ul { padding-inline-start: 20px; margin-block: 4px; }
 .cms-compare details summary { cursor: pointer; }
+
+.cms-publication-sheet { width: min(100%, 560px); padding: 20px; overflow-y: auto; }
+.cms-publication-sheet > * + * { margin-top: 12px; }
+.cms-publish-button {
+  background: var(--green, #194d2b); color: white; border-radius: 8px; padding: 8px 13px;
+  min-height: 36px; border: 1px solid var(--green, #194d2b); font-weight: 650;
+}
+.cms-publish-button:disabled { opacity: .48; }
+.cms-publish-button:focus-visible { outline: 2px solid var(--green, #194d2b); outline-offset: 3px; }
+.cms-publication-checks { display: grid; gap: 7px; padding: 8px 12px; border: 1px solid var(--line, #e7e5e4); }
+.cms-publication-history, .cms-publication-group ul { list-style: none; padding: 0; }
+.cms-publication-history > li, .cms-publication-group { padding: 10px 0; border-top: 1px solid var(--line, #e7e5e4); }
+.cms-publication-group li { display: grid; gap: 3px; padding: 6px 0; overflow-wrap: anywhere; }
+.cms-publication-group summary { cursor: pointer; font-weight: 650; }

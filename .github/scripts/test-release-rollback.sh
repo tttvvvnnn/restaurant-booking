@@ -95,7 +95,7 @@ import sys
 from pathlib import Path
 mode, log = sys.argv[1:]
 lines = Path(log).read_text().splitlines()
-assert not any("cms-preview" in text or "compose.staging-intake.yml" in text for text in lines), lines
+assert not any("cms-preview" in text or "cms-publisher" in text or "compose.staging-intake.yml" in text for text in lines), lines
 if mode in {"newer", "stale"}:
     assert not any(" pull" in line or " migrate" in line for line in lines), lines
     assert ("locked freshness check" in lines) == (mode == "newer")
@@ -130,21 +130,23 @@ export REST_BOT_HOME="$root" TEST_PROJECT=restaurant-booking-staging
 mkdir -p "$root/public-sites/content/"{bar,italia} "$root/previous"
 previous="$root/previous"
 ln -s "$previous" "$root/current"
-printf 'CMS_PREVIEW_ENABLED=1
-' > "$root/.env"
+printf 'CMS_PREVIEW_ENABLED=1\nCMS_PUBLISHER_ENABLED=1\n' > "$root/.env"
 touch "$previous/compose.yml"
 printf 'API_IMAGE=previous-api
 WEB_IMAGE=previous-web
 ' > "$previous/images.env"
-touch "$bundle/compose.staging-intake.yml" "$bundle/compose.staging-preview.yml"
+touch "$bundle/compose.staging-intake.yml" "$bundle/compose.staging-preview.yml" "$bundle/compose.staging-publisher.yml"
 printf 'PREVIEW_IMAGE=ghcr.io/example/reservations/cms-preview@sha256:%064d
 ' 4 > "$bundle/preview.env"
-tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml compose.staging-intake.yml   compose.staging-preview.yml images.env preview.env backup.py
+printf 'PUBLISHER_IMAGE=ghcr.io/example/reservations/cms-publisher@sha256:%064d\n' 6 > "$bundle/publisher.env"
+tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml compose.staging-intake.yml \
+  compose.staging-preview.yml compose.staging-publisher.yml images.env preview.env publisher.env backup.py
 for mode in preview_rollback preview_stop_failed preview_unhealthy preview_previous; do
   export TEST_MODE="$mode"
   : > "$MOCK_LOG"
   if [[ "$mode" == preview_previous ]]; then
-    cp "$bundle/compose.staging-preview.yml" "$previous/"
+    cp "$bundle/compose.staging-preview.yml" "$bundle/compose.staging-publisher.yml" "$previous/"
+    printf 'PUBLISHER_IMAGE=ghcr.io/example/reservations/cms-publisher@sha256:%064d\n' 7 > "$previous/publisher.env"
     printf 'PREVIEW_IMAGE=ghcr.io/example/reservations/cms-preview@sha256:%064d
 ' 5 > "$previous/preview.env"
   fi
@@ -161,15 +163,19 @@ lines = Path(path).read_text().splitlines()
 starts = [i for i, line in enumerate(lines) if " up -d " in line]
 assert len(starts) == 2, lines
 candidate, restored = starts
-assert "cms-preview" in lines[candidate], lines
+assert "cms-preview" in lines[candidate] and "cms-publisher" in lines[candidate], lines
 assert "/previous/compose.yml" in lines[restored], lines
 assert all("compose.staging-intake.yml" in lines[i] for i in starts), lines
 stops = [i for i, line in enumerate(lines) if " stop cms-preview" in line]
+publisher_stops = [i for i, line in enumerate(lines) if " stop cms-publisher" in line]
 if mode == "preview_previous":
     assert "/previous/compose.staging-preview.yml" in lines[restored] and not stops, lines
+    assert "/previous/compose.staging-publisher.yml" in lines[restored] and not publisher_stops, lines
 else:
     assert len(stops) == 1 and candidate < stops[0] < restored, lines
     assert "cms-preview" not in lines[restored] and "compose.staging-preview.yml" not in lines[restored], lines
+    assert len(publisher_stops) == 1 and candidate < publisher_stops[0] < restored, lines
+    assert "cms-publisher" not in lines[restored] and "compose.staging-publisher.yml" not in lines[restored], lines
 assert any("/api/health/ready" in line for line in lines[restored + 1:]), lines
 assert not any("up -d --no-deps bot notifications" in line for line in lines), lines
 message = Path(output).read_text()

@@ -1,0 +1,44 @@
+# Used only by the staging release script with CMS_PUBLISHER_ENABLED=1.
+services:
+  api:
+    environment:
+      CMS_PUBLISHER_URL: http://cms-publisher:4190
+    networks:
+      default:
+      cms-publisher:
+  cms-publisher:
+    image: ${PUBLISHER_IMAGE:?Set the digest-pinned staging publisher image}
+    user: "${CMS_PUBLISHER_USER:?Set the non-root owner of published content}"
+    networks:
+      cms-publisher:
+    volumes:
+      - type: bind
+        source: ${CMS_PUBLISHER_CONTENT:?Set the staging content directory}/bar
+        target: /content/bar
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CMS_PUBLISHER_CONTENT:?Set the staging content directory}/italia
+        target: /content/italia
+        bind:
+          create_host_path: false
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 32
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4190/health/ready',{signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 8s
+
+networks:
+  cms-publisher:
+    internal: true

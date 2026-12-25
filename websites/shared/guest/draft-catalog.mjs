@@ -1,7 +1,7 @@
 import { z } from "astro/zod";
 
 const token = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/);
-const variant = z.object({
+export const catalogVariant = z.object({
   id: token,
   amountMinor: z.number().int().min(0).max(99999999999).nullable(),
   size: z.string().max(120),
@@ -16,9 +16,9 @@ const entry = z.object({
   visible: z.boolean(),
   available: z.boolean(),
   photo: token.optional(),
-  variants: z.array(variant).min(1).max(24),
+  variants: z.array(catalogVariant).min(1).max(24),
 });
-const catalog = z.array(z.object({
+export const catalog = z.array(z.object({
   id: token,
   name: z.string().min(1).max(160),
   description: z.string().max(2000),
@@ -33,22 +33,19 @@ function price(amountMinor) {
   return fraction ? rubles + "." + String(fraction).padStart(2, "0") : rubles;
 }
 
-function visibleCatalog(values) {
-  return catalog.parse(values).filter(({ visible }) => visible).map((category) => ({
-    id: category.id,
-    name: category.name,
-    description: category.description,
-    items: category.items.filter(({ visible }) => visible).map((item) => {
+export function displayCatalog(values) {
+  return values.filter(({ visible }) => visible !== false).map((category) => ({
+    ...category,
+    items: category.items.filter(({ visible }) => visible !== false).map((item) => {
+      if (!item.variants) return item;
       const unavailable = !item.available || !item.variants.some(({ available }) => available);
       return {
-        id: item.id,
-        title: item.title,
+        ...item,
         description: [
           item.description,
           item.composition,
           unavailable ? "Временно недоступно" : "",
         ].filter(Boolean).join(" · "),
-        photo: item.photo,
         size: item.variants.map(({ size, unit, available }) => [
           [size, unit].filter(Boolean).join(" "),
           !unavailable && !available ? "Нет в наличии" : "",
@@ -56,6 +53,12 @@ function visibleCatalog(values) {
         price: item.variants.map(({ amountMinor }) => price(amountMinor)),
       };
     }),
+  }));
+}
+
+function visibleCatalog(values) {
+  return displayCatalog(catalog.parse(values)).map((category) => ({
+    ...category, items: category.items.map(({ variants, ...item }) => item),
   }));
 }
 

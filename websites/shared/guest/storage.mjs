@@ -10,6 +10,7 @@ import {
 import { constants } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { underPublisherLock } from "./publication-lock.mjs";
 import { mediaNames, snapshotSchema, version } from "./schema.mjs";
 import {
   digest,
@@ -272,6 +273,90 @@ export async function publish(root, id, requested, operation = "publish") {
         { snapshot, files },
       ],
     });
+  });
+}
+
+async function syncPath(path) {
+  const descriptor = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    await descriptor.sync();
+  } finally {
+    await descriptor.close();
+  }
+}
+
+async function strictState(dir, id) {
+  const { data } = await readJournal(dir, "published.json", id);
+  if (!data) throw Error("No verified active publication");
+  const entry = data.history.find(({ snapshot }) => snapshot.version === data.active);
+  for (const [name, hash] of Object.entries(entry.files)) await publishedBytes(dir, name, hash);
+  return { data, entry };
+}
+
+export async function activePublication(root, id) {
+  return (await strictState(venuePath(root, id), id)).entry.snapshot;
+}
+
+export async function verifyCandidateMedia(root, id, raw) {
+  const dir = venuePath(root, id);
+  const snapshot = validate(raw, id);
+  const states = await Promise.all(journals.map((name) => readJournal(dir, name, id)));
+  if (!states[0].data || states.some(({ invalid }) => invalid)) throw Error("Invalid publication history");
+  const registry = registeredMedia(combine(states).history);
+  for (const name of mediaNames(snapshot)) {
+    const hash = registry.get(name);
+    if (!hash) throw Error("Unknown publication resource");
+    await publishedBytes(dir, name, hash);
+  }
+}
+
+function sameSnapshot(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export class PublicationRejected extends Error {}
+
+export async function activatePublication(root, id, baseVersion, raw) {
+  const dir = venuePath(root, id);
+  const candidate = validate(raw, id);
+  const base = version.parse(baseVersion);
+  if (BigInt(candidate.version.slice(1)) <= BigInt(base.slice(1)))
+    throw new PublicationRejected("Invalid target generation");
+  return underPublisherLock(dir, async () => {
+    const { data, entry } = await strictState(dir, id);
+    if (data.active === candidate.version) {
+      if (!sameSnapshot(entry.snapshot, candidate)) throw Error("Published version diverged");
+    } else {
+      if (data.active !== base) throw new PublicationRejected("Publication base is stale");
+      const previous = await readJournal(dir, "previous.json", id);
+      if (previous.invalid) throw Error("Invalid previous journal");
+      const current = combine([{ data }, previous]);
+      if (current.history.some(({ snapshot }) => snapshot.version === candidate.version))
+        throw new PublicationRejected("Published version is immutable");
+      const known = registeredMedia(current.history);
+      const files = Object.fromEntries([...mediaNames(candidate)].map((name) => {
+        if (!known.has(name)) throw new PublicationRejected("Unknown publication resource");
+        return [name, known.get(name)];
+      }));
+      for (const [name, hash] of Object.entries(files)) {
+        await publishedBytes(dir, name, hash);
+        await syncPath(join(dir, "objects", hash));
+      }
+      await syncPath(join(dir, "objects"));
+      await replace(dir, "previous.json", current);
+      await syncPath(dir);
+      await replace(dir, "published.json", {
+        active: candidate.version, history: [...current.history, { snapshot: candidate, files }],
+      });
+    }
+    // A replay after rename is successful only after repeating durability checks.
+    const active = await strictState(dir, id);
+    if (!sameSnapshot(active.entry.snapshot, candidate)) throw Error("Activation was not verified");
+    for (const hash of new Set(Object.values(active.entry.files))) await syncPath(join(dir, "objects", hash));
+    await syncPath(join(dir, "objects"));
+    await syncPath(join(dir, "published.json"));
+    await syncPath(dir);
+    return active.entry.snapshot;
   });
 }
 

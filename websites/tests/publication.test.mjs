@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { displayCatalog } from "../shared/guest/draft-catalog.mjs";
+import { projectPublication } from "../shared/guest/publication-projection.mjs";
+import { activatePublication, activePublication, published, seed, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+
+const size = (id, amountMinor, size, available = true) => ({ id, amountMinor, size, unit: "г", available });
+const draftItem = (overrides = {}) => ({
+  id: "dish",
+  title: "Тестовое блюдо",
+  description: "Описание",
+  composition: "Состав",
+  available: false,
+  visible: true,
+  variants: [size("small", 40555, "100"), size("large", 55050, "200", false)],
+  ...overrides,
+});
+const draftMenu = { categories: [
+  { id: "hidden", name: "Скрытая категория", description: "", visible: false, items: [] },
+  { id: "food", name: "Кухня", description: "Текст категории", visible: true, items: [
+    draftItem(), draftItem({ id: "hidden-dish", visible: false }),
+  ] },
+] };
+
+test("publishing only a catalog preserves other sections and typed hidden variants", async () => {
+  for (const site of ["bar", "italia"]) {
+    const source = JSON.parse(await readFile(new URL("../seed/" + site + ".json", import.meta.url), "utf8"));
+    const base = projectPublication(source, {});
+    const next = projectPublication(base, { menuCatalog: draftMenu });
+    assert.deepEqual({ ...next, menu: base.menu }, base);
+    assert.deepEqual(next.menu[1].items[0].variants, draftMenu.categories[1].items[0].variants);
+    const visible = displayCatalog(next.menu);
+    assert.equal(visible.length, 1);
+    assert.equal(visible[0].items.length, 1);
+    assert.match(visible[0].items[0].description, /Описание · Состав · Временно недоступно/);
+    assert.deepEqual(visible[0].items[0].price, ["405.55", "550.50"]);
+    assert.equal(projectPublication(base, { contacts: { email: "", vk: "", mapUrl: "" } }).contacts.email, undefined);
+  }
+});
+
+test("conditional activation verifies immutable assets and can reconcile a dead writer", {
+  skip: process.platform === "win32" && "Durable directory fsync requires Linux",
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), "cms07-publication-"));
+  try {
+    await seed(root, "bar", new URL("../seed/", import.meta.url).pathname);
+    await seed(root, "italia", new URL("../seed/", import.meta.url).pathname);
+    const base = await activePublication(root, "bar");
+    const other = await activePublication(root, "italia");
+    const candidate = { ...projectPublication(base, { menuCatalog: draftMenu }), version: "v2" };
+    await verifyCandidateMedia(root, "bar", candidate);
+    const lock = join(root, "bar", ".publishing");
+    await mkdir(lock);
+    await writeFile(join(lock, "cms-owner"), "00000000-0000-0000-0000-000000000000");
+    assert.deepEqual(await activatePublication(root, "bar", base.version, candidate), candidate);
+    assert.deepEqual(await activatePublication(root, "bar", base.version, candidate), candidate);
+    assert.deepEqual(await published(root, "bar"), candidate);
+    assert.deepEqual(await published(root, "italia"), other);
+    const conflicting = { ...candidate, version: "v3", name: "Конфликт" };
+    await assert.rejects(activatePublication(root, "bar", base.version, conflicting), /base is stale/);
+    await assert.rejects(activatePublication(root, "bar", candidate.version, { ...conflicting, hero: "unknown" }), /Unknown publication resource/);
+    assert.deepEqual(await published(root, "bar"), candidate);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

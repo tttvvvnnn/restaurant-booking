@@ -7,7 +7,8 @@ export HOME="$work/home" MOCK="$work/mock"
 export PATH="$work/bin:$PATH"
 mkdir -p "$HOME/rest-bot-staging/public-sites/content/bar" "$MOCK" "$work/bin"
 root="$HOME/rest-bot-staging/public-sites"
-touch "$HOME/rest-bot-staging/.env" "$root/content/bar/published.json"
+touch "$HOME/rest-bot-staging/.env"
+printf '%s\n' 'CMS publication sentinel' > "$root/content/bar/published.json"
 cat > "$root/routes.env" <<'ENV'
 BAR_URL=https://test.bar.tvpngate.cc/
 ITALIA_URL=https://test.rest.tvpngate.cc/
@@ -144,3 +145,10 @@ bash "$script" rollback beer-bar
 [[ $(grep '^run ' "$MOCK/docker.calls" | tail -1) != *--network* ]]
 
 echo 'Release, smoke failures, automatic and manual rollback, intake network gating and stale-run guard passed.'
+
+# A redeploy/rollback must keep the CMS-owned content directory, never reseed it.
+[[ "$(cat "$root/content/bar/published.json")" == 'CMS publication sentinel' ]]
+if grep -F 'tools/content.mjs seed' "$MOCK/docker.calls"; then
+  echo 'A site redeploy attempted to seed over published content' >&2
+  exit 1
+fi

@@ -133,16 +133,19 @@ def from_snapshot(raw: object, photos: list[str]) -> list[MenuCategory]:
             pairs = zip(size, price, strict=True) if isinstance(size, list) else [(size, price)]
             item = {
                 "id": original["id"], "title": original["title"], "description": original["description"],
-                "composition": "", "visible": True, "available": True,
-                "variants": [make_variant(original["id"], j, measure, money)
-                             for j, (measure, money) in enumerate(pairs)],
+                "composition": original.get("composition", ""), "visible": original.get("visible", True),
+                "available": original.get("available", True),
+                "variants": original["variants"] if "variants" in original else [
+                    make_variant(original["id"], j, measure, money)
+                    for j, (measure, money) in enumerate(pairs)
+                ],
             }
             if original.get("photo"):
                 item["photo"] = original["photo"]
             items.append(item)
         categories.append({
-            "id": group["id"], "name": group["name"], "description": "",
-            "visible": True, "items": items,
+            "id": group["id"], "name": group["name"], "description": group.get("description", ""),
+            "visible": group.get("visible", True), "items": items,
         })
     result = categories_adapter.validate_python(categories)
     validate_catalog(result, photos)

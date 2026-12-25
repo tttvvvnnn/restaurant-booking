@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+image="${1:?Pass the publisher image}"
+scratch="$(mktemp -d)"
+source_dir="$(cd "$(dirname "$0")/../.." && pwd)/websites"
+container=
+cleanup() {
+  result=$?
+  if [[ -n "$container" ]]; then
+    if (( result )); then docker logs "$container" >&2; fi
+    docker rm -f "$container" >/dev/null
+  fi
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$source_dir/shared:/app/shared:ro" -v "$source_dir/tools:/app/tools:ro" \
+  -v "$source_dir/seed:/app/seed:ro" -v "$scratch:/content" \
+  "$image" node tools/content.mjs seed
+container="$(docker run -d --network none --read-only --tmpfs /tmp:size=16m \
+  --user "$(id -u):$(id -g)" -v "$scratch:/content" "$image")"
+docker exec -i "$container" node --input-type=module - <<'JS'
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+let ready = false;
+for (let i = 0; i < 30 && !ready; i++) {
+  ready = await fetch("http://127.0.0.1:4190/health/ready").then(r => r.ok, () => false);
+  if (!ready) await delay(250);
+}
+assert(ready, "CMS publisher did not start");
+assert(process.getuid() !== 0, "CMS publisher ran as root");
+assert.equal((await fetch("http://127.0.0.1:4190/")).status, 404);
+const url = "http://127.0.0.1:4190/internal/publication/";
+const post = (path, data) => fetch(url + path, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+});
+const snapshot = await (await fetch(url + "bar")).json();
+const other = await (await fetch(url + "italia")).json();
+const plan = await post("bar/plan", { published: snapshot, draft: { hero: { name: "Synthetic CMS title" } } });
+assert.equal(plan.status, 200);
+const candidate = { ...await plan.json(), version: "v2" };
+assert.deepEqual((await (await fetch(url + "bar")).json()), snapshot);
+const activation = { baseVersion: snapshot.version, snapshot: candidate };
+for (let i = 0; i < 2; i++) {
+  const result = await post("bar/activate", activation);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), candidate);
+}
+const conflict = await post("bar/activate", {
+  baseVersion: snapshot.version, snapshot: { ...candidate, version: "v3", name: "Stale plan" },
+});
+assert.equal(conflict.status, 409);
+const { published } = await import("./shared/guest/storage.mjs");
+assert.deepEqual(await published("/content", "bar"), candidate);
+assert.deepEqual(await published("/content", "italia"), other);
+JS

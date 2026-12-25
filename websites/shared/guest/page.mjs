@@ -1,3 +1,4 @@
+import { displayCatalog } from "./draft-catalog.mjs";
 import { validateConfig } from "./environment.mjs";
 import { mediaResponse, published } from "./storage.mjs";
 
@@ -14,7 +15,7 @@ function unavailable(error) {
 }
 function toCatalog(categories) {
   return Object.fromEntries(
-    categories.map(({ id, name, description, items }) => [
+    displayCatalog(categories).map(({ id, name, description, items }) => [
       id,
       {
         name,
@@ -49,7 +50,7 @@ export async function venuePage(id, path) {
     if (
       page !== "home" &&
       (snapshot.modules[page] === false ||
-        !snapshot[page].some((category) => category.items.length))
+        !displayCatalog(snapshot[page]).some((category) => category.items.length))
     )
       return missing();
     const venue = projectVenue(snapshot);

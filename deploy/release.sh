@@ -14,6 +14,11 @@ tar -xf "$root/upload-$release_id.tar" -C "$release"
 
 staging_intake_args=()
 staging_preview=false
+staging_deployment=false
+staging_publisher=false
+publisher_services() {
+  [[ "$staging_publisher" == true && -f "$1/compose.staging-publisher.yml" && -f "$1/publisher.env" ]]
+}
 preview_services() {
   [[ "$staging_preview" == true && -f "$1/compose.staging-preview.yml" && -f "$1/preview.env" ]]
 }
@@ -34,7 +39,17 @@ compose_release() {
       [[ "$CMS_PREVIEW_USER" != 0:* ]]
       preview_args=(-f "$dir/compose.staging-preview.yml")
     fi
-    docker compose --env-file "$root/.env" -f "$dir/compose.yml" "${staging_intake_args[@]}" "${preview_args[@]}" "$@"
+    local publisher_args=()
+    if publisher_services "$dir"; then
+      source "$dir/publisher.env"
+      [[ "$PUBLISHER_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+/cms-publisher@sha256:[a-f0-9]{64}$ ]]
+      export PUBLISHER_IMAGE
+      export CMS_PUBLISHER_CONTENT="$root/public-sites/content"
+      export CMS_PUBLISHER_USER="$(id -u):$(id -g)"
+      [[ "$CMS_PUBLISHER_USER" != 0:* ]]
+      publisher_args=(-f "$dir/compose.staging-publisher.yml")
+    fi
+    docker compose --env-file "$root/.env" -f "$dir/compose.yml" "${staging_intake_args[@]}" "${preview_args[@]}" "${publisher_args[@]}" "$@"
   )
 }
 
@@ -91,6 +106,7 @@ PY
     ;;
   "$HOME/rest-bot-staging")
     [[ "${deployment[0]}" == restaurant-booking-staging ]]
+    staging_deployment=true
     if [[ "${deployment[2]}" == synthetic ]]; then
       # Keep the overlay from this bundle when restoring a previous Compose file.
       intake_overlay="$release/compose.staging-intake.yml"
@@ -100,6 +116,14 @@ PY
         exit 1
       fi
       staging_intake_args=(-f "$intake_overlay")
+    fi
+    if grep -qx 'CMS_PUBLISHER_ENABLED=1' "$root/.env"; then
+      staging_publisher=true
+      if ! publisher_services "$release" ||
+        [[ ! -w "$root/public-sites/content/bar" || ! -w "$root/public-sites/content/italia" ]]; then
+        echo "CMS publisher requires its staging bundle and both writable venue directories" >&2
+        exit 1
+      fi
     fi
     if grep -qx 'CMS_PREVIEW_ENABLED=1' "$root/.env"; then
       staging_preview=true
@@ -121,6 +145,11 @@ if docker compose --env-file "$root/.env" -f "$release/compose.yml" config --for
   telegram_args=(--profile telegram)
 fi
 compose_release "$release" "${telegram_args[@]}" --profile maintenance pull
+if [[ "$staging_deployment" == true ]]; then
+  # The writer must not activate snapshots while the database is backed up or migrated.
+  active_publisher="$(docker ps -q --filter label=com.docker.compose.project=restaurant-booking-staging --filter label=com.docker.compose.service=cms-publisher)"
+  if [[ -n "$active_publisher" ]]; then docker stop --time 25 "$active_publisher" >/dev/null; fi
+fi
 # Quiesce delivery before taking the snapshot or applying migrations. A failed
 # update leaves delivery stopped even when the previous API is restarted.
 compose_release "$release" --profile telegram stop --timeout 25 notifications
@@ -139,6 +168,7 @@ if ! compose_release "$release" run --rm migrate; then
 fi
 targets=(db api web)
 if preview_services "$release"; then targets+=(cms-preview); fi
+if publisher_services "$release"; then targets+=(cms-publisher); fi
 if compose_release "$release" up -d --wait --wait-timeout 120 "${targets[@]}" &&
    runtime_images_match &&
    curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
@@ -164,6 +194,11 @@ if [[ -f "$previous/compose.yml" ]]; then
     targets+=(cms-preview)
   elif preview_services "$release"; then
     compose_release "$release" stop cms-preview || echo "CMS preview did not stop; continuing API rollback" >&2
+  fi
+  if publisher_services "$previous"; then
+    targets+=(cms-publisher)
+  elif publisher_services "$release"; then
+    compose_release "$release" stop cms-publisher || echo "CMS publisher did not stop; continuing API rollback" >&2
   fi
   compose_release "$previous" up -d --wait --wait-timeout 120 "${targets[@]}"
   if [[ "$staging_preview" == true ]]; then

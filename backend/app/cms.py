@@ -329,7 +329,7 @@ def save(site: str, key: str, patch: WriteSection, request: Request, response: R
     no_store(response)
     with Session(engine) as db, db.begin():
         actor, _, now = admin(db, request, lock=True)
-        site_record(db, site)
+        site_record(db, site, lock=True)
         current = row_for(db, site, key, lock=True)
         identity = (site, key, actor.telegram_id, request_id)
         payload_digest = digest(dumps(patch.model_dump(), sort_keys=True, separators=(",", ":")))
