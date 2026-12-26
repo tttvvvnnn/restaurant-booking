@@ -54,7 +54,7 @@ class NewsItem(ContentItem):
 
 NewsItems = Annotated[list[NewsItem], Field(max_length=150)]
 GalleryItems = Annotated[list[GalleryItem], Field(max_length=150)]
-adapters = {
+adapters: dict[str, TypeAdapter[list[NewsItem]] | TypeAdapter[list[GalleryItem]]] = {
     "promos": TypeAdapter(NewsItems),
     "events": TypeAdapter(NewsItems),
     "gallery": TypeAdapter(GalleryItems),

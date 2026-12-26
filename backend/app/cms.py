@@ -243,8 +243,10 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
     values["structure"]["menu"] = modules.get("menu") is not False
     values["structure"]["drinks"] = modules.get("drinks") is not False
     values["structure"]["order"] = order + [key for key in ORDER if key not in order]
-    editorial = snapshot.get("contentDrafts") or {}
-    news = snapshot.get("news") or {}
+    editorial = snapshot.get("contentDrafts")
+    editorial = editorial if isinstance(editorial, dict) else {}
+    news = snapshot.get("news")
+    news = news if isinstance(news, dict) else {}
     for key in CONTENT_KEYS:
         published = snapshot.get("gallery", []) if key == "gallery" else news.get(key, [])
         values[key]["entries"] = dumps(editorial.get(key, published), ensure_ascii=False, separators=(",", ":"))
@@ -373,7 +375,8 @@ def save(site: str, key: str, patch: WriteSection, request: Request, response: R
             raise error(422, "cms_catalog", "Перед удалением категории переместите её позиции.")
         if key in CONTENT_KEYS:
             catalog = db.get(CmsSection, (site, "menuCatalog"))
-            allowed = set(catalog.data.get("photos", [])) if catalog else set()
+            photos = catalog.data.get("photos") if catalog else None
+            allowed = set(photos) if isinstance(photos, list) else set()
             old_entries, new_entries = data["entries"], merged["entries"]
             assert isinstance(old_entries, str) and isinstance(new_entries, str)
             previous = {entry.photo for entry in parse_entries(key, old_entries)}

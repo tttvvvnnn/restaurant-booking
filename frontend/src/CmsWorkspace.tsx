@@ -6,9 +6,10 @@ import type { CmsPage, CmsSite, CmsValues } from './cmsApi'
 import { useCmsDraft } from './useCmsDraft'
 import { CmsPublication } from './CmsPublication'
 import { CmsContentEditor, type ContentSection } from './CmsContentEditor'
+import { CmsMediaLibrary } from './CmsMediaLibrary'
 import './cms.css'
 
-type Tab = 'pages' | 'sections' | 'contacts' | 'menus' | ContentSection
+type Tab = 'pages' | 'sections' | 'contacts' | 'menus' | ContentSection | 'media'
 type MenuPage = Exclude<CmsPage, 'home'>
 type PreviewWidth = 'desktop' | 'tablet' | 'mobile'
 type Value = CmsValues[string]
@@ -296,7 +297,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
     {!draft.ready && !draft.loadError && <p role="status">Загружаем контент…</p>}
     {draft.ready && <>
       <div className="cms-tabs" aria-label="Вкладки контента">
-        {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты'], ['promos', 'Акции'], ['events', 'Мероприятия'], ['gallery', 'Галерея']] as const).map(([key, name]) =>
+        {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты'], ['promos', 'Акции'], ['events', 'Мероприятия'], ['gallery', 'Галерея'], ['media', 'Медиатека']] as const).map(([key, name]) =>
           <button key={key} aria-pressed={tab === key} onClick={() => { selectTab(key); if (key === 'menus' && page === 'home') selectPage('menu') }}>{name}</button>)}
       </div>
       {unpublished.includes(changedSection) && <p className="cms-status">В этом разделе есть неопубликованные изменения</p>}
@@ -306,7 +307,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
       {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
         : tab === 'pages' ? <Pages draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
           : tab === 'menus' ? <Menus draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
-            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : <CmsContentEditor key={tab} draft={draft} section={tab} />}
+            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} />}
     </>}
   </div>
 }
