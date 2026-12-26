@@ -2,7 +2,7 @@
 FROM node:24.18.0-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit
+RUN --mount=type=cache,id=booking-preview-npm,target=/root/.npm npm ci --omit=dev --no-audit
 COPY shared ./shared
 COPY preview ./preview
 RUN node node_modules/astro/bin/astro.mjs build --root preview
