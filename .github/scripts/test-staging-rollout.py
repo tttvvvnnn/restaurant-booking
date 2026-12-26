@@ -25,6 +25,16 @@ class Runtime:
         self.fail = None
         self.interrupt = False
         self.ancestor = True
+        self.publisher = True
+        self.sites = {name: image for name, image in manifest("1")["images"].items() if name in rollout.PUBLIC}
+
+    def publisher_running(self):
+        return self.publisher
+
+    def public_digests(self):
+        if self.sites is None:
+            raise OSError("public-site state unavailable")
+        return self.sites
 
     def verify_candidate(self, candidate):
         self.events.append(("verify", candidate["sha"]))
@@ -40,6 +50,8 @@ class Runtime:
 
     def stop(self, services):
         self.events.append(("stop", services))
+        if "cms-publisher" in services:
+            self.publisher = False
 
     def migrate(self, manifest):
         self.events.append("migrate")
@@ -101,6 +113,7 @@ class RolloutTest(unittest.TestCase):
 
     def test_public_only_is_checked_by_existing_site_pipeline(self):
         self.change("public-beer-bar")
+        self.runtime.sites["public-beer-bar"] = self.candidate["images"]["public-beer-bar"]
         self.assertEqual(self.run_rollout(), "partial")
         self.assertEqual(self.replacements(), [])
         self.assertIn("public-beer-bar", self.runtime.events[-2][2])
@@ -136,6 +149,41 @@ class RolloutTest(unittest.TestCase):
         self.runtime.interrupt = False
         self.assertEqual(self.run_rollout(), "partial")
         self.assertEqual(self.replacements(), [("2", ("web",)), ("1", ("web",)), ("2", ("web",))])
+
+    def test_migration_quiesces_unchanged_publisher_without_enabling_disabled_one(self):
+        self.change("api")
+        self.candidate["schema"] = ["next"]
+        self.baseline["enabled"].remove("cms-publisher")
+        self.candidate["enabled"].remove("cms-publisher")
+        rollout.atomic_write(self.current, self.baseline)
+        self.assertEqual(self.run_rollout(migrations=True), "full")
+        stop = ("stop", ("bot", "notifications", "cms-publisher"))
+        self.assertLess(self.runtime.events.index(stop), self.runtime.events.index("backup"))
+        self.assertLess(self.runtime.events.index("backup"), self.runtime.events.index("migrate"))
+        self.assertNotIn("cms-publisher", self.replacements()[0][1])
+
+    def test_public_state_must_be_attested_before_commit(self):
+        self.change("public-beer-bar")
+        for sites in (self.runtime.sites, None):
+            with self.subTest(sites=sites):
+                self.runtime.sites = sites
+                with self.assertRaisesRegex(rollout.Blocked, "Independent public-site state"):
+                    self.run_rollout()
+                self.assertEqual(rollout.load(self.current), self.baseline)
+                self.assertEqual(self.replacements(), [])
+
+    def test_recovery_keeps_journal_when_public_health_fails(self):
+        self.change("web")
+        self.runtime.interrupt = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_rollout()
+        self.runtime.interrupt = False
+        self.runtime.sites = None
+        with self.assertRaisesRegex(rollout.Blocked, "Independent public-site state"):
+            self.run_rollout()
+        self.assertEqual(self.replacements(), [("2", ("web",)), ("1", ("web",))])
+        self.assertEqual(rollout.load(self.current), self.baseline)
+        self.assertTrue(self.journal.exists())
 
     def test_stale_candidate_cannot_mutate_runtime(self):
         self.change("web")

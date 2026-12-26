@@ -32,6 +32,10 @@ class Runtime(Protocol):
         """Verify source, required CI, digest provenance and current main tip."""
     def is_ancestor(self, base: str, candidate: str) -> bool: ...
     def schema(self) -> list[str]: ...
+    def public_digests(self) -> dict[str, str]:
+        """Read verified current digests from the independent public-sites rollout."""
+    def publisher_running(self) -> bool:
+        """Observe the running publisher in the staging Compose project."""
     def backup(self) -> None: ...
     def stop(self, services: tuple[str, ...]) -> None: ...
     def migrate(self, manifest: dict) -> None: ...
@@ -111,7 +115,19 @@ def services(manifest: dict, images) -> tuple[str, ...]:
     return tuple(service for image in CORE if image in images for service in CORE[image] if service in enabled)
 
 
+def verify_public(runtime: Runtime, manifest: dict) -> None:
+    expected = {site: manifest["images"][site] for site in PUBLIC}
+    try:
+        actual = runtime.public_digests()
+    except Exception as exc:
+        raise Blocked("Independent public-site state could not be verified") from exc
+    if actual != expected:
+        raise Blocked("Independent public-site state does not match the manifest")
+
+
 def check(runtime: Runtime, manifest: dict, *, public: bool = True) -> None:
+    if public:
+        verify_public(runtime, manifest)
     if set(runtime.schema()) != set(manifest["schema"]):
         raise Blocked("The database schema differs from the manifest")
     sites = sorted(PUBLIC) if public else []
@@ -129,7 +145,7 @@ def recover(runtime: Runtime, pending: dict, current: dict) -> None:
         raise Blocked("Migration may have changed the schema; automatic rollback is blocked")
     if pending["services"]:
         runtime.replace(current, tuple(pending["services"]))
-    check(runtime, current, public=False)
+    check(runtime, current)
 
 
 def rollout(runtime: Runtime, state: Path, lock: Path, candidate: dict, *, migrations_changed: bool) -> str:
@@ -162,6 +178,7 @@ def rollout(runtime: Runtime, state: Path, lock: Path, candidate: dict, *, migra
         if current["configuration"] != candidate["configuration"] or current["enabled"] != candidate["enabled"]:
             raise Blocked("Changed runtime configuration requires the existing rollout procedure")
 
+        verify_public(runtime, candidate)
         check(runtime, current, public=False)
         changed = {image for image in IMAGES if current["images"][image] != candidate["images"][image]}
         for image in IMAGES - changed:
@@ -175,9 +192,13 @@ def rollout(runtime: Runtime, state: Path, lock: Path, candidate: dict, *, migra
         atomic_write(journal, pending)
         try:
             if full:
-                workers = tuple(service for service in ("bot", "notifications", "cms-publisher") if service in targets)
+                workers = tuple(service for service in ("bot", "notifications") if service in targets)
+                if runtime.publisher_running():
+                    workers += ("cms-publisher",)
                 if workers:
                     runtime.stop(workers)
+                if runtime.publisher_running():
+                    raise Blocked("CMS publisher is still running; backup and migration are blocked")
                 runtime.backup()
                 pending["phase"] = "migrating"
                 atomic_write(journal, pending)
