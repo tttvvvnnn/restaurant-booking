@@ -27,6 +27,8 @@ from app.cms_publications import publication_lifespan
 from app.cms_publications import router as cms_publication_router
 from app.db import Staff, engine
 from app.desktop_auth import router as desktop_auth_router
+from app.desktop_events import router as desktop_events_router
+from app.desktop_insights import router as desktop_insights_router
 from app.mini_auth import consume_proof, fresh, verify_init_data
 from app.website_intake import router as website_intake_router
 from app.website_request_staff import router as website_request_router
@@ -40,6 +42,8 @@ app.include_router(website_request_router)
 app.include_router(website_intake_router)
 app.include_router(cms_router)
 app.include_router(cms_publication_router)
+app.include_router(desktop_insights_router)
+app.include_router(desktop_events_router)
 
 
 class TelegramLogin(BaseModel):

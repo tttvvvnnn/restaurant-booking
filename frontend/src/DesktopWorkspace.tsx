@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { InsightsState, useInsights } from './DesktopInsights'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import type { Venue } from './api'
 import { Administration } from './Administration'
@@ -62,10 +63,16 @@ function BookingTable({ rows, showDate, closures = [], edit, changeStatus, selec
   </table></div>
 }
 
-function Overview({ api, venue, requests, openBooking, create }: {
-  api: Api; venue: Venue; requests: (id?: string) => void; openBooking: (booking: Booking) => void; create: () => void
+function Overview({ api, venue, requests, openBooking, create, request, go, admin }: {
+  api: Api; venue: Venue; request: BookingCall; go: (section: 'calendar' | 'analytics' | 'bookings', date: string, status?: Status) => void; admin?: boolean; requests: (id?: string) => void; openBooking: (booking: Booking) => void; create: () => void
 }) {
-  const date = today()
+  const summary = useInsights<{
+    date: string; metrics: Record<string, number>; previous: number; pending: number; new: number;
+    overdue: string[]; hours: [number, number, number, number][]; schedule: { opens: string; closes: string } | null;
+    closures: { id: string; title: string; starts_at: string; ends_at: string; all_day: boolean }[]
+  }>(request, 'overview', new URLSearchParams({ venues: venue.id }))
+  const workday = summary.result?.data
+  const date = workday?.date ?? today()
   const loadBookings = useCallback(async (signal: AbortSignal) => {
     const current = new Date().toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
     const entries = (await api.day(date, signal)).filter(activeBooking)
@@ -89,17 +96,30 @@ function Overview({ api, venue, requests, openBooking, create }: {
   const nextDay = future.result?.data?.nextDay
   const list = queue.result?.data
   const metrics = [
-    ['Брони сегодня', data?.entries.length],
-    ['Гостей сегодня', data?.entries.reduce((sum, row) => sum + row.count, 0)],
-    ['Ожидающие заявки', list?.active_count],
+    ['Брони сегодня', workday?.metrics.planned],
+    ['Гостей по броням', workday?.metrics.guests],
+        ['Новые заявки', workday?.new],
+    ['Отменено', workday?.metrics.cancelled],
+    ['Гости пришли', workday?.metrics.arrived],
+    ['Неявки', workday?.metrics.no_show],
     ['Ближайшая бронь', next?.[0] ? clock(next[0].time) : undefined],
   ] as const
   return <>
     <Heading title="Обзор" detail={venue.name + ' · ' + bookingDateLabel(date, true)}
       action={<button className="primary" onClick={create}><Plus size={16} />Новая бронь</button>} />
-    <div className="desk-metrics">
+    <div className="insights-toolbar">
+      <button className="secondary" onClick={() => go('calendar', date)}>Календарь</button>
+      <button className="secondary" onClick={() => requests()}>Очередь заявок</button>
+      {admin && <button className="secondary" onClick={() => go('analytics', date)}>Аналитика</button>}
+    </div>
+    <InsightsState result={summary.result} retry={summary.refresh} />
+    <div className="desk-metrics insights-metrics">
       {metrics.map(([caption, value]) => <section key={caption} className="desk-card">
-        <p>{caption}</p><strong>{value ?? '—'}</strong>
+                <button className="desk-booking-link" onClick={() => {
+          if (caption === 'Новые заявки') requests()
+          else go('bookings', caption === 'Ближайшая бронь' ? nextDay ?? date : date,
+            caption === 'Отменено' ? 'cancelled' : caption === 'Гости пришли' ? 'arrived' : caption === 'Неявки' ? 'no_show' : undefined)
+        }}>{caption}</button><strong>{value ?? '—'}</strong>
       </section>)}
     </div>
     <div className="desk-columns">
@@ -111,7 +131,10 @@ function Overview({ api, venue, requests, openBooking, create }: {
           : (!bookings.result || (shouldLoadFuture && !future.result)) && <p role="status">Загружаем брони…</p>}
       </section>
       <section className="desk-card">
-        <h2>Ожидающие заявки</h2>
+                <h2>Заявки, требующие внимания</h2>
+        {workday && <p>{workday.pending} ожидают обработки · {workday.overdue.length} просрочено</p>}
+        {workday?.overdue.length ? <button className="desk-booking-link"
+          onClick={() => requests(workday.overdue[0])}>Открыть первую просроченную заявку</button> : null}
         {queue.result?.error && <LoadError error={queue.result.error} retry={queue.refresh} />}
         {list ? list.entries.length ? <ul className="desk-list">
           {list.entries.map(row => <li key={row.id}>
@@ -123,6 +146,18 @@ function Overview({ api, venue, requests, openBooking, create }: {
         <button className="secondary" onClick={() => requests()}>Открыть заявки</button>
       </section>
     </div>
+    {workday && <div className="desk-columns">
+      <section className="desk-card"><h2>События и ограничения</h2>
+        <p>{workday.schedule ? clock(workday.schedule.opens) + '–' + clock(workday.schedule.closes) : 'Нет смены, начинающейся сегодня'}</p>
+        <ul className="desk-list">{workday.closures.map(row => <li key={row.id}>{row.title}
+          <small>{row.all_day ? 'Весь день' : row.starts_at.slice(11, 16) + '–' + row.ends_at.slice(11, 16)}</small></li>)}</ul>
+      </section>
+      <section className="desk-card"><h2>Бронирования по времени</h2>
+        <ul className="desk-list">{workday.hours.slice().sort((a, b) => a[1] - b[1]).map(([, hour, count]) =>
+          <li key={hour}>{hour}:00 <meter min={0} max={Math.max(...workday.hours.map(row => row[2]), 1)} value={count} /> {count}</li>)}</ul>
+        <p>{workday.metrics.planned - workday.previous > 0 ? '+' : ''}{workday.metrics.planned - workday.previous} к тому же дню прошлой недели</p>
+      </section>
+    </div>}
   </>
 }
 
@@ -189,9 +224,10 @@ function Calendar({ api, venue, day, month, choose, change, closures, admin, ope
   </>
 }
 
-export function DesktopWorkspace({ venue, venues, admin, section, request, selectSection, version }: {
+export function DesktopWorkspace({ venue, venues, admin, section, request, selectSection, version, entity }: {
   venue: Venue; venues: Venue[]; admin: boolean; section: WorkSection; request: BookingCall
-  selectSection: (section: WorkSection) => void; version?: string
+  selectSection: (section: WorkSection | 'analytics') => void; version?: string
+  entity?: { kind: 'booking' | 'request'; id: string }
 }) {
   const api = useMemo(() => venueApi(venue.id, request), [venue.id, request])
   const [day, setDay] = useState(today)
@@ -200,13 +236,24 @@ export function DesktopWorkspace({ venue, venues, admin, section, request, selec
   const [phone, setPhone] = useState('')
   const [statusFilter, filterStatus] = useState<Status | ''>('')
   const [editor, setEditor] = useState<Booking | 'new'>()
-  const [requestId, setRequestId] = useState<string>()
+  const [requestId, setRequestId] = useState(entity?.kind === 'request' ? entity.id : undefined)
   const [closure, setClosure] = useState<Closure | 'new'>()
   const [status, setStatus] = useState<Booking>()
   const [call, setCall] = useState<string>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const leave = useLeaveForm()
+  useEffect(() => {
+    if (entity?.kind !== 'booking') return
+    let active = true
+    void api.booking(entity.id).then(entry => {
+      if (!active) return
+      setDay(entry.date)
+      setMonth(entry.date.slice(0, 7))
+      setEditor(entry)
+    }).catch(failure => { if (active) setError(message(failure)) })
+    return () => { active = false }
+  }, [api, entity])
 
   const list = useLiveData(section === 'bookings' ? (search ? 'search:' + search : day) : undefined,
     useCallback(signal => search ? api.search(search, signal) : api.day(day, signal), [api, day, search]))
@@ -272,7 +319,8 @@ export function DesktopWorkspace({ venue, venues, admin, section, request, selec
 
   return <div className="desk-work">
     {error && <div role="alert" className="notice">{error}</div>}
-    {section === 'overview' && <Overview api={api} venue={venue} openBooking={edit}
+    {section === 'overview' && <Overview api={api} venue={venue} openBooking={edit} request={request} admin={admin}
+      go={(next, date, filter) => { choose(date); clearSearch(); filterStatus(filter ?? ''); selectSection(next) }}
       create={() => create(today())} requests={id => { setRequestId(id); selectSection('requests') }} />}
     {section === 'calendar' && <Calendar api={api} venue={venue} day={day} month={month} choose={choose}
       change={value => choose(value + '-01')} closures={closures} admin={admin}

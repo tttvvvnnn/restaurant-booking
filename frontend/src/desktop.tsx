@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowRight, Building2, CalendarDays, ChevronDown, CircleAlert, ClipboardList, FileText, Inbox, LayoutGrid, Lock, Settings,
+  ArrowRight, ChartNoAxesCombined, ScrollText, Building2, CalendarDays, ChevronDown, CircleAlert, ClipboardList, FileText, Inbox, LayoutGrid, Lock, Settings,
   LoaderCircle, LogOut, Monitor, PanelLeftClose, PanelLeftOpen, Send, ShieldCheck,
 } from 'lucide-react'
 import { checkVenueAccess, type VenueList } from './api'
@@ -14,18 +14,22 @@ import { useLiveData } from './useLiveData'
 import type { components } from './api-schema'
 import './style.css'
 import './desktop.css'
+import './desktop-insights.css'
+import { DesktopAnalytics, DesktopAudit, DesktopNotifications } from './DesktopInsights'
 
 const auth = '/api/v1/auth'
 const desktop = auth + '/desktop'
 type Session = components['schemas']['SessionView']
 type Device = components['schemas']['SessionItem']
 type Mode = 'off' | 'enabled' | 'smoke'
-type Section = WorkSection | 'sessions' | 'content'
+type Section = WorkSection | 'sessions' | 'content' | 'analytics' | 'audit'
 const navigation = [
   { id: 'overview', name: 'Обзор', icon: LayoutGrid },
   { id: 'calendar', name: 'Календарь', icon: CalendarDays },
   { id: 'bookings', name: 'Брони', icon: ClipboardList },
   { id: 'requests', name: 'Заявки', icon: Inbox },
+  { id: 'analytics', name: 'Аналитика', icon: ChartNoAxesCombined, restricted: true },
+  { id: 'audit', name: 'Журнал действий', icon: ScrollText, restricted: true },
   { id: 'closures', name: 'Закрытия', icon: Lock, restricted: true },
   { id: 'settings', name: 'Настройки', icon: Settings, restricted: true },
   { id: 'content', name: 'Контент', icon: FileText, restricted: true },
@@ -169,12 +173,13 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
   const [requestedSection, setSection] = useState<Section>('overview')
   const [accessible, setAccessible] = useState<VenueList>()
   const [venueId, setVenueId] = useState('')
+  const [entity, setEntity] = useState<{ kind: 'booking' | 'request'; id: string }>()
   const [siteId, setSiteId] = useState('')
   const [venueError, setVenueError] = useState(false)
   const [viewRevision, resetWorkspace] = useState(0)
   const leave = useLeaveForm()
   const admin = session.role === 'admin'
-  const section = !admin && (requestedSection === 'settings' || requestedSection === 'closures' || requestedSection === 'content')
+  const section = !admin && (requestedSection === 'settings' || requestedSection === 'closures' || requestedSection === 'content' || requestedSection === 'analytics' || requestedSection === 'audit')
     ? 'overview' : requestedSection
   const venue = accessible?.venues.find(item => item.id === venueId) ?? accessible?.venues[0]
   const scope = useMemo(() => new AbortController(), [session.csrf])
@@ -253,6 +258,7 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
   function navigate(next: Section) {
     if (menu.current) menu.current.open = false
     if (next !== section) leave(() => {
+      setEntity(undefined)
       setSection(next)
       resetWorkspace(value => value + 1)
       setMessage('')
@@ -277,13 +283,19 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
         <label className="desk-venue"><span>{selectionLabel}</span>
           <select aria-label={selectionLabel} value={selection?.id ?? ''} disabled={!selection} onChange={event => {
             const id = event.target.value
-            leave(() => { (content ? setSiteId : setVenueId)(id); setMessage('') })
+            leave(() => { (content ? setSiteId : setVenueId)(id); setEntity(undefined); setMessage('') })
           }}>
             {!selection && <option value="">{(content ? sites.result?.error : venueError)
               ? 'Недоступно' : content ? 'Выберите сайт' : 'Выберите заведение'}</option>}
             {(content ? siteList : accessible?.venues)?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
+        {venue && <DesktopNotifications key={venue.id} request={bookingCall} venue={venue}
+          openEntity={(kind, id) => leave(() => {
+            setEntity({ kind, id })
+            setSection(kind === 'booking' ? 'bookings' : 'requests')
+            resetWorkspace(value => value + 1)
+          })} />}
         <details className="user" ref={menu}>
           <summary><span className="avatar">{name.trim().slice(0, 1).toUpperCase() || 'С'}</span>
             <span className="identity"><strong>{name}</strong><small>{role}</small></span><ChevronDown size={16} />
@@ -310,8 +322,10 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
             <button className="secondary" onClick={() => sites.refresh()}>Повторить</button></div>
             : <p role="status">{siteList ? 'Доступных сайтов нет.' : 'Загружаем сайты…'}</p>
         : section === 'sessions' ? <Sessions session={session} end={end} /> : accessible && venue
-          ? <DesktopWorkspace key={venue.id + ':' + viewRevision} venue={venue} venues={accessible.venues}
-            admin={admin} section={section} selectSection={setSection} request={bookingCall} version={accessible.version ?? undefined} />
+          ? section === 'analytics' ? <DesktopAnalytics key={venue.id} request={bookingCall} venue={venue} venues={accessible.venues} />
+            : section === 'audit' ? <DesktopAudit key={venue.id} request={bookingCall} venue={venue} venues={accessible.venues} />
+            : <DesktopWorkspace key={venue.id + ':' + viewRevision} venue={venue} venues={accessible.venues}
+            admin={admin} section={section} entity={entity} selectSection={setSection} request={bookingCall} version={accessible.version ?? undefined} />
           : venueError ? <div className="desk-error" role="alert">Не удалось загрузить заведения. <button
             className="secondary" onClick={() => void fetchVenues(scope.signal)}>Повторить</button></div>
             : <p role="status">{accessible ? 'Доступных заведений нет.' : 'Загружаем заведения…'}</p>}

@@ -10,6 +10,7 @@ from app.access import Administrator, Role, db_now
 from app.booking import ConflictDetail, venue_in
 from app.booking_models import NotificationJob, Reservation, VenueRecord
 from app.db import Staff, engine
+from app.desktop_events import SettingsAudit
 from app.notification_messages import TRANSITIONS
 from app.notification_settings import LEGACY_TRANSITIONS, BookingNotifications
 from app.website_requests import reschedule_website_jobs
@@ -97,6 +98,8 @@ def change_settings(venue_id: str, data: Settings, actor: Administrator) -> Sett
         if data == current:
             return current
 
+        changed = ", ".join(field for field in type(data).model_fields if getattr(data, field) != getattr(current, field))
+        session.add(SettingsAudit(venue_id=venue_id, actor=actor, occurred_at=db_now(session), fields=changed))
         venue.settings_version += 1
         venue.hours = [h.model_dump() if h else None for h in data.hours]
         if data.hours != current.hours:
