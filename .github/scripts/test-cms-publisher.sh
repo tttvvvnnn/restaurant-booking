@@ -20,6 +20,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$source_dir/shared:/app/shared:ro" -v "$source_dir/tools:/app/tools:ro" \
   -v "$source_dir/seed:/app/seed:ro" -v "$scratch:/content" \
   "$image" node tools/content.mjs seed
+mkdir -p "$scratch/chooser"
 container="$(docker run -d --network none --read-only --tmpfs /tmp:size=16m \
   --user "$(id -u):$(id -g)" -e HOST=127.0.0.1 -e PORT=4191 -e CONTENT_DIR=/content -v "$scratch:/content:rw" "$image")"
 docker exec -i "$container" node --input-type=module - <<'JS'
@@ -27,7 +28,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { access, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-for (const dir of ["/content/bar", "/content/italia"]) {
+for (const dir of ["/content/bar", "/content/italia", "/content/chooser"]) {
   const info = await stat(dir);
   await access(dir, constants.R_OK | constants.W_OK).catch(({code}) => {
     throw Error("Publisher test volume access denied: " + code + " directory UID " + info.uid + " process UID " + process.getuid());

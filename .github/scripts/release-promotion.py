@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{40}")
 ARTIFACT = "verified-isolated-staging-release"
-SCRIPTS = ("release.sh", "receive.sh", "backup.sh", "backup.py", "restore.sh")
+SCRIPTS = ("release.sh", "receive.sh", "backup.sh", "backup.py", "cms_backup.py", "restore.sh")
 
 
 def require(condition, message):
@@ -154,7 +154,7 @@ def read_bundle(archive, repository, run_id, sha, tag, attempts):
     api_image, web_image = images(image_env.decode(), repository)
     if "promotion.json" in archive.getnames():
         meta = json.loads(read_member(archive, "promotion.json"))
-        require(meta == {"run_id": run_id, "attempt": meta.get("attempt"), "sha": sha, "tag": tag,
+        require({k: v for k, v in meta.items() if k != "publisher"} == {"run_id": run_id, "attempt": meta.get("attempt"), "sha": sha, "tag": tag,
                          "api": api_image, "web": web_image}, "Staging bundle identity does not match")
         require(type(meta["attempt"]) is int and meta["attempt"] in attempts,
                 "The artifact's staging attempt did not complete successfully")
@@ -162,6 +162,22 @@ def read_bundle(archive, repository, run_id, sha, tag, attempts):
         # Only the pre-metadata release can use the original staging format.
         require(tag == "v0.2.0" and sha == "240ff5045d2e7c02419cd84f904920da47cc22ba" and attempts, "A verified staging bundle with promotion metadata is required")
     return compose, image_env
+
+
+def publisher_bundle(archive, repository):
+    if "promotion.json" not in archive.getnames():
+        return {}
+    meta = json.loads(read_member(archive, "promotion.json"))
+    if "publisher" not in meta:
+        return {}
+    ref = meta["publisher"]
+    prefix = re.escape(f"ghcr.io/{repository.lower()}/cms-publisher")
+    require(isinstance(ref, str) and re.fullmatch(rf"{prefix}@sha256:[a-f0-9]{{64}}", ref),
+            "Publisher image must be pinned to the verified repository")
+    env = read_member(archive, "publisher.env")
+    require(env == f"PUBLISHER_IMAGE={ref}\n".encode(), "Publisher image does not match staging metadata")
+    return {"publisher.env": env,
+            "compose.staging-publisher.yml": read_member(archive, "compose.staging-publisher.yml")}
 
 
 def prepare(args):
@@ -184,11 +200,12 @@ def prepare(args):
             and active_artifact(run_id) == artifact, "Staging run or artifact changed during download")
     with tarfile.open(args.directory / "release.tar", "r:") as staged:
         compose, image_env = read_bundle(staged, repo, run_id, sha, tag, attempts)
+        publisher = publisher_bundle(staged, repo)
     ensure_latest(tag, sha)
     # Keep the verified Compose file and digest bytes. Always use the current safe rollback scripts.
     with tarfile.open(args.directory / "production.tar", "w") as bundle:
         for name, data in {"compose.yml": compose, "images.env": image_env,
-                           "release-version": f"{tag} {sha}\n".encode()}.items():
+                           "release-version": f"{tag} {sha}\n".encode(), **publisher}.items():
             member = tarfile.TarInfo(name)
             member.size = len(data)
             bundle.addfile(member, io.BytesIO(data))

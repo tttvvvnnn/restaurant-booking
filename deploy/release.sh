@@ -15,9 +15,10 @@ tar -xf "$root/upload-$release_id.tar" -C "$release"
 staging_intake_args=()
 staging_preview=false
 staging_deployment=false
-staging_publisher=false
+publisher_enabled=false
+CMS_PRODUCTION_PUBLISHER_APPROVED=0
 publisher_services() {
-  [[ "$staging_publisher" == true && -f "$1/compose.staging-publisher.yml" && -f "$1/publisher.env" ]]
+  [[ "$publisher_enabled" == true && -f "$1/compose.staging-publisher.yml" && -f "$1/publisher.env" ]]
 }
 preview_services() {
   [[ "$staging_preview" == true && -f "$1/compose.staging-preview.yml" && -f "$1/preview.env" ]]
@@ -44,6 +45,7 @@ compose_release() {
       source "$dir/publisher.env"
       [[ "$PUBLISHER_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+/cms-publisher@sha256:[a-f0-9]{64}$ ]]
       export PUBLISHER_IMAGE
+      export CMS_PRODUCTION_PUBLISHER_APPROVED
       export CMS_PUBLISHER_CONTENT="$root/public-sites/content"
       export CMS_PUBLISHER_USER="$(id -u):$(id -g)"
       [[ "$CMS_PUBLISHER_USER" != 0:* ]]
@@ -103,6 +105,15 @@ PY
     repository="${BASH_REMATCH[1]}"
     read -r official_tag official_sha < "$release/release-version"
     check_freshness
+    if grep -qx 'CMS_PUBLISHER_ENABLED=1' "$root/.env"; then
+      if ! grep -qx 'CMS_PRODUCTION_PUBLISHER_APPROVED=1' "$root/.env" ||
+         ! grep -qx 'CMS_FULL_BACKUP=1' "$root/.env"; then
+        echo "Production publisher requires explicit approval and full CMS backups" >&2
+        exit 1
+      fi
+      CMS_PRODUCTION_PUBLISHER_APPROVED=1
+      publisher_enabled=true
+    fi
     ;;
   "$HOME/rest-bot-staging")
     [[ "${deployment[0]}" == restaurant-booking-staging ]]
@@ -118,12 +129,8 @@ PY
       staging_intake_args=(-f "$intake_overlay")
     fi
     if grep -qx 'CMS_PUBLISHER_ENABLED=1' "$root/.env"; then
-      staging_publisher=true
-      if ! publisher_services "$release" ||
-        [[ ! -w "$root/public-sites/content/bar" || ! -w "$root/public-sites/content/italia" ]]; then
-        echo "CMS publisher requires its staging bundle and both writable venue directories" >&2
-        exit 1
-      fi
+      publisher_enabled=true
+
     fi
     if grep -qx 'CMS_PREVIEW_ENABLED=1' "$root/.env"; then
       staging_preview=true
@@ -136,6 +143,20 @@ PY
     ;;
   *) exit 2 ;;
 esac
+if [[ "$publisher_enabled" == true ]]; then
+  publisher_services "$release" || { echo "Verified publisher image and overlay are required" >&2; exit 1; }
+  content="$root/public-sites/content"
+  [[ "$(id -u)" != 0 && "$(realpath -e "$content")" == "$content" ]]
+  for store in bar italia chooser; do
+    path="$content/$store"
+    [[ -d "$path" && ! -L "$path" && -O "$path" && -w "$path" ]] ||
+      { echo "CMS store $store must exist and belong to the unprivileged deployment user" >&2; exit 1; }
+    if [[ "$staging_deployment" == false ]]; then
+      [[ "$(stat -c %a "$path")" == 700 ]] ||
+        { echo "Production CMS store $store requires mode 0700" >&2; exit 1; }
+    fi
+  done
+fi
 public_url="${deployment[1]}"
 [[ "$public_url" =~ ^https://[^/]+/?$ ]]
 
@@ -182,7 +203,7 @@ stop_running() {
   done <<< "$ids"
 }
 
-if [[ "$staging_deployment" == true ]]; then
+if [[ "$staging_deployment" == true || "$publisher_enabled" == true ]]; then
   # The writer must not activate snapshots while the database is backed up or migrated.
   stop_running cms-publisher
 fi

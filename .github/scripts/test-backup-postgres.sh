@@ -12,11 +12,12 @@ trap 'rm -rf -- "$scratch"' EXIT
 source_dir="$(cd "$(dirname "$0")/../.." && pwd)"
 export REST_BOT_HOME="$scratch/rest-bot-staging"
 mkdir -p "$REST_BOT_HOME/current"
-cp "$source_dir"/deploy/{backup.py,backup.sh,restore.sh} "$REST_BOT_HOME/current/"
+cp "$source_dir"/deploy/{backup.py,cms_backup.py,backup.sh,restore.sh} "$REST_BOT_HOME/current/"
 cd "$REST_BOT_HOME/current"
 cat > "$scratch/docker" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == ps ]]; then exit 0; fi
 [[ "$1" == compose && "$3" == "$REST_BOT_HOME/.env" && "$5" == "$REST_BOT_HOME/current/compose.yml" ]]
 shift 5
 if [[ "$1" == config ]]; then
@@ -58,3 +59,22 @@ if python3 backup.py verify "$scratch/legacy.dump" --legacy-revision wrong; then
 sql booking "DELETE FROM staff WHERE telegram_id=770005"
 "$REAL_DOCKER" exec "$TEST_PG" dropdb -U booking booking_restore_rb05
 echo 'PostgreSQL backup, deployment lock, migration, synthetic row, integrity and cleanup verified'
+
+# Exercise the standard full backup and verify the actual dumped database.
+for site in bar italia chooser; do
+  mkdir -p "$REST_BOT_HOME/public-sites/content/$site/media"
+  printf '%s\n' "$site" > "$REST_BOT_HOME/public-sites/content/$site/media/sample"
+done
+for site in beer-bar restaurant chooser; do
+  mkdir -p "$REST_BOT_HOME/public-sites/$site"
+  touch "$REST_BOT_HOME/public-sites/$site/rollout.lock"
+done
+printf 'CMS_FULL_BACKUP=1\n' > "$REST_BOT_HOME/.env"
+full="$(bash backup.sh)"
+[[ -f "$archive" && -s "$full" && "$full" == "$REST_BOT_HOME"/backups/staging-cms-daily-*.tar ]]
+python3 backup.py extract-cms "$full" "$scratch/isolated"
+[[ -s "$scratch/isolated/database.dump" ]]
+for site in bar italia chooser; do
+  cmp "$REST_BOT_HOME/public-sites/content/$site/media/sample" "$scratch/isolated/content/$site/media/sample"
+done
+[[ "$(sql booking "SELECT count(*) FROM pg_database WHERE datname LIKE 'booking_verify_%'")" == 0 ]]
