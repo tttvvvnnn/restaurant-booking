@@ -31,7 +31,7 @@ def scope(session, request, venue_ids, *, admin=False, single=False):
 
 
 def mean(total, count):
-    return round(total / count, 2) if count else None
+    return round(float(total) / float(count), 2) if count else None
 
 
 def window(venue, period, now, start, end):
