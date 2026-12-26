@@ -7,6 +7,7 @@ import {
 import { checkVenueAccess, type VenueList } from './api'
 import { protectedBookingCall } from './bookingApi'
 import { DesktopWorkspace, type WorkSection } from './DesktopWorkspace'
+import { CmsChooser } from './CmsChooser'
 import { CmsWorkspace } from './CmsWorkspace'
 import { cmsSites } from './cmsApi'
 import { FormProtection, useLeaveForm } from './FormProtection'
@@ -190,7 +191,9 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
   const content = section === 'content'
   const sites = useLiveData(content ? 'sites' : undefined,
     useCallback(signal => cmsSites(bookingCall, signal), [bookingCall]))
-  const siteList = sites.result?.data
+  const venueSites = sites.result?.data
+  const siteList = venueSites?.some(item => item.id === 'beer-bar') && venueSites.some(item => item.id === 'restaurant')
+    ? [...venueSites, { id: 'chooser', name: 'Страница выбора заведений', timezone: 'UTC' }] : venueSites
   const site = siteList?.find(item => item.id === siteId) ?? siteList?.find(item => item.id === venue?.id) ?? siteList?.[0]
   const selection = content ? site : venue
   const selectionLabel = content ? 'Сайт' : 'Заведение'
@@ -317,7 +320,7 @@ function Dashboard({ session, expired, signedOut, updateSession }: {
       </header>
       <main className="content">
         {message && <div className="notice" role="alert"><CircleAlert size={18} />{message}</div>}
-        {section === 'content' ? site ? <CmsWorkspace key={site.id} site={site} request={bookingCall} />
+        {section === 'content' ? site?.id === 'chooser' ? <CmsChooser request={bookingCall} /> : site ? <CmsWorkspace key={site.id} site={site} request={bookingCall} />
           : sites.result?.error ? <div className="desk-error" role="alert">Не удалось загрузить сайты.
             <button className="secondary" onClick={() => sites.refresh()}>Повторить</button></div>
             : <p role="status">{siteList ? 'Доступных сайтов нет.' : 'Загружаем сайты…'}</p>

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from app import cms, cms_publications
+from app import cms, cms_chooser, cms_publications
 from app.access import db_now, desktop_csrf, digest
 from app.auth_models import DesktopSession
 from app.cms_models import CmsPreview, CmsSection
@@ -364,3 +364,42 @@ process.stdout.write(await response.text());
     confirmed = client.post(path, headers=key)
     assert confirmed.status_code == 200 and confirmed.json()["version"] == plan["version"]
     assert title in html("bar", "beer-bar")
+
+
+@database
+def test_chooser_scope_authorization_conflict_and_restore(editors, monkeypatch):
+    client, waiter = editors
+    root = "/api/v1/cms/chooser"
+    original = {"id": "chooser", "version": "v1", "title": "Сохранённый заголовок"}
+    current = deepcopy(original)
+    history = []
+
+    def publisher(action="", data=None):
+        nonlocal current
+        if not action:
+            return {"snapshot": current, "persisted": bool(history), "history": list(history)}
+        if action == "/validate":
+            return data["snapshot"]
+        assert action == "/activate"
+        history.insert(0, deepcopy(current))
+        current = data["snapshot"]
+        return current
+
+    monkeypatch.setattr(cms_chooser, "publisher", publisher)
+    try:
+        assert waiter.get(root + "/draft").status_code == 403
+        assert waiter.get("/api/v1/cms/sites/chooser/media").status_code == 403
+        draft = client.get(root + "/draft").json()
+        assert draft == {"revision": 0, "snapshot": original}
+        changed = original | {"title": "Обновлённый заголовок"}
+        updated = client.patch(root + "/draft", json={"revision": 0, "snapshot": changed}).json()
+        assert updated == {"revision": 1, "snapshot": changed}
+        assert client.patch(root + "/draft", json=draft).status_code == 409
+        assert client.post(root + "/publish", json=updated).json()["version"] == "v2"
+        restored = client.post(root + "/restore", json={"revision": 1, "version": "v1"}).json()
+        assert restored["snapshot"] == original
+        assert client.get(root + "/publication").json()["snapshot"]["version"] == "v2"
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(cms_chooser.ChooserAudit))
+            db.execute(delete(cms_chooser.ChooserDraft))

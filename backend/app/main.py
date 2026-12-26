@@ -23,6 +23,7 @@ from app.booking import router as booking_router
 from app.booking_models import VenueRecord
 from app.closures import router as closure_router
 from app.cms import router as cms_router
+from app.cms_chooser import router as cms_chooser_router
 from app.cms_media import router as cms_media_router
 from app.cms_publications import publication_lifespan
 from app.cms_publications import router as cms_publication_router
@@ -42,6 +43,7 @@ app.include_router(closure_router)
 app.include_router(website_request_router)
 app.include_router(website_intake_router)
 app.include_router(cms_router)
+app.include_router(cms_chooser_router)
 app.include_router(cms_media_router)
 app.include_router(cms_publication_router)
 app.include_router(desktop_insights_router)

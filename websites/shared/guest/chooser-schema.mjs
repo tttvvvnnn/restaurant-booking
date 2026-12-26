@@ -9,6 +9,7 @@ const card = z.strictObject({
   name: text(160).min(1),
   intro: text(6000),
   hero: image,
+  heroScope: z.literal("chooser").optional(),
   logo: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}\.(png|webp)$/),
   imageWidths: z.record(image, z.number().int().min(961).max(16000)),
   focus: z.strictObject({
@@ -19,19 +20,22 @@ const card = z.strictObject({
   visible: z.boolean(),
 });
 
-export const chooserSnapshot = z.strictObject({
+export const chooserDraft = z.strictObject({
   schemaVersion: z.literal(1),
   id: z.literal("chooser"),
   version,
   title: text(160).min(1),
   subtitle: text(300),
   description: text(2000),
+  background: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   seoTitle: text(160),
   seoDescription: text(320),
   cards: z.array(card).length(2)
-    .refine((cards) => new Set(cards.map(({ id }) => id)).size === 2, "Duplicate venue")
-    .refine((cards) => cards.some(({ visible }) => visible), "A visible venue is required"),
+    .refine((cards) => new Set(cards.map(({ id }) => id)).size === 2, "Duplicate venue"),
 });
+export const chooserSnapshot = chooserDraft.refine(
+  ({ cards }) => cards.some(({ visible }) => visible), "A visible venue is required",
+);
 
 export function initialChooser(venues) {
   return chooserSnapshot.parse({
