@@ -25,9 +25,25 @@ case " $* " in
   *" config --format json "*) printf '{"name":"%s","services":{"api":{"environment":{"PUBLIC_URL":"https://synthetic.invalid","BOT_TOKEN":"synthetic","WEBSITE_INTAKE_MODE":"synthetic"}}}}\n' "$TEST_PROJECT" ;;
   *"pg_database_size"*) printf '1024' ;;
   *" psql "*) printf '0010_notification_health' ;;
-  *" df -Pk "*) printf 'fs 9999999 1 9999998 1%% /' ;;
+  *" df -Pk "*)
+    if [[ "$TEST_MODE" == free_space ]] ||
+       { [[ "$TEST_MODE" == backup_space ]] && grep -q '^stop --time 25 ' "$MOCK_LOG"; }; then
+      printf 'fs 9999999 1 1 1%% /'
+    else
+      printf 'fs 9999999 1 9999998 1%% /'
+    fi ;;
+  *"label=com.docker.compose.service=notifications "*)
+    if [[ "$TEST_MODE" != backup_disabled ]]; then printf '%s
+' notifications-container; fi ;;
+  *"label=com.docker.compose.service=cms-publisher "*) printf '%s
+' publisher-container ;;
+  *"State.Running"*) printf 'false
+' ;;
+  ' stop --time 25 notifications-container ')
+    if [[ "$TEST_MODE" == stop_failed ]]; then exit 1; fi ;;
   *" pg_restore -U "*) cat > /dev/null ;;
-  *" pg_dump "*) [[ "$TEST_MODE" != backup ]] && printf 'synthetic archive' ;;
+  *" pg_dump "*)
+    [[ "$TEST_MODE" != backup && "$TEST_MODE" != backup_disabled ]] && printf 'synthetic archive' ;;
   *" pg_restore -l "*) test "$(cat)" = 'synthetic archive' ;;
   *" run --rm migrate "*) [[ "$TEST_MODE" != migration ]] ;;
   *" ps -q api "*) printf 'api-container' ;;
@@ -74,7 +90,7 @@ mode = os.environ["TEST_MODE"]
 raise SystemExit(int(mode == "newer" or (mode == "newer_after_backup" and after_backup)))
 PY
 
-for mode in backup migration readiness digest newer newer_after_backup stale success; do
+for mode in free_space backup migration readiness digest newer newer_after_backup stale success; do
   export TEST_MODE="$mode"
   : > "$MOCK_LOG"
   sha="$(printf '%040d' 1)"
@@ -84,34 +100,44 @@ for mode in backup migration readiness digest newer newer_after_backup stale suc
   printf '%s %s\n' "$version" "$sha" > "$bundle/release-version"
   tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml images.env release-version release-promotion.py backup.py
   result=0
-  printf '%s\n' synthetic-token | bash "$source_dir/deploy/release.sh" "$id" || result=$?
+  printf '%s\n' synthetic-token | bash "$source_dir/deploy/release.sh" "$id" > "$scratch/output" 2>&1 || result=$?
+  cat "$scratch/output"
   if [[ "$mode" == success ]]; then
     [[ "$result" == 0 && "$(readlink -f "$root/current")" == "$root/releases/$id" ]]
   else
     [[ "$result" != 0 && "$(readlink -f "$root/current")" == "$previous" ]]
   fi
-  python3 - "$mode" "$MOCK_LOG" <<'PY'
+  python3 - "$mode" "$MOCK_LOG" "$scratch/output" <<'PY'
 import sys
 from pathlib import Path
-mode, log = sys.argv[1:]
+mode, log, output = sys.argv[1:]
 lines = Path(log).read_text().splitlines()
 assert not any("cms-preview" in text or "cms-publisher" in text or "compose.staging-intake.yml" in text for text in lines), lines
 if mode in {"newer", "stale"}:
     assert not any(" pull" in line or " migrate" in line for line in lines), lines
     assert ("locked freshness check" in lines) == (mode == "newer")
+elif mode == "free_space":
+    assert "free-space: PostgreSQL volume available 1024 bytes; required 1073744896 bytes" in Path(output).read_text()
+    assert not any(line.startswith(("start ", "stop ")) or " pg_dump " in line or " migrate" in line for line in lines), lines
 elif mode == "backup":
     assert any(" pg_dump " in line for line in lines)
+    assert "dump: required command failed" in Path(output).read_text()
+    assert [line for line in lines if line.startswith("start ")] == ["start notifications-container"]
     assert not any(" migrate" in line or " up -d " in line for line in lines)
 elif mode == "newer_after_backup":
     assert sum("locked freshness check" in line for line in lines) == 2
     assert any(" pg_restore -l" in line for line in lines)
+    assert [line for line in lines if line.startswith("start ")] == ["start notifications-container"]
     assert not any(" migrate" in line or " up -d " in line for line in lines)
 else:
     def line(match):
         return next(i for i, text in enumerate(lines) if match in text)
-    assert line("locked freshness check") < line(" stop --timeout 25 notifications")
-    assert line(" stop --timeout 25 notifications") < line(" pg_dump ") < line(" pg_restore -l") < line(" migrate")
+    assert line("locked freshness check") < line("stop --time 25 notifications-container")
+    assert line("stop --time 25 notifications-container") < line(" pg_dump ") < line(" pg_restore -l") < line(" migrate")
     assert line(" pg_restore -U ") < line(" dropdb ") < line(" migrate")
+    checks = [i for i, text in enumerate(lines) if " df -Pk " in text]
+    assert len(checks) == 2 and checks[0] < line("stop --time 25 notifications-container") < checks[1]
+    assert not any(text.startswith("start ") for text in lines)
     starts = [text for text in lines if " up -d " in text]
     if mode == "migration":
         assert not starts
@@ -141,6 +167,34 @@ printf 'PREVIEW_IMAGE=ghcr.io/example/reservations/cms-preview@sha256:%064d
 printf 'PUBLISHER_IMAGE=ghcr.io/example/reservations/cms-publisher@sha256:%064d\n' 6 > "$bundle/publisher.env"
 tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml compose.staging-intake.yml \
   compose.staging-preview.yml compose.staging-publisher.yml images.env preview.env publisher.env backup.py
+
+for mode in backup_space backup_disabled stop_failed; do
+  export TEST_MODE="$mode"
+  : > "$MOCK_LOG"
+  if bash "$source_dir/deploy/release.sh" "$id" > "$scratch/output" 2>&1; then
+    echo "Expected a pre-migration failure" >&2
+    exit 1
+  fi
+  [[ "$(readlink -f "$root/current")" == "$previous" ]]
+  python3 - "$mode" "$MOCK_LOG" "$scratch/output" <<'PY'
+import sys
+from pathlib import Path
+mode, path, output = sys.argv[1:]
+lines = Path(path).read_text().splitlines()
+started = [line for line in lines if line.startswith("start ")]
+expected = ["start publisher-container"]
+if mode != "backup_disabled":
+    expected.append("start notifications-container")
+assert started == expected, lines
+assert not any(" migrate" in line or " up -d " in line for line in lines), lines
+if mode == "backup_space":
+    assert "available 1024 bytes; required 1073744896 bytes" in Path(output).read_text()
+    assert not any(" pg_dump " in line for line in lines), lines
+if mode == "backup_disabled":
+    assert "stop --time 25 notifications-container" not in lines, lines
+print("Pre-migration staging recovery verified:", mode)
+PY
+done
 for mode in preview_rollback preview_stop_failed preview_unhealthy preview_previous; do
   export TEST_MODE="$mode"
   : > "$MOCK_LOG"

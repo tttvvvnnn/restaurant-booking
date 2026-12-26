@@ -209,7 +209,13 @@ class BackupTests(unittest.TestCase):
                   patch.object(self.job, "db", side_effect=error),
                   patch.object(b.shutil, "disk_usage") as usage, patch.object(b, "obsolete") as rotate):
                 usage.return_value.free = 0 if isinstance(error, ValueError) else 10**12
-                with self.assertRaises(type(error)):
+                if isinstance(error, ValueError):
+                    failure = self.assertRaisesRegex(
+                        b.BackupDiagnostic, "backup volume available 0 bytes; required 1073742193 bytes",
+                    )
+                else:
+                    failure = self.assertRaises(subprocess.CalledProcessError)
+                with failure:
                     self.job.backup(False)
                 rotate.assert_not_called()
                 self.assertEqual(list(self.job.directory.iterdir()), [self.path])

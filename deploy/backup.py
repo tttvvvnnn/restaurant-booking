@@ -34,6 +34,10 @@ SELECT version_num FROM alembic_version;
 """
 
 
+class BackupDiagnostic(Exception):
+    """Fixed diagnostic text and numeric details safe for deployment logs."""
+
+
 def now():
     return datetime.now(timezone.utc)
 
@@ -124,9 +128,22 @@ class Backup:
 
     def space(self, estimate):
         reserve = int(self.cfg.get("min_free_mib", 1024)) * MIB
-        check(reserve > 0 and shutil.disk_usage(self.directory).free >= reserve + estimate)
+        if reserve <= 0:
+            raise BackupDiagnostic("free-space: backup reserve must be positive")
+        required = reserve + estimate
+        available = shutil.disk_usage(self.directory).free
+        if available < required:
+            raise BackupDiagnostic(f"free-space: backup volume available {available} bytes; required {required} bytes")
         available = int(self.db("df", "-Pk", "/var/lib/postgresql/data").splitlines()[-1].split()[3]) * 1024
-        check(available >= reserve + estimate)
+        if available < required:
+            raise BackupDiagnostic(f"free-space: PostgreSQL volume available {available} bytes; required {required} bytes")
+
+    def verify_backup_space(self):
+        self.phase = "postgres"
+        size = int(self.sql("booking", "SELECT pg_database_size(current_database())"))
+        check(size > 0)
+        self.phase = "free-space"
+        self.space(size * 3)
 
     def restore(self, path, target=None, legacy_revision=None):
         match = NAME.fullmatch(path.name)
@@ -154,9 +171,7 @@ class Backup:
                 self.db("dropdb", "-U", "booking", "--force", database)
 
     def create(self, kind):
-        size = int(self.sql("booking", "SELECT pg_database_size(current_database())"))
-        self.phase = "free-space"
-        self.space(size * 3)
+        self.verify_backup_space()
         self.phase = "dump"
         revision = self.sql("booking", "SELECT version_num FROM alembic_version")
         check(re.fullmatch(r"[a-zA-Z0-9_]{1,64}", revision))
@@ -389,7 +404,10 @@ class Backup:
             self.phase = "postgres"
             path = self.create("before" if before else "daily")
         except Exception:
-            self.record(key, False)
+            try:
+                self.record(key, False)
+            except Exception:
+                print("Backup failure status could not be saved.", file=sys.stderr)
             raise
         self.record(key, True, path)
         print(path)
@@ -411,7 +429,7 @@ class Backup:
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["daily", "before", "restore", "verify", "monitor", "status"])
+    parser.add_argument("action", choices=["daily", "before", "preflight", "restore", "verify", "monitor", "status"])
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("target", nargs="?")
     parser.add_argument("--legacy-revision")
@@ -422,31 +440,51 @@ def main():
     lock = root / "deploy.lock"
     with lock.open("a") as handle:
         fd = handle.fileno()
-        if args.action == "before":
+        if args.action in ("before", "preflight"):
             check(os.path.samestat(os.fstat(9), os.stat(lock)))
             fd = 9  # inherited open file description, already held by release.sh
         fcntl.flock(fd, fcntl.LOCK_EX)
         job = Backup(root)
-        if args.action == "status":
-            print(json.dumps(job.status, indent=2))
-        elif args.action == "monitor":
-            try:
-                job.inspect()
-            except Exception:
-                pass
-            check(job.monitor())
-        elif args.action in ("restore", "verify"):
+        try:
+            execute(job, args)
+        except BackupDiagnostic:
+            raise
+        except subprocess.TimeoutExpired:
+            raise BackupDiagnostic(f"{job.phase}: required command timed out") from None
+        except subprocess.CalledProcessError:
+            raise BackupDiagnostic(f"{job.phase}: required command failed") from None
+        except OSError:
+            raise BackupDiagnostic(f"{job.phase}: filesystem or runtime access failed") from None
+        except (ValueError, KeyError, TypeError, IndexError):
+            raise BackupDiagnostic(f"{job.phase}: configuration or backup data failed validation") from None
+
+
+def execute(job, args):
+    if args.action == "preflight":
+        job.inspect()
+        job.verify_backup_space()
+    elif args.action == "status":
+        print(json.dumps(job.status, indent=2))
+    elif args.action == "monitor":
+        try:
             job.inspect()
-            check(args.archive and (args.action == "verify" or args.target))
-            job.space(args.archive.stat().st_size * 3)
-            job.restore(args.archive, args.target if args.action == "restore" else None, args.legacy_revision)
-            print("Restore validated")
-        else:
-            job.backup(args.action == "before")
+        except Exception:
+            pass
+        check(job.monitor())
+    elif args.action in ("restore", "verify"):
+        job.inspect()
+        check(args.archive and (args.action == "verify" or args.target))
+        job.space(args.archive.stat().st_size * 3)
+        job.restore(args.archive, args.target if args.action == "restore" else None, args.legacy_revision)
+        print("Restore validated")
+    else:
+        job.backup(args.action == "before")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as error:
-        sys.exit(f"Backup operation failed ({type(error).__name__}); check backup status and infrastructure.")
+    except BackupDiagnostic as error:
+        sys.exit(f"Backup operation failed: {error}.")
+    except Exception:
+        sys.exit("Backup operation failed: setup or runtime error; check backup configuration and infrastructure.")
