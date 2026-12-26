@@ -238,7 +238,9 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
 def catalog_defaults(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
     try:
         photos = image_keys(snapshot)
-        return {key: {"categories": from_snapshot(snapshot.get(field), photos), "photos": photos}
+        catalogs = snapshot.get("catalogDrafts")
+        editable = catalogs if isinstance(catalogs, dict) else {}
+        return {key: {"categories": from_snapshot(editable.get(field, snapshot.get(field)), photos), "photos": photos}
                 for key, field in CATALOGS.items()}
     except (ValueError, KeyError, TypeError, ArithmeticError) as failure:
         raise error(503, "cms_renderer", "Меню исходного сайта недоступно.") from failure

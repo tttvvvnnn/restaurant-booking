@@ -169,12 +169,15 @@ export async function mediaResponse(root, id, name, scope = "venue", publishedVe
     const entry = data?.history.find(
       ({ snapshot, files }) =>
         (publishedVersion === undefined || snapshot.version === publishedVersion) &&
-        Object.hasOwn(files, name) &&
+        (Object.hasOwn(files, name) || (publishedVersion !== undefined && scope === "venue" &&
+          dependencyNames(snapshot).has(name))) &&
         (scope !== "chooser" || chooserNames(snapshot).includes(name)),
     );
     if (!entry) continue;
     try {
-      const bytes = await publishedBytes(dir, name, entry.files[name]);
+      const hash = entry.files[name] ?? registeredMedia(data.history).get(name);
+      if (!hash) continue;
+      const bytes = await publishedBytes(dir, name, hash);
       return new Response(bytes, {
         headers: {
           "Content-Type": types[match[1]],
@@ -297,13 +300,21 @@ export async function activePublication(root, id) {
   return (await strictState(venuePath(root, id), id)).entry.snapshot;
 }
 
+function dependencyNames(snapshot) {
+  return new Set([...mediaNames(snapshot), ...mediaNames({
+    ...snapshot,
+    menu: snapshot.catalogDrafts?.menu ?? snapshot.menu,
+    drinks: snapshot.catalogDrafts?.drinks ?? snapshot.drinks,
+  })]);
+}
+
 export async function verifyCandidateMedia(root, id, raw) {
   const dir = venuePath(root, id);
   const snapshot = validate(raw, id);
   const states = await Promise.all(journals.map((name) => readJournal(dir, name, id)));
   if (!states[0].data || states.some(({ invalid }) => invalid)) throw Error("Invalid publication history");
   const registry = registeredMedia(combine(states).history);
-  for (const name of mediaNames(snapshot)) {
+  for (const name of dependencyNames(snapshot)) {
     const hash = registry.get(name);
     if (!hash) throw Error("Unknown publication resource");
     await publishedBytes(dir, name, hash);
@@ -338,7 +349,9 @@ export async function activatePublication(root, id, baseVersion, raw, { afterRen
         if (!known.has(name)) throw new PublicationRejected("Unknown publication resource");
         return [name, known.get(name)];
       }));
-      for (const [name, hash] of Object.entries(files)) {
+      for (const name of dependencyNames(candidate)) {
+        const hash = known.get(name);
+        if (!hash) throw new PublicationRejected("Unknown publication resource");
         await publishedBytes(dir, name, hash);
         await syncPath(join(dir, "objects", hash));
       }
@@ -353,7 +366,14 @@ export async function activatePublication(root, id, baseVersion, raw, { afterRen
     // A replay after rename is successful only after repeating durability checks.
     const active = await strictState(dir, id);
     if (!sameSnapshot(active.entry.snapshot, candidate)) throw Error("Activation was not verified");
-    for (const hash of new Set(Object.values(active.entry.files))) await syncPath(join(dir, "objects", hash));
+    const history = combine(await Promise.all(journals.map((name) => readJournal(dir, name, id))));
+    const registry = registeredMedia(history.history);
+    for (const name of dependencyNames(candidate)) {
+      const hash = registry.get(name);
+      if (!hash) throw Error("Activation resource unavailable");
+      await publishedBytes(dir, name, hash);
+      await syncPath(join(dir, "objects", hash));
+    }
     await syncPath(join(dir, "objects"));
     await syncPath(join(dir, "published.json"));
     await syncPath(dir);

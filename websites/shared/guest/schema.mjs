@@ -1,5 +1,5 @@
 import { z } from "astro/zod";
-import { catalogVariant } from "./draft-catalog.mjs";
+import { catalog as draftCatalog, catalogVariant } from "./draft-catalog.mjs";
 import labels from "./labels.json" with { type: "json" };
 
 export const version = z.string().regex(/^v[1-9][0-9]{0,15}$/);
@@ -86,6 +86,7 @@ export const snapshotSchema = z.object({
   drinksNote: text.optional(),
   menu: catalog,
   drinks: catalog,
+  catalogDrafts: z.object({ menu: draftCatalog.optional(), drinks: draftCatalog.optional() }).optional(),
   pdf: document("pdf").optional(),
   drinksPdf: document("pdf").optional(),
   order: z

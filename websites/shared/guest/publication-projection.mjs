@@ -1,5 +1,5 @@
 import { snapshotSchema } from "./schema.mjs";
-import { catalog } from "./draft-catalog.mjs";
+import { catalog, displayCatalog } from "./draft-catalog.mjs";
 
 const fields = {
   hero: ["name", "kind", "intro", "heroAlt"],
@@ -17,15 +17,14 @@ function copy(existing, changes, allowed) {
   };
 }
 
-function publishedCatalog(section) {
-  return catalog.parse(section.categories).map((group) => ({
+function publishCatalog(snapshot, key, section) {
+  const values = catalog.parse(section.categories);
+  // Older SSR images see only the rendered catalog. Keep editorial data separately.
+  snapshot[key] = displayCatalog(values).map(({ visible, items, ...group }) => ({
     ...group,
-    items: group.items.map((item) => ({
-      ...item,
-      size: item.variants.map(({ size, unit }) => [size, unit].filter(Boolean).join(" ")),
-      price: item.variants.map(({ amountMinor }) => amountMinor === null ? "—" : (amountMinor / 100).toFixed(2)),
-    })),
+    items: items.map(({ variants, visible, available, composition, ...item }) => item),
   }));
+  snapshot.catalogDrafts = { ...snapshot.catalogDrafts, [key]: values };
 }
 
 export function projectPublication(published, draft) {
@@ -44,7 +43,7 @@ export function projectPublication(published, draft) {
     snapshot.order = draft.structure.order;
     snapshot.modules = copy(snapshot.modules, draft.structure, moduleKeys);
   }
-  if (draft.menuCatalog) snapshot.menu = publishedCatalog(draft.menuCatalog);
-  if (draft.drinksCatalog) snapshot.drinks = publishedCatalog(draft.drinksCatalog);
+  if (draft.menuCatalog) publishCatalog(snapshot, "menu", draft.menuCatalog);
+  if (draft.drinksCatalog) publishCatalog(snapshot, "drinks", draft.drinksCatalog);
   return snapshotSchema.parse(snapshot);
 }

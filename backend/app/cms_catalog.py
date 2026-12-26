@@ -98,8 +98,9 @@ def image_keys(snapshot: dict[str, Any]) -> list[str]:
     photos.extend(entry.get("photo") for entry in snapshot.get("gallery", []))
     for group in snapshot.get("news", {}).values():
         photos.extend(entry.get("photo") for entry in group)
+    editable = snapshot.get("catalogDrafts", {})
     for key in CATALOGS.values():
-        for category in snapshot.get(key, []):
+        for category in editable.get(key, snapshot.get(key, [])):
             photos.extend(entry.get("photo") for entry in category["items"])
     return sorted({key for key in photos if isinstance(key, str)})
 
@@ -129,7 +130,7 @@ def from_snapshot(raw: object, photos: list[str]) -> list[MenuCategory]:
     for group in raw:
         items = []
         for original in group["items"]:
-            price, size = original["price"], original["size"]
+            price, size = original.get("price", "—"), original.get("size", "")
             pairs = zip(size, price, strict=True) if isinstance(size, list) else [(size, price)]
             item = {
                 "id": original["id"], "title": original["title"], "description": original["description"],

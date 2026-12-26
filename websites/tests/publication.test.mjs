@@ -31,13 +31,16 @@ test("publishing only a catalog preserves other sections and typed hidden varian
     const source = JSON.parse(await readFile(new URL("../seed/" + site + ".json", import.meta.url), "utf8"));
     const base = projectPublication(source, {});
     const next = projectPublication(base, { menuCatalog: draftMenu });
-    assert.deepEqual({ ...next, menu: base.menu }, base);
-    assert.deepEqual(next.menu[1].items[0].variants, draftMenu.categories[1].items[0].variants);
+    const { catalogDrafts, ...publicSnapshot } = next;
+    assert.deepEqual({ ...publicSnapshot, menu: base.menu }, base);
+    assert.deepEqual(catalogDrafts.menu[1].items[0].variants, draftMenu.categories[1].items[0].variants);
     const visible = displayCatalog(next.menu);
     assert.equal(visible.length, 1);
     assert.equal(visible[0].items.length, 1);
     assert.match(visible[0].items[0].description, /Описание · Состав · Временно недоступно/);
     assert.deepEqual(visible[0].items[0].price, ["405.55", "550.50"]);
+    assert.deepEqual(next.menu.map(({id}) => id), ["food"]);
+    assert.deepEqual(next.menu[0].items.map(({id}) => id), ["dish"]);
     assert.equal(projectPublication(base, { contacts: { email: "", vk: "", mapUrl: "" } }).contacts.email, undefined);
   }
 });
