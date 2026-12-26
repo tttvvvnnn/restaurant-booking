@@ -113,3 +113,60 @@ test("uploaded photos become public only when their selected section is activate
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("deletion and activation cannot both pass while the same upload is in use", {
+  skip: process.platform === "win32" && "Durable directory fsync requires Linux",
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), "cms-media-delete-race-"));
+  try {
+    await seed(root, "bar", new URL("../seed/", import.meta.url).pathname);
+    const dir = join(root, "bar");
+    const bytes = await sharp({
+      create: { width: 300, height: 150, channels: 3, background: "blue" },
+    }).png().toBuffer();
+    const request = () => Object.assign(Readable.from([bytes]), { headers: { "x-file-name": "race.png" } });
+    const asset = await uploadMedia(request(), dir);
+    const original = await activePublication(root, "bar");
+    const gallery = { entries: JSON.stringify([{ id: "race", photo: asset.id, alt: "" }]) };
+    const next = { ...projectPublication(original, { gallery }), version: "v2" };
+    await verifyCandidateMedia(root, "bar", next);
+
+    const checked = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const deletion = deleteUpload(dir, asset.id, async () => {
+      try {
+        await assertUploadUnpublished(root, "bar", asset.id);
+        checked.resolve();
+        await release.promise;
+      } catch (error) {
+        checked.reject(error);
+        throw error;
+      }
+    });
+    try {
+      await checked.promise;
+      await assert.rejects(activatePublication(root, "bar", original.version, next), /store lock/);
+    } finally {
+      release.resolve();
+      await deletion;
+    }
+    await assert.rejects(activatePublication(root, "bar", original.version, next), { code: "ENOENT" });
+    assert.equal((await activePublication(root, "bar")).version, original.version);
+
+    await uploadMedia(request(), dir);
+    let checkedWhileActivating = false;
+    await activatePublication(root, "bar", original.version, next, {
+      async afterRename() {
+        await assert.rejects(deleteUpload(dir, asset.id, () => {
+          checkedWhileActivating = true;
+        }), /store lock/);
+      },
+    });
+    assert.equal(checkedWhileActivating, false);
+    await assert.rejects(deleteUpload(dir, asset.id,
+      () => assertUploadUnpublished(root, "bar", asset.id)), { status: 409, reference: "v2" });
+    assert.equal((await mediaResponse(root, "bar", asset.id + ".webp")).status, 200);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

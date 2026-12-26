@@ -1,12 +1,42 @@
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { decodeUpload, pdfLimit } from "./media-upload.mjs";
+import { underPublisherLock } from "./publication-lock.mjs";
 
 const idPattern = /^[a-f0-9]{64}$/;
 let processing = false;
 
-export async function uploadMedia(request, dir) {
+async function durableWrite(path, bytes) {
+  const file = await open(path, "wx");
+  try {
+    await file.writeFile(bytes);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
+async function syncDirectory(path) {
+  if (process.platform === "win32") return;
+  const dir = await open(path, "r");
+  try {
+    await dir.sync();
+  } finally {
+    await dir.close();
+  }
+}
+
+async function readUpload(folder) {
+  try {
+    return JSON.parse(await readFile(join(folder, "metadata.json"), "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
+export async function uploadMedia(request, dir, { afterOriginalWrite } = {}) {
   if (processing) throw Object.assign(Error("Upload processor busy"), { status: 429 });
   processing = true;
   try {
@@ -25,22 +55,41 @@ export async function uploadMedia(request, dir) {
     const { variants, ...properties } = await decodeUpload(name, original);
     const root = join(dir, "cms-media");
     const folder = join(root, properties.id);
-    await mkdir(folder, { recursive: true });
-    const metadata = join(folder, "metadata.json");
+    await mkdir(root, { recursive: true });
+    const existing = await readUpload(folder);
+    if (existing) return existing;
+
+    const staging = await mkdtemp(join(root, ".upload-"));
     try {
-      return JSON.parse(await readFile(metadata, "utf8"));
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+      await durableWrite(join(staging, "original"), original);
+      await afterOriginalWrite?.();
+      for (const [width, bytes] of variants ?? []) {
+        await durableWrite(join(staging, width + ".webp"), bytes);
+      }
+      const entry = { ...properties, name, alt: "", widths: [...(variants?.keys() ?? [])] };
+      await durableWrite(join(staging, "metadata.json"), JSON.stringify(entry));
+      await syncDirectory(staging);
+      return await underPublisherLock(dir, async () => {
+        const installed = await readUpload(folder);
+        if (installed) return installed;
+
+        // A pre-existing directory without metadata is an interrupted legacy upload.
+        // Leave it hidden before installing the complete replacement in one rename.
+        const abandoned = join(root, ".upload-" + randomUUID());
+        try {
+          await rename(folder, abandoned);
+          await rm(abandoned, { recursive: true, force: true });
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+        await rename(staging, folder);
+        await syncDirectory(root);
+        await syncDirectory(dir);
+        return entry;
+      });
+    } finally {
+      await rm(staging, { recursive: true, force: true });
     }
-    await writeFile(join(folder, "original"), original);
-    for (const [width, bytes] of variants ?? []) {
-      await writeFile(join(folder, width + ".webp"), bytes);
-    }
-    const entry = { ...properties, name, alt: "", widths: [...(variants?.keys() ?? [])] };
-    const pending = join(folder, randomUUID());
-    await writeFile(pending, JSON.stringify(entry), { flag: "wx" });
-    await rename(pending, metadata);
-    return entry;
   } finally {
     processing = false;
   }
@@ -84,17 +133,21 @@ export async function deleteUpload(dir, id, checkPublished) {
   if (processing) throw Object.assign(Error("Upload processor busy"), { status: 429 });
   processing = true;
   try {
-    await checkPublished();
-    const root = join(dir, "cms-media");
-    const folder = join(root, id);
-    const retired = join(root, "." + randomUUID());
-    try {
-      await rename(folder, retired);
-    } catch (error) {
-      if (error.code === "ENOENT") return;
-      throw error;
-    }
-    await rm(retired, { recursive: true, force: true });
+    await underPublisherLock(dir, async () => {
+      // The publisher may have activated a version since the API checked draft references.
+      await checkPublished();
+      const root = join(dir, "cms-media");
+      const folder = join(root, id);
+      const retired = join(root, "." + randomUUID());
+      try {
+        await rename(folder, retired);
+      } catch (error) {
+        if (error.code === "ENOENT") return;
+        throw error;
+      }
+      await syncDirectory(root);
+      await rm(retired, { recursive: true, force: true });
+    });
   } finally {
     processing = false;
   }
