@@ -134,6 +134,11 @@ export function useCmsDraft(site: string, request: BookingCall, editing = false)
           return
         }
       }
+      if (!signal.aborted && !waiting.current &&
+          !Object.values(latest.current).some(draft => Object.keys(changes(draft.base.data, draft.values)).length)) {
+        const revisions = Object.fromEntries(Object.values(latest.current).map(({ base }) => [base.key, base.revision]))
+        if (!openPreview) return revisions
+      }
       if (openPreview && !signal.aborted) {
         const revisions = Object.fromEntries(Object.values(latest.current).map(({ base }) => [base.key, base.revision]))
         const result = await client.preview(revisions, signal)
@@ -195,6 +200,11 @@ export function useCmsDraft(site: string, request: BookingCall, editing = false)
     canDiscard: dirty && !busy && !waiting.current, discardLocalChanges,
     resetPreview: () => setPreview(undefined), previewPage: client.previewPage,
     retryLoad: () => { if (scope.current) void load(scope.current.signal) },
-    resolveConflict, setField, flush,
+    acceptRestore: (sections: CmsSection[]) => {
+      putDrafts(Object.fromEntries(sections.map(base => [base.key, { base, values: base.data }])))
+      setFailure(undefined)
+      setConflict(undefined)
+    },
+    showPreview: setPreview, resolveConflict, setField, flush,
   }
 }

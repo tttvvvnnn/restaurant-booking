@@ -24,6 +24,10 @@ const fixtures = name => Object.fromEntries(Object.entries({
 export async function checkCmsContent(page, nav) {
   const bar = fixtures('ПивБар')
   const restaurant = fixtures('Пицца Паста Гриль')
+  const original = structuredClone(bar)
+  const published = structuredClone(bar)
+  let publicVersion = 'v1'
+  let attemptedKey
   let initialized = false
   let concurrent = false
   let writes = 0
@@ -70,6 +74,35 @@ export async function checkCmsContent(page, nav) {
       row.updatedAt = stamp
       row.updatedBy = 'Елена Смирнова'
       return route.fulfill({ json: row })
+    }
+    if (endpoint === 'publications' && request.method() === 'GET') {
+      const entry = { version: publicVersion, current: true, sections: ['hero'], summary: '',
+        publishedAt: null, publishedBy: null }
+      const changed = id === 'beer-bar' ? Object.keys(bar).filter(key =>
+        JSON.stringify(bar[key].data) !== JSON.stringify(published[key].data)) : []
+      return route.fulfill({ json: { version: publicVersion, changed, history: [entry,
+        ...(publicVersion === 'v2' ? [{ ...entry, version: 'v1', current: false, sections: [] }] : [])] } })
+    }
+    if (endpoint === 'publish-plans' && request.method() === 'POST') {
+      if (pathname.endsWith('/publish')) {
+        const key = request.headers()['idempotency-key']
+        if (!attemptedKey) {
+          attemptedKey = key
+          published.hero = structuredClone(bar.hero)
+          publicVersion = 'v2'
+          return route.abort('connectionreset')
+        }
+        assert.equal(key, attemptedKey)
+        return route.fulfill({ json: { version: 'v2' } })
+      }
+      assert.deepEqual(request.postDataJSON().sections, ['hero'])
+      return route.fulfill({ json: { id: 'plan-id', version: 'v1', sections: ['hero'],
+        changes: [{ section: 'hero', before: published.hero.data, after: bar.hero.data }] } })
+    }
+    if (pathname.endsWith('/publications/v1/restore')) {
+      assert.equal(publicVersion, 'v2')
+      bar.hero = { ...original.hero, revision: bar.hero.revision + 1 }
+      return route.fulfill({ json: Object.values(bar) })
     }
     const previewId = 'c0c76dd5-0509-4638-822b-3885ee31f8fc'
     if (endpoint === 'previews' && request.method() === 'POST') {
@@ -184,4 +217,23 @@ export async function checkCmsContent(page, nav) {
   await selector.selectOption('restaurant')
   await page.getByRole('button', { name: 'Меню', exact: true }).click()
   await page.getByRole('button', { name: 'Винная карта', exact: true }).waitFor()
+  await selector.selectOption('beer-bar')
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click()
+  const publishing = page.getByRole('dialog', { name: 'Публикация сайта' })
+  await publishing.getByRole('button', { name: 'Проверить изменения' }).click()
+  await publishing.getByText('Вечера в хорошей компании → Мой подзаголовок').waitFor()
+  await publishing.getByRole('button', { name: 'Подтвердить публикацию' }).click()
+  await publishing.getByRole('alert').waitFor()
+  await publishing.getByRole('button', { name: 'Подтвердить публикацию' }).click()
+  await page.getByText('Сайт опубликован.').waitFor()
+  assert.equal(published.hero.data.kind, 'Мой подзаголовок')
+  assert.equal(published.contacts.data.address, 'Примерная улица, 12')
+  await page.getByRole('button', { name: 'История публикаций' }).click()
+  const history = page.getByRole('dialog', { name: 'История публикаций' })
+  await history.getByRole('listitem').filter({ hasText: 'Версия v1' })
+    .getByRole('button', { name: 'Восстановить в черновик' }).click()
+  await history.getByRole('button', { name: 'Подтвердить восстановление' }).click()
+  await page.getByText('Версия восстановлена в черновик.').waitFor()
+  assert.equal(await kind.inputValue(), 'Вечера в хорошей компании')
+  assert.equal(published.hero.data.kind, 'Мой подзаголовок')
 }

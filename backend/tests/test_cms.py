@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
 from secrets import token_urlsafe
+from subprocess import run
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,10 +12,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from app import cms
+from app import cms, cms_publications
 from app.access import db_now, desktop_csrf, digest
 from app.auth_models import DesktopSession
 from app.cms_models import CmsPreview, CmsSection
+from app.cms_publication_models import CmsPublication, CmsPublicationAudit
 from app.db import Staff, engine
 from app.desktop_config import DESKTOP_COOKIE, STAGING_ORIGIN
 from app.main import app
@@ -71,6 +73,8 @@ def editors(monkeypatch):
             client.headers.update({"Origin": STAGING_ORIGIN, "X-Booking-CSRF": desktop_csrf(token)})
         yield admin, waiter
     with Session(engine) as db, db.begin():
+        db.execute(delete(CmsPublicationAudit))
+        db.execute(delete(CmsPublication))
         db.execute(delete(CmsPreview).where(CmsPreview.staff_id.in_(ACTORS)))
         db.execute(delete(CmsSection).where(CmsSection.site_id.in_(("beer-bar", "restaurant"))))
         db.execute(delete(DesktopSession).where(DesktopSession.staff_id.in_(ACTORS)))
@@ -204,3 +208,159 @@ def test_existing_drafts_gain_independent_catalogs_and_keep_revisions(editors):
     restaurant = load(admin, RESTAURANT)["drinksCatalog"]
     assert restaurant["revision"] == 0
     assert restaurant["data"]["categories"][0]["items"][0]["title"] != changed[0]["items"][0]["title"]
+
+
+@database
+def test_cms_publication_reconciles_then_restores_draft(editors, monkeypatch):
+    client, waiter = editors
+    snapshots = {site: cms.source(site) for site in cms.SITES}
+    original = deepcopy(snapshots)
+    calls = []
+    lost = True
+
+    def writer(site, action="", data=None):
+        nonlocal lost
+        if not action:
+            return deepcopy(snapshots[site])
+        if action == "/plan":
+            return deepcopy(data["published"] | data["draft"].get("hero", {}))
+        assert action == "/activate"
+        candidate = data["snapshot"]
+        assert snapshots[site]["version"] in {data["baseVersion"], candidate["version"]}
+        if snapshots[site] != candidate:
+            calls.append(site)
+            snapshots[site] = deepcopy(candidate)
+        if lost:
+            lost = False
+            raise cms.error(503, "cms_publisher", "ACK lost")
+        return deepcopy(candidate)
+
+    monkeypatch.setattr(cms_publications, "writer", writer)
+    rows = load(client)
+    history = BAR + "/publications"
+    assert waiter.get(history).status_code == 403
+    assert client.get(history).json()["changed"] == []
+    edit(client, "hero", rows["hero"]["revision"], name="Заголовок CMS-07").raise_for_status()
+    edit(client, "contacts", rows["contacts"]["revision"], address="Не публикуем").raise_for_status()
+
+    def revisions():
+        return {key: value["revision"] for key, value in load(client).items()}
+
+    assert set(client.get(history).json()["changed"]) == {"hero", "contacts"}
+    plan = client.post(BAR + "/publish-plans", json={"sections": ["hero"], "revisions": revisions()}).json()
+    assert plan["sections"] == ["hero"]
+    assert snapshots == original
+    url = BAR + "/publish-plans/" + plan["id"] + "/publish"
+    key = {"Idempotency-Key": str(uuid4())}
+    assert client.post(url, headers=key | {"X-Booking-CSRF": "invalid"}).status_code == 403
+    assert client.post(url, headers=key).status_code == 503
+    assert calls == ["beer-bar"]
+    with Session(engine) as db:
+        assert db.get(CmsPublication, UUID(plan["id"])).state == "prepared"
+    assert snapshots["beer-bar"]["name"] == "Заголовок CMS-07"
+    assert snapshots["beer-bar"]["contacts"] == original["beer-bar"]["contacts"]
+    assert snapshots["restaurant"] == original["restaurant"]
+    cms_publications.reconcile_pending()
+    confirmed = client.post(url, headers=key)
+    assert confirmed.status_code == 200 and confirmed.json()["version"] == plan["version"]
+    assert calls == ["beer-bar"]
+    with Session(engine) as db:
+        assert db.get(CmsPublication, UUID(plan["id"])).state == "committed"
+    assert client.get(history).json()["changed"] == ["contacts"]
+    assert client.post(RESTAURANT + "/publications/" + plan["version"] + "/restore",
+                       json={"revisions": revisions()}).status_code in {404, 409}
+    restore = client.post(history + "/v1/restore", json={"revisions": revisions()})
+    assert restore.status_code == 200
+    assert load(client)["hero"]["data"]["name"] == original["beer-bar"]["name"]
+    assert snapshots["beer-bar"]["name"] == "Заголовок CMS-07"
+    backup = client.get(history).json()["backups"][0]["id"]
+    assert client.post(history + "/" + backup + "/restore", json={"revisions": revisions()}).status_code == 200
+    assert load(client)["contacts"]["data"]["address"] == "Не публикуем"
+
+
+@database
+def test_publication_rejects_stale_confirmation(editors, monkeypatch):
+    client, _ = editors
+    snapshot = cms.source("beer-bar")
+
+    def writer(site, action="", data=None):
+        assert site == "beer-bar"
+        if action == "/plan":
+            return snapshot | data["draft"]["hero"]
+        assert action == ""
+        return snapshot
+
+    monkeypatch.setattr(cms_publications, "writer", writer)
+    load(client)
+    edit(client, "hero", 0, name="Первый вариант").raise_for_status()
+    revisions = {k: v["revision"] for k, v in load(client).items()}
+    plan = client.post(BAR + "/publish-plans", json={"sections": ["hero"], "revisions": revisions}).json()
+    edit(client, "hero", 1, name="Другая редакция").raise_for_status()
+    result = client.post(BAR + "/publish-plans/" + plan["id"] + "/publish",
+                         headers={"Idempotency-Key": str(uuid4())})
+    assert result.status_code == 409
+    assert result.json()["detail"]["code"] == "cms_publication_stale"
+
+
+@database
+@pytest.mark.skipif(not os.getenv("CMS_PUBLICATION_TEST_WRITER"), reason="requires isolated writer and Astro")
+def test_real_publication_recovery_from_lost_receipt(editors, monkeypatch):
+    client, _ = editors
+    publisher = os.environ["CMS_PUBLICATION_TEST_WRITER"]
+    preview = os.environ["CMS_PUBLICATION_TEST_SSR"]
+    lost = True
+
+    def request(container, port, path, data=None, *, html=False):
+        script = """
+import { readFileSync } from 'node:fs';
+const {port, path, data} = JSON.parse(readFileSync(0, 'utf8'));
+const response = await fetch('http://127.0.0.1:' + port + path, data === null ? {} : {
+  method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)
+});
+if (!response.ok) throw Error('HTTP ' + response.status);
+process.stdout.write(await response.text());
+"""
+        result = run(
+            ["docker", "exec", "-i", container, "node", "--input-type=module", "-e", script],
+            input=json.dumps({"path": path, "port": port, "data": data}),
+            text=True, encoding="utf-8", capture_output=True, check=True, timeout=30,
+        )
+        return result.stdout if html else json.loads(result.stdout)
+
+    def writer(site, action="", data=None):
+        nonlocal lost
+        result = request(publisher, 4191, "/internal/publication/" + cms.SITES[site] + action, data)
+        if action == "/activate" and lost:
+            lost = False
+            raise cms.error(503, "cms_publisher", "ACK lost after durable activation")
+        return result
+
+    def served(key):
+        return request(preview, 4188, "/internal/snapshot/" + key)
+
+    def html(key, venue):
+        snapshot = served(key)
+        prefix = ROOT + "/" + venue + "/previews/00000000-0000-0000-0000-000000000000"
+        return request(preview, 4188, "/internal/render/" + key + "/home",
+                       {"published": snapshot, "draft": cms.initial(snapshot), "prefix": prefix}, html=True)
+
+    monkeypatch.setattr(cms, "source", lambda site: served(cms.SITES[site]))
+    monkeypatch.setattr(cms_publications, "writer", writer)
+    rows = load(client)
+    other_venue = served("italia")
+    title = "Synthetic CMS title after reconciliation"
+    edit(client, "hero", rows["hero"]["revision"], name=title).raise_for_status()
+    assert title not in html("bar", "beer-bar")
+    revisions = {k: v["revision"] for k, v in load(client).items()}
+    plan = client.post(BAR + "/publish-plans", json={"sections": ["hero"], "revisions": revisions}).json()
+    path = BAR + "/publish-plans/" + plan["id"] + "/publish"
+    key = {"Idempotency-Key": str(uuid4())}
+    assert client.post(path, headers=key).status_code == 503
+    with Session(engine) as db:
+        assert db.get(CmsPublication, UUID(plan["id"])).state == "prepared"
+    assert title in html("bar", "beer-bar")
+    assert served("italia") == other_venue
+    cms_publications.reconcile_pending()
+    confirmed = client.post(path, headers=key)
+    assert confirmed.status_code == 200 and confirmed.json()["version"] == plan["version"]
+    assert title in html("bar", "beer-bar")

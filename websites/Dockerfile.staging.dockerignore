@@ -10,6 +10,8 @@
 !shared/guest/storage.mjs
 !shared/guest/media-store.mjs
 !shared/guest/schema.mjs
+!shared/guest/draft-catalog.mjs
+!shared/guest/publication-lock.mjs
 !shared/guest/labels.json
 !seed/
 !seed/**

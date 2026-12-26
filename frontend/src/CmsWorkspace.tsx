@@ -4,6 +4,7 @@ import { CmsMenuEditor, type MenuCategory } from './CmsMenuEditor'
 import type { BookingCall } from './bookingApi'
 import type { CmsPage, CmsSite, CmsValues } from './cmsApi'
 import { useCmsDraft } from './useCmsDraft'
+import { CmsPublication } from './CmsPublication'
 import './cms.css'
 
 type Tab = 'pages' | 'sections' | 'contacts' | 'menus'
@@ -61,10 +62,10 @@ function Fields({ section, draft }: { section: string; draft: Draft }) {
   })}</div>
 }
 
-function Pages({ draft, page, selectPage }: {
+function Pages({ draft, page, selectPage, block, setBlock }: {
   draft: Draft; page: CmsPage; selectPage: (page: CmsPage) => void
+  block: keyof typeof textBlocks; setBlock: (block: keyof typeof textBlocks) => void
 }) {
-  const [block, setBlock] = useState<keyof typeof textBlocks>('hero')
   const activeSection = page === 'home' ? block : page
   return <div className="cms-page-grid">
     <section className="desk-card"><h2>Страницы</h2>
@@ -221,8 +222,8 @@ function Conflict({ draft, onEditingChange }: { draft: Draft; onEditingChange: (
   </>
 }
 
-function Preview({ draft, site, page, select }: {
-  draft: Draft; site: CmsSite; page: CmsPage; select: (page: CmsPage) => void
+function Preview({ draft, site, page, select, version }: {
+  draft: Draft; site: CmsSite; page: CmsPage; select: (page: CmsPage) => void; version?: string
 }) {
   const [width, setWidth] = useState<PreviewWidth>('desktop')
   const [expired, setExpired] = useState(false)
@@ -232,8 +233,8 @@ function Preview({ draft, site, page, select }: {
     return () => clearTimeout(timer)
   }, [current.expiresAt])
   return <>
-    <div className="page-heading"><div><h1>Предпросмотр черновика</h1><p>{site.name} · {pages[page]}</p></div>
-      <button className="secondary" onClick={draft.resetPreview}>Вернуться к редактору</button>
+    <div className="page-heading"><div><h1>{version ? 'Предпросмотр версии ' + version : 'Предпросмотр черновика'}</h1><p>{site.name} · {pages[page]}</p></div>
+      <button className="secondary" onClick={() => { select(page); draft.resetPreview() }}>Вернуться к редактору</button>
     </div>
     <p className="cms-notice">Черновик доступен администраторам. Отправка формы бронирования отключена.</p>
     {expired ? <p className="cms-notice" role="status">Предпросмотр истёк. Вернитесь к редактору и откройте его снова.</p>
@@ -257,25 +258,34 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
   const draft = useCmsDraft(site.id, request, editing)
   const [tab, selectTab] = useState<Tab>('pages')
   const [page, selectPage] = useState<CmsPage>('home')
+  const [block, setBlock] = useState<keyof typeof textBlocks>('hero')
+  const [version, setVersion] = useState<string>()
+  const [unpublished, setUnpublished] = useState<string[]>([])
+  const changedSection = tab === 'menus' ? catalogKeys[page === 'drinks' ? 'drinks' : 'menu']
+    : tab === 'sections' ? 'structure' : tab === 'contacts' ? 'contacts' : page === 'home' ? block : page
+  const revisionKey = Object.values(draft.drafts).map(({ base }) => base.key + ':' + base.revision).join(',')
   const last = Object.values(draft.drafts).map(({ base }) => base)
     .filter(base => base.updatedAt).sort((a, b) => Date.parse(b.updatedAt!) - Date.parse(a.updatedAt!))[0]
   const label = draft.conflict ? 'Требуется выбор' : draft.busy ? 'Сохраняем…'
     : !draft.online ? 'Связь потеряна' : draft.failure ? 'Не сохранено' : draft.dirty ? 'Изменения ожидают сохранения'
       : last?.updatedAt ? 'Сохранено в ' + time(last.updatedAt) + ' · ' + last.updatedBy : 'Черновик открыт'
   const locked = !draft.ready || draft.busy || editing || Boolean(draft.conflict || draft.failure?.blocked) || !draft.online
-  if (draft.preview) return <div className="cms-work"><Preview key={draft.preview.id} draft={draft} site={site} page={page} select={selectPage} /></div>
+  if (draft.preview) return <div className="cms-work"><Preview key={draft.preview.id} draft={draft} site={site} page={page} select={selectPage} version={version} /></div>
 
   return <div className="cms-work">
     <div className="page-heading"><div><h1>Контент сайта</h1><p>{site.name}</p></div>
       <div className="cms-actions">
         {draft.ready && <span className={'cms-status' + (draft.failure || draft.conflict || !draft.online ? ' cms-warning' : '')}
           role="status">{label}</span>}
-        <button className="secondary" disabled={locked} onClick={() => void draft.flush(true)}>Предпросмотр</button>
+        <button className="secondary" disabled={locked} onClick={() => { setVersion(undefined); void draft.flush(true) }}>Предпросмотр</button>
         {draft.canDiscard && <button className="secondary" onClick={draft.discardLocalChanges}>
           Отменить несохранённое
         </button>}
         <button className="primary" disabled={locked || !draft.dirty && !draft.failure}
           onClick={() => void draft.flush()}>Сохранить сейчас</button>
+        <CmsPublication request={request} site={site} active={changedSection} locked={locked} dirty={draft.dirty}
+          ready={draft.ready} revisionKey={revisionKey} flush={draft.flush} onChanged={setUnpublished} restore={draft.acceptRestore}
+          preview={(value, historicalVersion) => { setVersion(historicalVersion); draft.showPreview(value) }} />
       </div>
     </div>
     {draft.loadError && <div className="cms-notice" role="alert">
@@ -287,11 +297,12 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
         {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты']] as const).map(([key, name]) =>
           <button key={key} aria-pressed={tab === key} onClick={() => { selectTab(key); if (key === 'menus' && page === 'home') selectPage('menu') }}>{name}</button>)}
       </div>
+      {unpublished.includes(changedSection) && <p className="cms-status">В этом разделе есть неопубликованные изменения</p>}
       {!draft.online && <p className="cms-notice" role="alert">Связь потеряна. Правки остаются в открытой вкладке.</p>}
       {draft.failure && <p className="cms-notice" role="alert">{draft.failure.message}</p>}
       {draft.previewError && <p className="cms-notice" role="alert">{draft.previewError}</p>}
       {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
-        : tab === 'pages' ? <Pages draft={draft} page={page} selectPage={selectPage} />
+        : tab === 'pages' ? <Pages draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
           : tab === 'menus' ? <Menus draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
             : tab === 'sections' ? <Structure draft={draft} /> : <Contacts draft={draft} />}
     </>}

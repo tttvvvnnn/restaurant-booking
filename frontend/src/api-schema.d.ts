@@ -259,6 +259,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cms/sites/{site}/publications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Publications */
+        get: operations["publications_api_v1_cms_sites__site__publications_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/publications/{version}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare */
+        get: operations["compare_api_v1_cms_sites__site__publications__version__compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/publications/{version}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Historic Preview */
+        post: operations["historic_preview_api_v1_cms_sites__site__publications__version__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/publications/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore */
+        post: operations["restore_api_v1_cms_sites__site__publications__version__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/publish-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Plan */
+        post: operations["create_plan_api_v1_cms_sites__site__publish_plans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/publish-plans/{plan_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish Plan */
+        post: operations["publish_plan_api_v1_cms_sites__site__publish_plans__plan_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cms/sites/{site}/sections": {
         parameters: {
             query?: never;
@@ -613,6 +715,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Backup */
+        Backup: {
+            /** Id */
+            id: string;
+            /**
+             * Savedat
+             * Format: date-time
+             */
+            savedAt: string;
+            /** Savedby */
+            savedBy: string | null;
+        };
         /** BookingChange */
         BookingChange: {
             fields?: components["schemas"]["BookingFields"] | null;
@@ -759,6 +873,19 @@ export interface components {
              */
             website_request: boolean;
         };
+        /** Change */
+        Change: {
+            /** After */
+            after: {
+                [key: string]: string | boolean | string[] | components["schemas"]["MenuCategory"][];
+            };
+            /** Before */
+            before: {
+                [key: string]: string | boolean | string[] | components["schemas"]["MenuCategory"][];
+            };
+            /** Section */
+            section: string;
+        };
         /** ChangeClosure */
         ChangeClosure: {
             /** Acknowledged */
@@ -871,6 +998,15 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** Comparison */
+        Comparison: {
+            /** Changes */
+            changes: components["schemas"]["Change"][];
+            /** Sections */
+            sections: string[];
+            /** Version */
+            version: string;
+        };
         /** ConfirmClosure */
         ConfirmClosure: {
             /** Acknowledged */
@@ -930,6 +1066,21 @@ export interface components {
             /** Reservations */
             reservations: number;
         };
+        /** Entry */
+        Entry: {
+            /** Current */
+            current: boolean;
+            /** Publishedat */
+            publishedAt: string | null;
+            /** Publishedby */
+            publishedBy: string | null;
+            /** Sections */
+            sections: string[];
+            /** Summary */
+            summary: string;
+            /** Version */
+            version: string;
+        };
         /** GuestHistory */
         GuestHistory: {
             /** Comments */
@@ -945,6 +1096,19 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** History */
+        History: {
+            /** Backups */
+            backups: components["schemas"]["Backup"][];
+            /** Changed */
+            changed: string[];
+            /** Domain */
+            domain: string;
+            /** History */
+            history: components["schemas"]["Entry"][];
+            /** Version */
+            version: string;
         };
         /** HistoryEntry */
         HistoryEntry: {
@@ -1065,6 +1229,20 @@ export interface components {
             /** Username */
             username: string | null;
         };
+        /** Plan */
+        Plan: {
+            /** Changes */
+            changes: components["schemas"]["Change"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Sections */
+            sections: string[];
+            /** Version */
+            version: string;
+        };
         /** Preview */
         Preview: {
             /**
@@ -1084,6 +1262,15 @@ export interface components {
             revisions: {
                 [key: string]: number;
             };
+        };
+        /** PublishRequest */
+        PublishRequest: {
+            /** Revisions */
+            revisions: {
+                [key: string]: number;
+            };
+            /** Sections */
+            sections: string[];
         };
         /** RequestEdit */
         RequestEdit: {
@@ -1766,6 +1953,206 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publications_api_v1_cms_sites__site__publications_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["History"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_api_v1_cms_sites__site__publications__version__compare_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    historic_preview_api_v1_cms_sites__site__publications__version__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_api_v1_cms_sites__site__publications__version__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Section"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_plan_api_v1_cms_sites__site__publish_plans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_plan_api_v1_cms_sites__site__publish_plans__plan_id__publish_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                site: string;
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entry"];
+                };
             };
             /** @description Validation Error */
             422: {

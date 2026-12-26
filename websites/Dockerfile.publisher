@@ -1,0 +1,10 @@
+# syntax=docker/dockerfile:1
+FROM node:24.18.0-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit
+COPY shared/guest ./shared/guest
+COPY tools/publisher.mjs ./tools/publisher.mjs
+ENV HOST=0.0.0.0 PORT=4191 CONTENT_DIR=/content NODE_OPTIONS=--max-old-space-size=144
+USER node
+CMD ["node", "tools/publisher.mjs"]

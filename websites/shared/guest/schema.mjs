@@ -1,4 +1,5 @@
 import { z } from "astro/zod";
+import { catalog as draftCatalog, catalogVariant } from "./draft-catalog.mjs";
 import labels from "./labels.json" with { type: "json" };
 
 export const version = z.string().regex(/^v[1-9][0-9]{0,15}$/);
@@ -29,6 +30,10 @@ const item = z
     title: text.min(1),
     description: text,
     photo: photo.optional(),
+    visible: z.boolean().optional(),
+    available: z.boolean().optional(),
+    composition: text.optional(),
+    variants: identified(catalogVariant).refine(items => items.length >= 1 && items.length <= 24).optional(),
     size: z.union([text, z.array(text).min(1)]),
     price: z.union([money, z.array(money).min(1)]),
   })
@@ -39,7 +44,7 @@ const item = z
     "Each serving needs a price",
   );
 const catalog = identified(
-  z.object({ id: token, name: text.min(1), items: identified(item) }),
+  z.object({ id: token, name: text.min(1), visible: z.boolean().optional(), description: text.optional(), items: identified(item) }),
 );
 const news = identified(
   z.object({
@@ -76,8 +81,12 @@ export const snapshotSchema = z.object({
     .record(token, z.number().int().min(961).max(16000))
     .default({}),
   gallery: identified(z.object({ id: token, photo, alt: text })),
+  menuTitle: text.optional(),
+  menuNote: text.optional(),
+  drinksNote: text.optional(),
   menu: catalog,
   drinks: catalog,
+  catalogDrafts: z.object({ menu: draftCatalog.optional(), drinks: draftCatalog.optional() }).optional(),
   pdf: document("pdf").optional(),
   drinksPdf: document("pdf").optional(),
   order: z
@@ -89,6 +98,8 @@ export const snapshotSchema = z.object({
     address: text.optional(),
     phone: text.optional(),
     hours: z.array(text),
+    email: z.email().optional(),
+    mapUrl: z.url({ protocol: /^https$/ }).optional(),
     vk: z.url({ protocol: /^https$/ }).optional(),
   }),
   booking: z.object({
