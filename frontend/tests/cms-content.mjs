@@ -35,6 +35,14 @@ export async function checkCmsContent(page, nav) {
   let initialized = false
   let concurrent = false
   let writes = 0
+  const chooserBase = '/api/v1/cms/chooser'
+  const initialChooser = { version: 'v1', title: 'Выберите ресторан', subtitle: '', description: '',
+    seoTitle: '', seoDescription: '', cards: [
+      { id: 'bar', name: 'ПивБар', intro: '', visible: true, button: 'Перейти на сайт', imageWidths: {} },
+      { id: 'italia', name: 'Пицца Паста Гриль', intro: '', visible: true, button: 'Перейти на сайт', imageWidths: {} },
+    ] }
+  let chooserDraft = { revision: 0, snapshot: initialChooser }
+  let chooserPublished = initialChooser
   let media
   const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDbQAAAAASUVORK5CYII=", "base64")
   async function screenshot(name) {
@@ -45,6 +53,27 @@ export async function checkCmsContent(page, nav) {
   await page.route('**/api/v1/cms/**', async route => {
     const request = route.request()
     const { pathname } = new URL(request.url())
+    if (pathname === chooserBase + '/draft') {
+      if (request.method() === 'PATCH') {
+        assert.equal(request.headers()['x-booking-csrf'], 'fixture')
+        const patch = request.postDataJSON()
+        assert.equal(patch.revision, chooserDraft.revision)
+        chooserDraft = { revision: chooserDraft.revision + 1, snapshot: patch.snapshot }
+      }
+      return route.fulfill({ json: chooserDraft })
+    }
+    if (pathname === chooserBase + '/publication')
+      return route.fulfill({ json: { snapshot: chooserPublished, history: [chooserPublished, initialChooser] } })
+    if (pathname === chooserBase + '/publish') {
+      assert.deepEqual(request.postDataJSON(), chooserDraft)
+      chooserPublished = { ...chooserDraft.snapshot, version: 'v2' }
+      return route.fulfill({ json: chooserPublished })
+    }
+    if (pathname === chooserBase + '/restore') {
+      assert.equal(request.postDataJSON().version, 'v1')
+      chooserDraft = { revision: chooserDraft.revision + 1, snapshot: initialChooser }
+      return route.fulfill({ json: chooserDraft })
+    }
     if (pathname === prefix) return route.fulfill({ json: sites })
     const [, id, endpoint] = pathname.slice(prefix.length).split('/')
     const target = id === 'beer-bar' ? bar : restaurant
@@ -273,4 +302,24 @@ export async function checkCmsContent(page, nav) {
   await page.locator('summary').filter({ hasText: 'Скоро · Запланировано' }).waitFor()
   await page.getByLabel('Статус', { exact: true }).selectOption('Завершено')
   assert.equal(await page.locator('summary').filter({ hasText: 'Скоро' }).count(), 0)
+  await selector.selectOption('chooser')
+  const chooserTitle = page.getByRole('textbox', { name: 'Заголовок', exact: true })
+  await chooserTitle.fill('Куда пойдём?')
+  await page.getByRole('button', { name: 'Сохранить сейчас' }).click()
+  await page.getByRole('status').filter({ hasText: 'Черновик сохранён' }).waitFor()
+  await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click()
+  await page.getByRole('heading', { name: 'Куда пойдём?', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Вернуться к редактору', exact: true }).click()
+  const checkboxes = page.getByRole('checkbox', { name: 'Показывать карточку' })
+  await checkboxes.nth(1).uncheck()
+  await page.getByRole('status').filter({ hasText: 'Черновик сохранён' }).waitFor()
+  await page.getByRole('button', { name: 'Сравнить и опубликовать' }).click()
+  await page.getByRole('button', { name: 'Подтвердить публикацию' }).click()
+  await page.getByRole('button', { name: 'История публикаций', exact: true }).click()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('listitem').filter({ hasText: 'Версия v1' })
+    .getByRole('button', { name: 'Восстановить в черновик' }).click()
+  await chooserTitle.waitFor()
+  assert.equal(await chooserTitle.inputValue(), initialChooser.title)
+  assert.equal(chooserPublished.title, 'Куда пойдём?')
 }
