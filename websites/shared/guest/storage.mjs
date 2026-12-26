@@ -14,6 +14,7 @@ import { underPublisherLock } from "./publication-lock.mjs";
 import { mediaNames, snapshotSchema, version } from "./schema.mjs";
 import {
   digest,
+  install,
   prepareMedia,
   publishedBytes,
   registeredMedia,
@@ -308,17 +309,56 @@ function dependencyNames(snapshot) {
   })]);
 }
 
+async function candidateResource(dir, name, registry, persist = false) {
+  const known = registry.get(name);
+  if (known) {
+    await publishedBytes(dir, name, known);
+    return known;
+  }
+  const match = /^([a-f0-9]{64})(?:-(160|480|960))?\.(webp|pdf)$/.exec(name);
+  if (!match) throw new PublicationRejected("Unknown publication resource");
+  const [, id, width, extension] = match;
+  const folder = join(dir, "cms-media", id);
+  const entry = await readJson(join(folder, "metadata.json"));
+  if (entry.id !== id || entry.kind !== (extension === "webp" ? "image" : "pdf"))
+    throw new PublicationRejected("Wrong publication media type");
+  const file = extension === "webp" ? (width ?? entry.widths.at(-1)) + ".webp" : "original";
+  const bytes = await readFile(join(folder, file));
+  const hash = digest(bytes);
+  if (persist) {
+    await install(dir, hash, bytes);
+    await publishedBytes(dir, name, hash);
+  }
+  return hash;
+}
+
+export async function prepareCandidateImages(root, id, snapshot) {
+  const dir = venuePath(root, id);
+  const imageWidths = { ...snapshot.imageWidths };
+  const imageFocus = { ...snapshot.imageFocus };
+  for (const name of mediaNames(snapshot)) {
+    const key = /^([a-f0-9]{64})\.webp$/.exec(name)?.[1];
+    if (!key || Object.hasOwn(imageFocus, key)) continue;
+    try {
+      const entry = await readJson(join(dir, "cms-media", key, "metadata.json"));
+      const width = entry.widths.at(-1);
+      if (width > 960) imageWidths[key] = width;
+      imageFocus[key] = entry.focus ?? { x: 50, y: 50 };
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return { ...snapshot, imageWidths, ...(Object.keys(imageFocus).length && { imageFocus }) };
+}
+
 export async function verifyCandidateMedia(root, id, raw) {
   const dir = venuePath(root, id);
   const snapshot = validate(raw, id);
   const states = await Promise.all(journals.map((name) => readJournal(dir, name, id)));
   if (!states[0].data || states.some(({ invalid }) => invalid)) throw Error("Invalid publication history");
   const registry = registeredMedia(combine(states).history);
-  for (const name of dependencyNames(snapshot)) {
-    const hash = registry.get(name);
-    if (!hash) throw Error("Unknown publication resource");
-    await publishedBytes(dir, name, hash);
-  }
+  for (const name of dependencyNames(snapshot))
+    await candidateResource(dir, name, registry);
 }
 
 function sameSnapshot(left, right) {
@@ -345,15 +385,14 @@ export async function activatePublication(root, id, baseVersion, raw, { afterRen
       if (current.history.some(({ snapshot }) => snapshot.version === candidate.version))
         throw new PublicationRejected("Published version is immutable");
       const known = registeredMedia(current.history);
-      const files = Object.fromEntries([...mediaNames(candidate)].map((name) => {
-        if (!known.has(name)) throw new PublicationRejected("Unknown publication resource");
-        return [name, known.get(name)];
-      }));
+      const files = {};
+      const publicNames = mediaNames(candidate);
       for (const name of dependencyNames(candidate)) {
-        const hash = known.get(name);
-        if (!hash) throw new PublicationRejected("Unknown publication resource");
-        await publishedBytes(dir, name, hash);
-        await syncPath(join(dir, "objects", hash));
+        const hash = await candidateResource(dir, name, known, publicNames.has(name));
+        if (publicNames.has(name)) {
+          files[name] = hash;
+          await syncPath(join(dir, "objects", hash));
+        }
       }
       await syncPath(join(dir, "objects"));
       await replace(dir, "previous.json", current);
@@ -368,11 +407,10 @@ export async function activatePublication(root, id, baseVersion, raw, { afterRen
     if (!sameSnapshot(active.entry.snapshot, candidate)) throw Error("Activation was not verified");
     const history = combine(await Promise.all(journals.map((name) => readJournal(dir, name, id))));
     const registry = registeredMedia(history.history);
+    const publicNames = mediaNames(candidate);
     for (const name of dependencyNames(candidate)) {
-      const hash = registry.get(name);
-      if (!hash) throw Error("Activation resource unavailable");
-      await publishedBytes(dir, name, hash);
-      await syncPath(join(dir, "objects", hash));
+      const hash = await candidateResource(dir, name, registry);
+      if (publicNames.has(name)) await syncPath(join(dir, "objects", hash));
     }
     await syncPath(join(dir, "objects"));
     await syncPath(join(dir, "published.json"));
@@ -452,4 +490,16 @@ export async function seed(root, id, seedDir) {
   );
   if (!states.some((state) => state.data))
     await publish(root, id, snapshot.version);
+}
+
+export async function assertUploadUnpublished(root, id, assetId) {
+  const dir = venuePath(root, id);
+  const states = await Promise.all(journals.map((name) => readJournal(dir, name, id)));
+  if (!states[0].data || states.some(({ invalid }) => invalid)) {
+    throw Object.assign(Error("Publication history unavailable"), { status: 503 });
+  }
+  const containing = combine(states).history.find((entry) => JSON.stringify(entry).includes(assetId));
+  if (containing) throw Object.assign(Error("Asset is published"), {
+    status: 409, reference: containing.snapshot.version,
+  });
 }

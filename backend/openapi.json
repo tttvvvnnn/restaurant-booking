@@ -821,6 +821,16 @@
             "title": "History",
             "type": "array"
           },
+          "publishedEntries": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Publishedentries",
+            "type": "object"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -831,7 +841,8 @@
           "domain",
           "changed",
           "history",
-          "backups"
+          "backups",
+          "publishedEntries"
         ],
         "title": "History",
         "type": "object"
@@ -909,6 +920,61 @@
           "closes"
         ],
         "title": "Hours",
+        "type": "object"
+      },
+      "MediaFocus": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "title": "MediaFocus",
+        "type": "object"
+      },
+      "MediaMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "alt": {
+            "maxLength": 400,
+            "title": "Alt",
+            "type": "string"
+          },
+          "focus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaFocus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "alt"
+        ],
+        "title": "MediaMetadata",
         "type": "object"
       },
       "MenuCategory": {
@@ -1246,7 +1312,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Sections",
             "type": "array"
@@ -1633,11 +1699,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "timezone"
         ],
         "title": "Site",
         "type": "object"
@@ -2378,6 +2449,302 @@
           }
         },
         "summary": "Sites",
+        "tags": [
+          "CMS"
+        ]
+      }
+    },
+    "/api/v1/cms/sites/{site}/media": {
+      "get": {
+        "operationId": "media_api_v1_cms_sites__site__media_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Media",
+        "tags": [
+          "CMS"
+        ]
+      },
+      "post": {
+        "operationId": "media_api_v1_cms_sites__site__media_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Media",
+        "tags": [
+          "CMS"
+        ]
+      }
+    },
+    "/api/v1/cms/sites/{site}/media/{asset_id}": {
+      "delete": {
+        "operationId": "delete_media_api_v1_cms_sites__site__media__asset_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Media",
+        "tags": [
+          "CMS"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_media_api_v1_cms_sites__site__media__asset_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Media",
+        "tags": [
+          "CMS"
+        ]
+      }
+    },
+    "/api/v1/cms/sites/{site}/media/{asset_id}/usage": {
+      "get": {
+        "operationId": "media_usage_api_v1_cms_sites__site__media__asset_id__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Media Usage Api V1 Cms Sites  Site  Media  Asset Id  Usage Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Media Usage",
+        "tags": [
+          "CMS"
+        ]
+      }
+    },
+    "/api/v1/cms/sites/{site}/media/{asset_id}/{variant}": {
+      "get": {
+        "operationId": "asset_api_v1_cms_sites__site__media__asset_id___variant__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "enum": [
+                "thumb",
+                "image",
+                "original"
+              ],
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Asset",
         "tags": [
           "CMS"
         ]

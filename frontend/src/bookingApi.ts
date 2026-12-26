@@ -42,6 +42,7 @@ async function call<T>(path: string, method = 'GET', body?: unknown, signal?: Ab
     if (signal?.aborted) throw new BookingApiError(networkError, 0, null)
   }
   checkActive()
+  const binary = body instanceof Blob
   let response: Response
   try {
     response = await fetch('/api/v1' + path, {
@@ -49,10 +50,10 @@ async function call<T>(path: string, method = 'GET', body?: unknown, signal?: Ab
       cache: 'no-store',
       headers: {
         ...extraHeaders,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined ? { 'Content-Type': binary ? 'application/octet-stream' : 'application/json' } : {}),
         ...(csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-Booking-CSRF': csrf } : {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : binary ? body : JSON.stringify(body),
     })
   } catch {
     throw new BookingApiError(networkError, 0, null)

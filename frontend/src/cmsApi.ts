@@ -14,7 +14,7 @@ export function cmsApi(request: BookingCall, site: string) {
     sections: async (signal: AbortSignal) => {
       const current = await request<CmsSection[]>(base + '/sections', 'GET', undefined, signal)
       const keys = new Set(current.map(section => section.key))
-      if (keys.has('menuCatalog') && keys.has('drinksCatalog')) return current
+      if (['menuCatalog', 'drinksCatalog', 'promos', 'events', 'gallery'].every(key => keys.has(key))) return current
       try {
         return await request<CmsSection[]>(base + '/sections', 'POST', undefined, signal)
       } catch (error) {

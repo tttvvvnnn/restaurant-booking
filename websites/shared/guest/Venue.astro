@@ -56,6 +56,7 @@ const links = [
 const c = v.contacts;
 const last = v.photos.length - 1;
 const { chooser } = Astro.props;
+const focusPosition = (focus?: { x: number; y: number }) => focus ? "object-position:" + focus.x + "% " + focus.y + "%" : undefined;
 ---
 
 <header>
@@ -101,6 +102,7 @@ const { chooser } = Astro.props;
             class={"shot-" + v.hero}
             fetchpriority="high"
             srcset={sources(v.hero, v.imageWidths, assetBase)}
+            style={focusPosition(v.imageFocus?.[v.hero])}
             sizes="(max-width: 700px) 100vw, 55vw"
             src={photo(v.hero, assetBase)}
             alt={v.heroAlt}
@@ -127,6 +129,7 @@ const { chooser } = Astro.props;
                   loading="lazy"
                   decoding="async"
                   srcset={sources(v.aboutPhoto, v.imageWidths, assetBase)}
+                  style={focusPosition(v.imageFocus?.[v.aboutPhoto])}
                   sizes="(max-width: 700px) 100vw, 50vw"
                   src={photo(v.aboutPhoto, assetBase)}
                   alt={v.aboutAlt}
@@ -146,6 +149,7 @@ const { chooser } = Astro.props;
                 loading="lazy"
                 decoding="async"
                 srcset={sources(v.featurePhoto, v.imageWidths, assetBase)}
+                style={focusPosition(v.imageFocus?.[v.featurePhoto])}
                 sizes="(max-width: 700px) 100vw, 50vw"
                 src={photo(v.featurePhoto, assetBase)}
                 alt={v.feature}
@@ -167,27 +171,31 @@ const { chooser } = Astro.props;
                         loading="lazy"
                         decoding="async"
                         srcset={sources(story.photo, v.imageWidths, assetBase)}
+                        style={focusPosition(v.imageFocus?.[story.photo])}
                         sizes="(max-width: 700px) 100vw, 50vw"
                         src={photo(story.photo, assetBase)}
                         alt=""
                       />
                     )}
                     <span>
-                      <small>Демо · {story.date}</small>
+                      <small>{story.date}</small>
                       <strong>{story.title} ↗</strong>
                       {story.summary}
                     </span>
                   </button>
                   <template id={k + i} data-title={story.title}>
-                    <small>Демо · {story.date}</small>
+                    <small>{story.date}</small>
                     <p>
                       {story.summary} {story.detail}
                     </p>
+                    {story.conditions && <p>{story.conditions}</p>}
+                    {story.price && <p>{story.price}</p>}
                     {story.photo && (
                       <img
                         loading="lazy"
                         decoding="async"
                         srcset={sources(story.photo, v.imageWidths, assetBase)}
+                        style={focusPosition(v.imageFocus?.[story.photo])}
                         sizes="(max-width: 700px) 100vw, 50vw"
                         src={photo(story.photo, assetBase)}
                         alt=""
@@ -220,6 +228,7 @@ const { chooser } = Astro.props;
                   loading="lazy"
                   decoding="async"
                   srcset={sources(v.photos[last], v.imageWidths, assetBase)}
+                  style={focusPosition(v.imageFocus?.[v.photos[last]])}
                   sizes="(max-width: 700px) 100vw, 90vw"
                   src={photo(v.photos[last], assetBase)}
                   alt={v.captions[last] || "Фото " + (last + 1)}
@@ -320,6 +329,7 @@ const { chooser } = Astro.props;
       client:load
       groups={drinks ? v.drinks : v.menu}
       widths={v.imageWidths}
+      focus={v.imageFocus}
       assetBase={assetBase}
       drinks={drinks}
       preview={preview}
@@ -371,6 +381,7 @@ const { chooser } = Astro.props;
     booking: v.booking,
     intakeMode: !preview && ["synthetic", "live"].includes(intakeMode ?? "") ? intakeMode : undefined,
     imageWidths: home ? v.imageWidths : {},
+    imageFocus: home ? v.imageFocus : undefined,
     photos: home && order.includes("gallery") ? v.photos : [],
     captions: home ? v.captions : [],
   })}

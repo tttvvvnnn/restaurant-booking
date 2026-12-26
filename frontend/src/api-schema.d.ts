@@ -208,6 +208,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cms/sites/{site}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Media */
+        get: operations["media_api_v1_cms_sites__site__media_get"];
+        put?: never;
+        /** Media */
+        post: operations["media_api_v1_cms_sites__site__media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/media/{asset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Media */
+        delete: operations["delete_media_api_v1_cms_sites__site__media__asset_id__delete"];
+        options?: never;
+        head?: never;
+        /** Edit Media */
+        patch: operations["edit_media_api_v1_cms_sites__site__media__asset_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/media/{asset_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Media Usage */
+        get: operations["media_usage_api_v1_cms_sites__site__media__asset_id__usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cms/sites/{site}/media/{asset_id}/{variant}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Asset */
+        get: operations["asset_api_v1_cms_sites__site__media__asset_id___variant__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cms/sites/{site}/previews": {
         parameters: {
             query?: never;
@@ -1192,6 +1262,10 @@ export interface components {
             domain: string;
             /** History */
             history: components["schemas"]["Entry"][];
+            /** Publishedentries */
+            publishedEntries: {
+                [key: string]: string[];
+            };
             /** Version */
             version: string;
         };
@@ -1223,6 +1297,21 @@ export interface components {
             closes: string;
             /** Opens */
             opens: string;
+        };
+        /** MediaFocus */
+        MediaFocus: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** MediaMetadata */
+        MediaMetadata: {
+            /** Alt */
+            alt: string;
+            focus?: components["schemas"]["MediaFocus"] | null;
+            /** Name */
+            name: string;
         };
         /** MenuCategory */
         MenuCategory: {
@@ -1496,6 +1585,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Timezone */
+            timezone: string;
         };
         /** SmokeResult */
         SmokeResult: {
@@ -1949,6 +2040,197 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Site"][];
+                };
+            };
+        };
+    };
+    media_api_v1_cms_sites__site__media_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    media_api_v1_cms_sites__site__media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_media_api_v1_cms_sites__site__media__asset_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_media_api_v1_cms_sites__site__media__asset_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaMetadata"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    media_usage_api_v1_cms_sites__site__media__asset_id__usage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    asset_api_v1_cms_sites__site__media__asset_id___variant__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                asset_id: string;
+                variant: "thumb" | "image" | "original";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

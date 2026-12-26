@@ -24,6 +24,7 @@ from app.cms_catalog import (
     loses_items_with_category,
     validate_catalog,
 )
+from app.cms_content import CONTENT_KEYS, parse_entries
 from app.cms_models import CmsPreview, CmsSave, CmsSection, CmsSectionRevision
 from app.db import Staff, engine
 from app.desktop_config import digest
@@ -40,7 +41,9 @@ FIELDS = {
     "drinks": {"card": 160, "drinksNote": 1000},
     "contacts": {"address": 400, "phone": 50, "email": 254, "vk": 2048, "mapUrl": 2048},
     "structure": {},
+    **{key: {} for key in CONTENT_KEYS},
 }
+PHOTO_FIELDS = {"hero": "hero", "about": "aboutPhoto", "feature": "featurePhoto"}
 CACHE_HEADERS = {"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"}
 PREVIEW_HEADERS = {
     **CACHE_HEADERS,
@@ -65,6 +68,7 @@ Page = Literal["home", "menu", "drinks"]
 class Site(BaseModel):
     id: str
     name: str
+    timezone: str
 
 
 class Section(BaseModel):
@@ -123,7 +127,9 @@ def valid_url(value: str) -> bool:
         return False
 
 
-def checked(key: str, data: dict[str, Value], *, all_fields: bool = False) -> dict[str, Value]:
+def checked(
+    key: str, data: dict[str, Value], *, all_fields: bool = False, site: str | None = None,
+) -> dict[str, Value]:
     if key in CATALOGS:
         allowed = {"categories", "photos"} if all_fields else {"categories"}
         if data.keys() != allowed:
@@ -134,21 +140,39 @@ def checked(key: str, data: dict[str, Value], *, all_fields: bool = False) -> di
                 photos = data["photos"]
                 if not isinstance(photos, list) or not all(isinstance(photo, str) for photo in photos):
                     raise ValueError("Invalid media references")
-                validate_catalog(categories, [photo for photo in photos if isinstance(photo, str)])
+                permitted = {photo for photo in photos if isinstance(photo, str)}
+                requested = {item["photo"] for group in categories for item in group["items"] if "photo" in item}
+                if site and requested - permitted:
+                    from app.cms_media import image_ids
+
+                    permitted.update(image_ids(site))
+                validate_catalog(categories, list(permitted))
         except ValueError as failure:
             raise error(422, "cms_catalog", "Проверьте категории, позиции, варианты и изображения.") from failure
         return data
+    if key in CONTENT_KEYS:
+        value = data.get("entries")
+        if data.keys() != {"entries"} or not isinstance(value, str):
+            raise error(422, "cms_fields", "Проверьте поля раздела.")
+        try:
+            parse_entries(key, value)
+        except ValueError as failure:
+            raise error(422, "cms_entries", "Проверьте записи раздела и период показа.") from failure
+        return {"entries": dumps(loads(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"))}
     limits = FIELDS[key]
     allowed = set(limits)
     if key == "contacts":
         allowed.add("hours")
     if key == "structure":
         allowed.update((*FLAGS, "order"))
-    if data.keys() - allowed or all_fields and data.keys() != allowed:
+    optional = {PHOTO_FIELDS[key]} if key in PHOTO_FIELDS else set()
+    if data.keys() - (allowed | optional) or all_fields and allowed - data.keys():
         raise error(422, "cms_fields", "Черновик содержит неизвестные или отсутствующие поля.")
     for field, value in data.items():
         valid = isinstance(value, str) and len(value) <= limits.get(field, 0)
-        if field in limits and isinstance(value, str):
+        if field in optional:
+            valid = isinstance(value, str) and bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", value))
+        elif field in limits and isinstance(value, str):
             valid = valid and not any(ord(c) < 32 and c not in "\r\n\t" for c in value)
             if value and field in {"vk", "mapUrl"}:
                 valid = valid and valid_url(value)
@@ -220,6 +244,9 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
               for field in limits}
         for key, limits in FIELDS.items()
     }
+    for key, field in PHOTO_FIELDS.items():
+        if isinstance(photo := snapshot.get(field), str):
+            values[key][field] = photo
     values["menu"]["menuTitle"] = values["menu"]["menuTitle"] or "Меню кухни"
     values["menu"]["menuNote"] = (
         values["menu"]["menuNote"] or "Выдержки из опубликованного меню. Цены требуют сверки."
@@ -232,6 +259,13 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
     values["structure"]["menu"] = modules.get("menu") is not False
     values["structure"]["drinks"] = modules.get("drinks") is not False
     values["structure"]["order"] = order + [key for key in ORDER if key not in order]
+    editorial = snapshot.get("contentDrafts")
+    editorial = editorial if isinstance(editorial, dict) else {}
+    news = snapshot.get("news")
+    news = news if isinstance(news, dict) else {}
+    for key in CONTENT_KEYS:
+        published = snapshot.get("gallery", []) if key == "gallery" else news.get(key, [])
+        values[key]["entries"] = dumps(editorial.get(key, published), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return values
 
 
@@ -276,7 +310,7 @@ def sites(request: Request, response: Response) -> list[Site]:
         admin(db, request)
         rows = db.scalars(select(VenueRecord).where(VenueRecord.id.in_(SITES))
                           .order_by(VenueRecord.id))
-        return [Site(id=row.id, name=row.name) for row in rows]
+        return [Site(id=row.id, name=row.name, timezone=row.timezone) for row in rows]
 
 
 @router.get("/sites/{site}/sections")
@@ -345,16 +379,35 @@ def save(site: str, key: str, patch: WriteSection, request: Request, response: R
         base = db.get(CmsSectionRevision, (site, key, patch.baseRevision))
         data = section_data(current)
         conflicts = [field for field, value in edits.items()
-                     if base is None or base.data[field] != data[field] and value != data[field]]
+                     if base is None or base.data.get(field) != data.get(field) and value != data.get(field)]
         if conflicts:
             raise error(409, "cms_conflict", "Раздел изменился после загрузки.",
                         current=view(db, current).model_dump(mode="json"), fields=conflicts)
-        merged = checked(key, data | edits, all_fields=True)
+        merged = checked(key, data | edits, all_fields=True, site=site)
         if key in CATALOGS and loses_items_with_category(
             categories_adapter.validate_python(data["categories"]),
             categories_adapter.validate_python(merged["categories"]),
         ):
             raise error(422, "cms_catalog", "Перед удалением категории переместите её позиции.")
+        if key in PHOTO_FIELDS and (field := PHOTO_FIELDS[key]) in edits:
+            from app.cms_media import image_ids
+
+            if edits[field] != data.get(field) and edits[field] not in image_ids(site):
+                raise error(422, "cms_photo", "Выберите фотографию этого заведения.")
+        if key in CONTENT_KEYS:
+            catalog = db.get(CmsSection, (site, "menuCatalog"))
+            photos = catalog.data.get("photos") if catalog else None
+            allowed = set(photos) if isinstance(photos, list) else set()
+            old_entries, new_entries = data["entries"], merged["entries"]
+            assert isinstance(old_entries, str) and isinstance(new_entries, str)
+            previous = {entry.photo for entry in parse_entries(key, old_entries)}
+            requested = {entry.photo for entry in parse_entries(key, new_entries) if entry.photo}
+            unknown = requested - allowed - previous
+            if unknown:
+                from app.cms_media import image_ids
+
+                if not unknown <= image_ids(site):
+                    raise error(422, "cms_photo", "Выберите фотографию этого заведения.")
         if merged != data:
             current.data = dict(merged)
             current.revision += 1
@@ -445,5 +498,11 @@ def preview_asset(site: str, preview_id: UUID, name: str, request: Request) -> R
         raise error(404, "cms_missing", "Файл не найден.")
     published = data.get("published")
     version = published.get("version") if isinstance(published, dict) else None
+    if ext == "webp" and re.fullmatch(r"[a-f0-9]{64}", name[:-5]):
+        if name[:-5] not in dumps(data):
+            raise error(404, "cms_missing", "Файл не найден.")
+        from app.cms_media import read_asset
+
+        return read_asset(site, name[:-5], "image", PREVIEW_HEADERS)
     asset = renderer(f"/internal/media/{SITES[site]}/{version}/{name}", max_bytes=16_000_000)
     return Response(asset, media_type=MEDIA[ext], headers=PREVIEW_HEADERS)

@@ -21,13 +21,16 @@ const descriptions = gallery.map((_, i) =>
   escape(v.captions[i] || "Фото " + (i + 1)),
 );
 const known = Object.keys(v.imageWidths);
-const img = (file, alt, thumb = false) =>
-  '<img src="/assets/' +
+const img = (file, alt, thumb = false) => {
+  const focus = v.imageFocus?.[file];
+  const style = focus ? ' style="object-position:' + Number(focus.x) + '% ' + Number(focus.y) + '%"' : "";
+  return '<img' + style + ' src="/assets/' +
   encodeURIComponent(file) +
   (thumb && known.includes(file) ? "-160" : "") +
   '.webp" alt="' +
   alt +
   '">';
+};
 const btn = (a, label, cls = "") =>
   `<button data-act="${a}" class="${cls}">${label}</button>`;
 document.addEventListener("click", (event) => {

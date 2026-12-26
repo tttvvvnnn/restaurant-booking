@@ -5,9 +5,12 @@ import type { BookingCall } from './bookingApi'
 import type { CmsPage, CmsSite, CmsValues } from './cmsApi'
 import { useCmsDraft } from './useCmsDraft'
 import { CmsPublication } from './CmsPublication'
+import { CmsContentEditor, type ContentSection } from './CmsContentEditor'
+import { CmsMediaLibrary } from './CmsMediaLibrary'
+import { CmsImagePicker } from './CmsImagePicker'
 import './cms.css'
 
-type Tab = 'pages' | 'sections' | 'contacts' | 'menus'
+type Tab = 'pages' | 'sections' | 'contacts' | 'menus' | ContentSection | 'media'
 type MenuPage = Exclude<CmsPage, 'home'>
 type PreviewWidth = 'desktop' | 'tablet' | 'mobile'
 type Value = CmsValues[string]
@@ -62,7 +65,8 @@ function Fields({ section, draft }: { section: string; draft: Draft }) {
   })}</div>
 }
 
-function Pages({ draft, page, selectPage, block, setBlock }: {
+function Pages({ draft, page, selectPage, block, setBlock, site, request }: {
+  site: string; request: BookingCall
   draft: Draft; page: CmsPage; selectPage: (page: CmsPage) => void
   block: keyof typeof textBlocks; setBlock: (block: keyof typeof textBlocks) => void
 }) {
@@ -84,6 +88,10 @@ function Pages({ draft, page, selectPage, block, setBlock }: {
           onChange={event => draft.setField('structure', page, event.target.checked)} /> Показывать страницу в навигации
       </label>}
       <Fields section={activeSection} draft={draft} />
+      {page === 'home' && <CmsImagePicker key={block} site={site} request={request} onSelect={ids => {
+        const field = { hero: 'hero', about: 'aboutPhoto', feature: 'featurePhoto' }[block]
+        draft.setField(block, field, ids[0])
+      }} />}
     </section>
   </div>
 }
@@ -143,7 +151,8 @@ const menuTitle = (draft: Draft, page: MenuPage) => {
   return typeof title === 'string' && title.trim() ? title : pages[page]
 }
 
-function Menus({ draft, page, select, onEditingChange }: {
+function Menus({ draft, page, select, onEditingChange, site, request }: {
+  site: string; request: BookingCall
   draft: Draft; page: MenuPage; select: (page: MenuPage) => void; onEditingChange: (editing: boolean) => void
 }) {
   const key = catalogKeys[page]
@@ -157,7 +166,7 @@ function Menus({ draft, page, select, onEditingChange }: {
       {(['menu', 'drinks'] as const).map(id => <button key={id} className="secondary"
         aria-pressed={page === id} onClick={() => select(id)}>{menuTitle(draft, id)}</button>)}
     </div>
-    <CmsMenuEditor key={key} value={categoriesFrom(catalog.categories)} photos={list(catalog.photos)}
+    <CmsMenuEditor key={key} media={{ site, request }} value={categoriesFrom(catalog.categories)} photos={list(catalog.photos)}
       disabled={draft.busy} onEditingChange={onEditingChange} onChange={value => draft.setField(key, 'categories', value as Value)} />
   </>
 }
@@ -261,7 +270,9 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
   const [block, setBlock] = useState<keyof typeof textBlocks>('hero')
   const [version, setVersion] = useState<string>()
   const [unpublished, setUnpublished] = useState<string[]>([])
+  const [publishedEntries, setPublishedEntries] = useState<Record<string, string[]>>({})
   const changedSection = tab === 'menus' ? catalogKeys[page === 'drinks' ? 'drinks' : 'menu']
+    : tab === 'promos' || tab === 'events' || tab === 'gallery' ? tab
     : tab === 'sections' ? 'structure' : tab === 'contacts' ? 'contacts' : page === 'home' ? block : page
   const revisionKey = Object.values(draft.drafts).map(({ base }) => base.key + ':' + base.revision).join(',')
   const last = Object.values(draft.drafts).map(({ base }) => base)
@@ -284,7 +295,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
         <button className="primary" disabled={locked || !draft.dirty && !draft.failure}
           onClick={() => void draft.flush()}>Сохранить сейчас</button>
         <CmsPublication request={request} site={site} active={changedSection} locked={locked} dirty={draft.dirty}
-          ready={draft.ready} revisionKey={revisionKey} flush={draft.flush} onChanged={setUnpublished} restore={draft.acceptRestore}
+          ready={draft.ready} revisionKey={revisionKey} flush={draft.flush} onChanged={setUnpublished} onPublishedEntries={setPublishedEntries} restore={draft.acceptRestore}
           preview={(value, historicalVersion) => { setVersion(historicalVersion); draft.showPreview(value) }} />
       </div>
     </div>
@@ -294,7 +305,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
     {!draft.ready && !draft.loadError && <p role="status">Загружаем контент…</p>}
     {draft.ready && <>
       <div className="cms-tabs" aria-label="Вкладки контента">
-        {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты']] as const).map(([key, name]) =>
+        {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты'], ['promos', 'Акции'], ['events', 'Мероприятия'], ['gallery', 'Галерея'], ['media', 'Медиатека']] as const).map(([key, name]) =>
           <button key={key} aria-pressed={tab === key} onClick={() => { selectTab(key); if (key === 'menus' && page === 'home') selectPage('menu') }}>{name}</button>)}
       </div>
       {unpublished.includes(changedSection) && <p className="cms-status">В этом разделе есть неопубликованные изменения</p>}
@@ -302,9 +313,9 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
       {draft.failure && <p className="cms-notice" role="alert">{draft.failure.message}</p>}
       {draft.previewError && <p className="cms-notice" role="alert">{draft.previewError}</p>}
       {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
-        : tab === 'pages' ? <Pages draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
-          : tab === 'menus' ? <Menus draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
-            : tab === 'sections' ? <Structure draft={draft} /> : <Contacts draft={draft} />}
+        : tab === 'pages' ? <Pages site={site.id} request={request} draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
+          : tab === 'menus' ? <Menus site={site.id} request={request} draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
+            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} site={site.id} request={request} zone={site.timezone} publishedIds={publishedEntries[tab]} />}
     </>}
   </div>
 }

@@ -1,3 +1,4 @@
+import { visibleNews } from "./news-schedule.mjs";
 import { displayCatalog } from "./draft-catalog.mjs";
 import { validateConfig } from "./environment.mjs";
 import { mediaResponse, published } from "./storage.mjs";
@@ -35,6 +36,10 @@ function toCatalog(categories) {
 export function projectVenue(snapshot) {
   return {
     ...snapshot,
+    news: {
+      promos: visibleNews(snapshot.news.promos),
+      events: visibleNews(snapshot.news.events),
+    },
     menu: toCatalog(snapshot.menu),
     drinks: toCatalog(snapshot.drinks),
     photos: snapshot.gallery.map(({ photo }) => photo),

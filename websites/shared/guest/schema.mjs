@@ -51,6 +51,10 @@ const news = identified(
     id: token,
     title: text.min(1),
     date: text,
+    conditions: text.optional(),
+    price: text.optional(),
+    startsAt: z.iso.datetime().optional(),
+    endsAt: z.iso.datetime().optional(),
     summary: text,
     detail: text,
     photo: photo.optional(),
@@ -77,10 +81,19 @@ export const snapshotSchema = z.object({
   feature: text,
   featurePhoto: photo.optional(),
   detail: text,
+  imageFocus: z.record(token, z.object({
+    x: z.number().int().min(0).max(100),
+    y: z.number().int().min(0).max(100),
+  })).optional(),
   imageWidths: z
     .record(token, z.number().int().min(961).max(16000))
     .default({}),
-  gallery: identified(z.object({ id: token, photo, alt: text })),
+  gallery: identified(z.object({ id: token, photo, alt: text, caption: text.optional() })),
+  contentDrafts: z.object({
+    gallery: z.array(z.record(z.string(), z.unknown())).optional(),
+    promos: z.array(z.record(z.string(), z.unknown())).optional(),
+    events: z.array(z.record(z.string(), z.unknown())).optional(),
+  }).optional(),
   menuTitle: text.optional(),
   menuNote: text.optional(),
   drinksNote: text.optional(),

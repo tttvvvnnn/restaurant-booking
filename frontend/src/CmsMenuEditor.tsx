@@ -1,3 +1,5 @@
+import { CmsImagePicker } from './CmsImagePicker'
+import type { BookingCall } from './bookingApi'
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, GripVertical, Plus, Search, X } from 'lucide-react'
 import { Button } from './components/ui/button'
@@ -150,7 +152,8 @@ function CategoryEditor({ entry, onApply, onClose, disabled }: {
 
 type VariantInput = MenuVariant & { price: string }
 
-function ItemEditor({ entry, categories, photos, onApply, onClose, disabled }: {
+function ItemEditor({ entry, categories, photos, onApply, onClose, disabled, media }: {
+  media?: { site: string; request: BookingCall }
   entry: ItemEdit; categories: MenuCategory[]; photos: string[]
   onApply: (categoryId: string, value: MenuItem) => void; onClose: () => void; disabled?: boolean
 }) {
@@ -197,6 +200,7 @@ function ItemEditor({ entry, categories, photos, onApply, onClose, disabled }: {
         <textarea maxLength={2000} value={item.composition}
           onChange={event => setItem({ ...item, composition: event.target.value })} />
       </label>
+      {media && <CmsImagePicker {...media} onSelect={ids => setItem(current => ({ ...current, photo: ids[0] }))} />}
       <label className="cms-field">Фотография
         <select value={item.photo ?? ''} onChange={event => {
           const { photo: previous, ...fields } = item
@@ -283,9 +287,10 @@ function QuickPrice({ item, onChange, onClose, disabled }: {
   </EditSheet>
 }
 
-export function CmsMenuEditor({ value, photos, onChange, disabled, onEditingChange }: {
+export function CmsMenuEditor({ value, photos, onChange, disabled, onEditingChange, media }: {
   value: MenuCategory[]; photos: string[]; onChange: (value: MenuCategory[]) => void; disabled?: boolean
   onEditingChange?: (editing: boolean) => void
+  media?: { site: string; request: BookingCall }
 }) {
   const [active, setActive] = useState('')
   const [search, setSearch] = useState('')
@@ -509,7 +514,7 @@ export function CmsMenuEditor({ value, photos, onChange, disabled, onEditingChan
         setActive(category.id)
         setEditingCategory(undefined)
       }} />}
-    {editingItem && <ItemEditor entry={editingItem} categories={value} photos={photos} disabled={disabled}
+    {editingItem && <ItemEditor media={media} entry={editingItem} categories={value} photos={photos} disabled={disabled}
       onClose={() => setEditingItem(undefined)} onApply={saveItem} />}
     {pricing && <QuickPrice item={pricing.item} disabled={disabled} onClose={() => setPricing(undefined)}
       onChange={variant => {

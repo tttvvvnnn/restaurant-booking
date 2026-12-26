@@ -23,6 +23,7 @@ from app.access import db_now
 from app.cms import (
     CATALOGS,
     FIELDS,
+    PHOTO_FIELDS,
     SITES,
     Preview,
     PreviewRequest,
@@ -39,6 +40,7 @@ from app.cms import (
     site_record,
     view,
 )
+from app.cms_content import parse_entries
 from app.cms_models import CmsPreview, CmsSection, CmsSectionRevision
 from app.cms_publication_models import CmsPublication, CmsPublicationAudit
 from app.db import engine
@@ -95,6 +97,7 @@ class History(BaseModel):
     changed: list[str]
     history: list[Entry]
     backups: list[Backup]
+    publishedEntries: dict[str, list[str]]
 
 
 class Rejected(Exception):
@@ -172,10 +175,17 @@ def prune_audit(db: Session, site: str, now: datetime) -> None:
 
 
 def changes_between(before: Values, after: Values, keys: list[str]) -> list[Change]:
-    return [
-        Change(section=key, before=before[key], after=after[key])
-        for key in keys if key in before and key in after and before[key] != after[key]
-    ]
+    changes = []
+    for key in keys:
+        if key not in before or key not in after:
+            continue
+        previous = before[key]
+        current = after[key]
+        if (field := PHOTO_FIELDS.get(key)) and field in previous and field not in current:
+            current = current | {field: previous[field]}
+        if previous != current:
+            changes.append(Change(section=key, before=previous, after=current))
+    return changes
 
 
 def current_baseline(db: Session, site: str, active: Journal, now: datetime) -> None:
@@ -290,7 +300,13 @@ def publications(site: str, request: Request, response: Response) -> History:
             CmsPublicationAudit.site_id == site, CmsPublicationAudit.action == "restored",
             CmsPublicationAudit.created_at >= now - timedelta(days=180),
         ).order_by(CmsPublicationAudit.created_at.desc()).limit(30))
+        published_entries = {}
+        for key in ("promos", "events"):
+            values = saved[key]["entries"]
+            assert isinstance(values, str)
+            published_entries[key] = [item.id for item in parse_entries(key, values)]
         return History(
+            publishedEntries=published_entries,
             domain=DOMAINS[site], version=version_of(active), changed=[c.section for c in changes_between(saved, drafts, sorted(KEYS))],
             history=[entry(row, version_of(active)) for row in history],
             backups=[Backup(id=f"draft-{row.id}", savedAt=row.created_at, savedBy=row.author)
@@ -428,7 +444,7 @@ def restore(
             if (backup is None or backup.site_id != site or backup.action != "restored"
                     or backup.created_at < now - timedelta(days=180)):
                 raise error(404, "cms_missing", "Копия черновика не найдена.")
-            target = backup.data
+            target = {row.key: backup.data.get(row.key, section_data(row)) for row in rows}
         else:
             historic = latest_snapshot(db, site, version)
             assert historic.snapshot is not None
@@ -444,7 +460,7 @@ def restore(
                 }).data
                 if data == previous[row.key]:
                     continue
-                row.data = dict(checked(row.key, data, all_fields=True))
+                row.data = dict(checked(row.key, data, all_fields=True, site=site))
                 row.revision += 1
                 row.updated_by = actor.telegram_id
                 row.updated_at = now

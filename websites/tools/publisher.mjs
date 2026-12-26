@@ -1,9 +1,10 @@
+import { deleteUpload, listMedia, mediaFile, updateMedia, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { projectPublication } from "../shared/guest/publication-projection.mjs";
-import { activatePublication, activePublication, PublicationRejected, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+import { activatePublication, activePublication, assertUploadUnpublished, prepareCandidateImages, PublicationRejected, verifyCandidateMedia } from "../shared/guest/storage.mjs";
 
 const root = resolve(process.env.CONTENT_DIR ?? "/content");
 const maxBody = 16 * 1024 * 1024;
@@ -35,6 +36,54 @@ async function parsedBody(request) {
 }
 
 const server = createServer(async (request, response) => {
+  const deletion = /^\/internal\/media\/(bar|italia)\/([a-f0-9]{64})$/.exec(request.url ?? "");
+  if (deletion && request.method === "PATCH") {
+    const [, site, id] = deletion;
+    try {
+      reply(response, 200, await updateMedia(join(root, site), id, await parsedBody(request)));
+    } catch (error) {
+      request.resume();
+      reply(response, error.code === "ENOENT" ? 404 : error.status ?? 422, { code: "media_edit_failed" });
+    }
+    return;
+  }
+  if (deletion && request.method === "DELETE") {
+    const [, site, id] = deletion;
+    try {
+      await deleteUpload(join(root, site), id, () => assertUploadUnpublished(root, site, id));
+      reply(response, 200, { id });
+    } catch (error) {
+      reply(response, error.status ?? 503, { code: "media_delete_failed", reference: error.reference });
+    }
+    return;
+  }
+  const asset = /^\/internal\/media\/(bar|italia)\/([a-f0-9]{64})\/(thumb|image|original)$/.exec(request.url ?? "");
+  if (asset && request.method === "GET") {
+    try {
+      const file = await mediaFile(join(root, asset[1]), asset[2], asset[3]);
+      response.writeHead(200, {
+        "Content-Type": file.type,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(file.bytes);
+    } catch {
+      reply(response, 404, { code: "missing_media" });
+    }
+    return;
+  }
+  const media = /^\/internal\/media\/(bar|italia)$/.exec(request.url ?? "");
+  if (media && ["GET", "POST"].includes(request.method)) {
+    const dir = join(root, media[1]);
+    try {
+      const result = request.method === "GET" ? await listMedia(dir) : await uploadMedia(request, dir);
+      reply(response, request.method === "GET" ? 200 : 201, result);
+    } catch (error) {
+      request.resume();
+      reply(response, error.status ?? 422, { code: "invalid_media" });
+    }
+    return;
+  }
   const match = /^\/internal\/publication\/(bar|italia)(?:\/(plan|activate))?$/.exec(request.url ?? "");
   if (request.method === "GET" && request.url === "/health/ready") {
     try {
@@ -63,7 +112,7 @@ const server = createServer(async (request, response) => {
     const [, site, operation] = match;
     if (operation === "plan") {
       try {
-        const candidate = projectPublication(payload.published, payload.draft);
+        const candidate = await prepareCandidateImages(root, site, projectPublication(payload.published, payload.draft));
         if (candidate.id !== site) throw Error("Site mismatch");
         await verifyCandidateMedia(root, site, candidate);
         reply(response, 200, candidate);
