@@ -27,10 +27,27 @@ function publishCatalog(snapshot, key, section) {
   snapshot.catalogDrafts = { ...snapshot.catalogDrafts, [key]: values };
 }
 
+export function applyEditorialContent(snapshot, draft) {
+  const keys = ["promos", "events", "gallery"].filter((key) => draft[key]);
+  if (!keys.length) return snapshot;
+  const contentDrafts = { ...snapshot.contentDrafts };
+  const news = { ...snapshot.news };
+  let gallery = snapshot.gallery;
+  for (const key of keys) {
+    const entries = JSON.parse(draft[key].entries);
+    contentDrafts[key] = entries;
+    const visible = entries.filter((entry) => entry.visible !== false && !entry.archived)
+      .map((entry) => Object.fromEntries(Object.entries(entry).filter(([, value]) => value != null)));
+    if (key === "gallery") gallery = visible;
+    else news[key] = visible;
+  }
+  return { ...snapshot, news, gallery, contentDrafts };
+}
+
 export function projectPublication(published, draft) {
   let snapshot = snapshotSchema.parse(published);
   if (!draft || Array.isArray(draft) || typeof draft !== "object") throw Error("Invalid sections");
-  const allowedSections = [...Object.keys(fields), "structure", "contacts", "menuCatalog", "drinksCatalog"];
+  const allowedSections = [...Object.keys(fields), "structure", "contacts", "menuCatalog", "drinksCatalog", "promos", "events", "gallery"];
   if (Object.keys(draft).some((key) => !allowedSections.includes(key))) throw Error("Unknown section");
   for (const [section, allowed] of Object.entries(fields))
     if (draft[section]) snapshot = copy(snapshot, draft[section], allowed);
@@ -45,5 +62,5 @@ export function projectPublication(published, draft) {
   }
   if (draft.menuCatalog) publishCatalog(snapshot, "menu", draft.menuCatalog);
   if (draft.drinksCatalog) publishCatalog(snapshot, "drinks", draft.drinksCatalog);
-  return snapshotSchema.parse(snapshot);
+  return snapshotSchema.parse(applyEditorialContent(snapshot, draft));
 }

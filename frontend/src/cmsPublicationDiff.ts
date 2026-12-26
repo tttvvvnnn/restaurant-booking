@@ -2,6 +2,7 @@ export const sectionNames: Record<string, string> = {
   hero: 'Первый экран', about: 'О заведении', feature: 'Особенности', structure: 'Структура',
   contacts: 'Контакты и часы работы', menu: 'Тексты страницы кухни', drinks: 'Тексты карты напитков',
   menuCatalog: 'Меню кухни', drinksCatalog: 'Карта напитков',
+  promos: 'Акции', events: 'Мероприятия', gallery: 'Галерея',
 }
 
 const fieldNames: Record<string, string> = {

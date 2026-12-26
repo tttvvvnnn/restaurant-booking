@@ -173,16 +173,18 @@ const { chooser } = Astro.props;
                       />
                     )}
                     <span>
-                      <small>Демо · {story.date}</small>
+                      <small>{story.date}</small>
                       <strong>{story.title} ↗</strong>
                       {story.summary}
                     </span>
                   </button>
                   <template id={k + i} data-title={story.title}>
-                    <small>Демо · {story.date}</small>
+                    <small>{story.date}</small>
                     <p>
                       {story.summary} {story.detail}
                     </p>
+                    {story.conditions && <p>{story.conditions}</p>}
+                    {story.price && <p>{story.price}</p>}
                     {story.photo && (
                       <img
                         loading="lazy"

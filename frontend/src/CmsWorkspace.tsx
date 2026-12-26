@@ -5,9 +5,10 @@ import type { BookingCall } from './bookingApi'
 import type { CmsPage, CmsSite, CmsValues } from './cmsApi'
 import { useCmsDraft } from './useCmsDraft'
 import { CmsPublication } from './CmsPublication'
+import { CmsContentEditor, type ContentSection } from './CmsContentEditor'
 import './cms.css'
 
-type Tab = 'pages' | 'sections' | 'contacts' | 'menus'
+type Tab = 'pages' | 'sections' | 'contacts' | 'menus' | ContentSection
 type MenuPage = Exclude<CmsPage, 'home'>
 type PreviewWidth = 'desktop' | 'tablet' | 'mobile'
 type Value = CmsValues[string]
@@ -262,6 +263,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
   const [version, setVersion] = useState<string>()
   const [unpublished, setUnpublished] = useState<string[]>([])
   const changedSection = tab === 'menus' ? catalogKeys[page === 'drinks' ? 'drinks' : 'menu']
+    : tab === 'promos' || tab === 'events' || tab === 'gallery' ? tab
     : tab === 'sections' ? 'structure' : tab === 'contacts' ? 'contacts' : page === 'home' ? block : page
   const revisionKey = Object.values(draft.drafts).map(({ base }) => base.key + ':' + base.revision).join(',')
   const last = Object.values(draft.drafts).map(({ base }) => base)
@@ -294,7 +296,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
     {!draft.ready && !draft.loadError && <p role="status">Загружаем контент…</p>}
     {draft.ready && <>
       <div className="cms-tabs" aria-label="Вкладки контента">
-        {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты']] as const).map(([key, name]) =>
+        {([['pages', 'Страницы'], ['menus', 'Меню'], ['sections', 'Разделы'], ['contacts', 'Контакты'], ['promos', 'Акции'], ['events', 'Мероприятия'], ['gallery', 'Галерея']] as const).map(([key, name]) =>
           <button key={key} aria-pressed={tab === key} onClick={() => { selectTab(key); if (key === 'menus' && page === 'home') selectPage('menu') }}>{name}</button>)}
       </div>
       {unpublished.includes(changedSection) && <p className="cms-status">В этом разделе есть неопубликованные изменения</p>}
@@ -304,7 +306,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
       {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
         : tab === 'pages' ? <Pages draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
           : tab === 'menus' ? <Menus draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
-            : tab === 'sections' ? <Structure draft={draft} /> : <Contacts draft={draft} />}
+            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : <CmsContentEditor key={tab} draft={draft} section={tab} />}
     </>}
   </div>
 }

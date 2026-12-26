@@ -1,0 +1,115 @@
+import { useState } from 'react'
+import type { useCmsDraft } from './useCmsDraft'
+
+export type ContentSection = 'promos' | 'events' | 'gallery'
+type Draft = ReturnType<typeof useCmsDraft>
+type Entry = {
+  id: string
+  title?: string
+  date?: string
+  summary?: string
+  detail?: string
+  conditions?: string
+  price?: string
+  photo?: string
+  alt?: string
+  caption?: string
+  visible?: boolean
+  archived?: boolean
+  startsAt?: string | null
+  endsAt?: string | null
+}
+
+const fields = [
+  ['title', 'Название', 160], ['date', 'Подпись даты', 400], ['summary', 'Краткое описание', 6000],
+  ['detail', 'Полное описание', 6000], ['conditions', 'Условия', 6000],
+] as const
+
+export function CmsContentEditor({ draft, section }: { draft: Draft; section: ContentSection }) {
+  const [query, setQuery] = useState('')
+  const [archive, setArchive] = useState(false)
+  const [dragged, setDragged] = useState<string>()
+  const gallery = section === 'gallery'
+  const value = draft.drafts[section]?.values.entries
+  if (typeof value !== 'string') return <p role="status">Раздел пока недоступен.</p>
+  const entries = JSON.parse(value) as Entry[]
+  const save = (next: Entry[]) => draft.setField(section, 'entries', JSON.stringify(next))
+  const edit = (id: string, patch: Partial<Entry>) =>
+    save(entries.map(entry => entry.id === id ? { ...entry, ...patch } : entry))
+  const move = (id: string, index: number) => {
+    const entry = entries.find(item => item.id === id)
+    if (!entry || index < 0 || index >= entries.length) return
+    const next = entries.filter(item => item.id !== id)
+    next.splice(index, 0, entry)
+    save(next)
+  }
+  const photos = draft.drafts.menuCatalog?.values.photos
+  const photoKeys = Array.isArray(photos) ? photos.filter((photo): photo is string => typeof photo === 'string') : []
+  const filtered = entries.filter(entry => Boolean(entry.archived) === archive &&
+    (entry.title ?? entry.caption ?? entry.alt ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+
+  return <section className="cms-panel">
+    <div className="cms-actions">
+      <label>Поиск <input value={query} onChange={event => setQuery(event.target.value)} /></label>
+      {!gallery && <button className="secondary" aria-pressed={archive} onClick={() => setArchive(!archive)}>Архив</button>}
+      {!archive && !gallery && <button className="primary" onClick={() => save([...entries, {
+        id: crypto.randomUUID(), title: section === 'promos' ? 'Новая акция' : 'Новое мероприятие',
+        date: '', summary: '', detail: '', visible: false,
+      }])}>{section === 'promos' ? 'Новая акция' : 'Новое мероприятие'}</button>}
+      {gallery && <label>Добавить фотографию <select value="" onChange={event => {
+        if (event.target.value) save([...entries, { id: crypto.randomUUID(), photo: event.target.value, alt: '' }])
+      }}><option value="">Выберите фотографию</option>{photoKeys.map(photo => <option key={photo}>{photo}</option>)}</select></label>}
+    </div>
+    {filtered.map(entry => {
+      const index = entries.indexOf(entry)
+      return <details className="cms-panel" key={entry.id} onDragOver={event => {
+        if (gallery && dragged) event.preventDefault()
+      }} onDrop={event => {
+        event.preventDefault()
+        if (dragged) move(dragged, index)
+        setDragged(undefined)
+      }}>
+        <summary draggable={gallery} onDragStart={event => {
+          if (!gallery) return
+          event.dataTransfer.setData('text/plain', entry.id)
+          setDragged(entry.id)
+        }} onDragEnd={() => setDragged(undefined)}>
+          {entry.title || entry.caption || entry.alt || entry.photo}
+        </summary>
+        <div className="cms-actions">
+          <button className="secondary" disabled={index === 0} onClick={() => move(entry.id, index - 1)}>↑ Вверх</button>
+          <button className="secondary" disabled={index === entries.length - 1} onClick={() => move(entry.id, index + 1)}>↓ Вниз</button>
+          <label><input type="checkbox" checked={entry.visible !== false}
+            onChange={event => edit(entry.id, { visible: event.target.checked })} /> Показывать</label>
+        </div>
+        {gallery ? <>
+          <label>Подпись <input value={entry.caption ?? ''} maxLength={400} onChange={event => edit(entry.id, { caption: event.target.value })} /></label>
+          <label>Alt-текст <input value={entry.alt ?? ''} maxLength={400} onChange={event => edit(entry.id, { alt: event.target.value })} /></label>
+        </> : <>
+          {fields.map(([key, label, limit]) => <label key={key}>{label}
+            <input maxLength={limit} value={entry[key] ?? ''} onChange={event => edit(entry.id, { [key]: event.target.value })} />
+          </label>)}
+          <label>Фотография <select value={entry.photo ?? ''} onChange={event => edit(entry.id, { photo: event.target.value || undefined })}>
+            <option value="">Без фотографии</option>
+            {[...new Set([...photoKeys, ...(entry.photo ? [entry.photo] : [])])].map(photo => <option key={photo}>{photo}</option>)}
+          </select></label>
+          {section === 'events' && <label>Стоимость <input value={entry.price ?? ''} maxLength={400}
+            onChange={event => edit(entry.id, { price: event.target.value })} /></label>}
+          {(['startsAt', 'endsAt'] as const).map(key => <label key={key}>{key === 'startsAt' ? 'Начало (UTC)' : 'Окончание (UTC)'}
+            <input type="datetime-local" value={entry[key]?.slice(0, 16) ?? ''} onChange={event => {
+              const time = event.target.value
+              edit(entry.id, { [key]: time ? new Date(time + 'Z').toISOString() : null })
+            }} />
+          </label>)}
+          <button className="secondary" onClick={() => save([...entries, { ...entry, id: crypto.randomUUID(), visible: false }])}>Дублировать</button>
+          <button className="secondary" onClick={() => edit(entry.id, { archived: !archive })}>{archive ? 'Вернуть из архива' : 'Архивировать'}</button>
+        </>}
+        <button className="secondary" onClick={() => {
+          if (window.confirm(gallery ? 'Убрать фотографию из галереи?' : 'Удалить запись?')) {
+            save(entries.filter(item => item.id !== entry.id))
+          }
+        }}>{gallery ? 'Убрать из галереи' : 'Удалить'}</button>
+      </details>
+    })}
+  </section>
+}

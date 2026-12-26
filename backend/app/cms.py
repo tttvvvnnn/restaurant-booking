@@ -24,6 +24,7 @@ from app.cms_catalog import (
     loses_items_with_category,
     validate_catalog,
 )
+from app.cms_content import CONTENT_KEYS, parse_entries
 from app.cms_models import CmsPreview, CmsSave, CmsSection, CmsSectionRevision
 from app.db import Staff, engine
 from app.desktop_config import digest
@@ -40,6 +41,7 @@ FIELDS = {
     "drinks": {"card": 160, "drinksNote": 1000},
     "contacts": {"address": 400, "phone": 50, "email": 254, "vk": 2048, "mapUrl": 2048},
     "structure": {},
+    **{key: {} for key in CONTENT_KEYS},
 }
 CACHE_HEADERS = {"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"}
 PREVIEW_HEADERS = {
@@ -138,6 +140,15 @@ def checked(key: str, data: dict[str, Value], *, all_fields: bool = False) -> di
         except ValueError as failure:
             raise error(422, "cms_catalog", "Проверьте категории, позиции, варианты и изображения.") from failure
         return data
+    if key in CONTENT_KEYS:
+        value = data.get("entries")
+        if data.keys() != {"entries"} or not isinstance(value, str):
+            raise error(422, "cms_fields", "Проверьте поля раздела.")
+        try:
+            parse_entries(key, value)
+        except ValueError as failure:
+            raise error(422, "cms_entries", "Проверьте записи раздела и период показа.") from failure
+        return data
     limits = FIELDS[key]
     allowed = set(limits)
     if key == "contacts":
@@ -232,6 +243,11 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
     values["structure"]["menu"] = modules.get("menu") is not False
     values["structure"]["drinks"] = modules.get("drinks") is not False
     values["structure"]["order"] = order + [key for key in ORDER if key not in order]
+    editorial = snapshot.get("contentDrafts") or {}
+    news = snapshot.get("news") or {}
+    for key in CONTENT_KEYS:
+        published = snapshot.get("gallery", []) if key == "gallery" else news.get(key, [])
+        values[key]["entries"] = dumps(editorial.get(key, published), ensure_ascii=False, separators=(",", ":"))
     return values
 
 
@@ -355,6 +371,13 @@ def save(site: str, key: str, patch: WriteSection, request: Request, response: R
             categories_adapter.validate_python(merged["categories"]),
         ):
             raise error(422, "cms_catalog", "Перед удалением категории переместите её позиции.")
+        if key in CONTENT_KEYS:
+            catalog = db.get(CmsSection, (site, "menuCatalog"))
+            allowed = set(catalog.data.get("photos", [])) if catalog else set()
+            previous = {entry.photo for entry in parse_entries(key, data["entries"])}
+            if any(entry.photo and entry.photo not in allowed | previous
+                   for entry in parse_entries(key, merged["entries"])):
+                raise error(422, "cms_photo", "Выберите фотографию этого заведения.")
         if merged != data:
             current.data = dict(merged)
             current.revision += 1
