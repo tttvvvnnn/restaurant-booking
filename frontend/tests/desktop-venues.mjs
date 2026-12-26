@@ -49,6 +49,11 @@ try {
       venueRequests++
       return route.fulfill({ json: { role, venues } })
     }
+    if (pathname === '/api/v1/desktop/notifications') return route.fulfill({ json: { unread: 0, entries: [] } })
+    if (pathname === '/api/v1/desktop/overview') return route.fulfill({ json: {
+      date, metrics: { planned: 1, guests: 4, cancelled: 0, arrived: 0, no_show: 0 },
+      previous: 0, pending: 0, new: 0, overdue: [], hours: [], schedule: null, closures: [],
+    } })
     if (pathname === '/api/v1/staff') return route.fulfill({ json: [] })
     const [, venue, endpoint] = pathname.match(/^\/api\/v1\/venues\/([^/]+)\/(.+)$/) ?? []
     const populated = venue === 'one'
