@@ -1,3 +1,4 @@
+import { listMedia, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { createServer } from "node:http";
@@ -35,6 +36,18 @@ async function parsedBody(request) {
 }
 
 const server = createServer(async (request, response) => {
+  const media = /^\/internal\/media\/(bar|italia)$/.exec(request.url ?? "");
+  if (media && ["GET", "POST"].includes(request.method)) {
+    const dir = join(root, media[1]);
+    try {
+      const result = request.method === "GET" ? await listMedia(dir) : await uploadMedia(request, dir);
+      reply(response, request.method === "GET" ? 200 : 201, result);
+    } catch (error) {
+      request.resume();
+      reply(response, error.status ?? 422, { code: "invalid_media" });
+    }
+    return;
+  }
   const match = /^\/internal\/publication\/(bar|italia)(?:\/(plan|activate))?$/.exec(request.url ?? "");
   if (request.method === "GET" && request.url === "/health/ready") {
     try {

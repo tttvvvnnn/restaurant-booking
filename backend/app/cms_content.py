@@ -1,7 +1,7 @@
 """Editorial data for the existing news and gallery sections."""
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
@@ -45,10 +45,10 @@ class NewsItem(ContentItem):
         return value
 
     @model_validator(mode="after")
-    def validate_period(self):
-        if self.startsAt and self.endsAt:
-            if datetime.fromisoformat(self.startsAt) >= datetime.fromisoformat(self.endsAt):
-                raise ValueError("End must follow start")
+    def validate_period(self) -> Self:
+        if (self.startsAt and self.endsAt
+                and datetime.fromisoformat(self.startsAt) >= datetime.fromisoformat(self.endsAt)):
+            raise ValueError("End must follow start")
         return self
 
 
@@ -61,7 +61,7 @@ adapters = {
 }
 
 
-def parse_entries(key: Literal["promos", "events", "gallery"] | str, value: str):
+def parse_entries(key: str, value: str) -> list[NewsItem] | list[GalleryItem]:
     if len(value.encode("utf-8")) > 500_000:
         raise ValueError("Section exceeds the editorial size limit")
     entries = adapters[key].validate_json(value)

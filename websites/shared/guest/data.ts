@@ -43,6 +43,8 @@ export type Venue = {
       title: string;
       date: string;
       summary: string;
+      conditions?: string;
+      price?: string;
       detail: string;
       photo?: string;
     }[]

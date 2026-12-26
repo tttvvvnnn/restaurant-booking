@@ -374,9 +374,11 @@ def save(site: str, key: str, patch: WriteSection, request: Request, response: R
         if key in CONTENT_KEYS:
             catalog = db.get(CmsSection, (site, "menuCatalog"))
             allowed = set(catalog.data.get("photos", [])) if catalog else set()
-            previous = {entry.photo for entry in parse_entries(key, data["entries"])}
+            old_entries, new_entries = data["entries"], merged["entries"]
+            assert isinstance(old_entries, str) and isinstance(new_entries, str)
+            previous = {entry.photo for entry in parse_entries(key, old_entries)}
             if any(entry.photo and entry.photo not in allowed | previous
-                   for entry in parse_entries(key, merged["entries"])):
+                   for entry in parse_entries(key, new_entries)):
                 raise error(422, "cms_photo", "Выберите фотографию этого заведения.")
         if merged != data:
             current.data = dict(merged)
