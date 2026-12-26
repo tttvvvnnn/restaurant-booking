@@ -2,7 +2,7 @@
 FROM node:24.18.0-bookworm-slim AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit
+RUN --mount=type=cache,id=booking-staging-npm,target=/root/.npm npm ci --omit=dev --no-audit
 COPY tools/content.mjs tools/staging-seed.mjs ./tools/
 COPY shared/guest/storage.mjs shared/guest/media-store.mjs shared/guest/schema.mjs shared/guest/draft-catalog.mjs shared/guest/publication-lock.mjs shared/guest/labels.json ./shared/guest/
 COPY seed /seed-source

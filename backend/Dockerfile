@@ -3,7 +3,7 @@ FROM python:3.12-slim
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev && useradd --system --uid 10001 booking
+RUN --mount=type=cache,id=booking-api-uv,target=/root/.cache/uv UV_LINK_MODE=copy uv sync --locked --no-dev && useradd --system --uid 10001 booking
 COPY app app
 COPY alembic.ini .
 COPY migrations migrations
