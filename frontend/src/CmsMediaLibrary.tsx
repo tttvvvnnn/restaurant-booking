@@ -72,7 +72,11 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
       {files.filter(file => (!kind || file.kind === kind) &&
         file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(file =>
         <article className="cms-panel" key={file.id}>
+          {file.kind === 'image' && <img loading="lazy" alt="" width={160}
+            src={'/api/v1' + path + '/' + file.id + '/thumb'} />}
           <strong>{file.name}</strong>
+          <a href={'/api/v1' + path + '/' + file.id + '/original'}
+            target="_blank" rel="noreferrer">Оригинал</a>
           <p>{Math.ceil(file.bytes / 1024)} КБ {file.width && file.height ? ' · ' + file.width + ' × ' + file.height : ''}</p>
           <button className="secondary" onClick={() => void navigator.clipboard.writeText(file.id)}>Копировать ID</button>
         </article>)}

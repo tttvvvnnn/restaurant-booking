@@ -65,3 +65,16 @@ export async function listMedia(dir) {
   }
   return entries;
 }
+
+export async function mediaFile(dir, id, variant) {
+  if (!idPattern.test(id)) throw Error("Invalid media ID");
+  const folder = join(dir, "cms-media", id);
+  const entry = JSON.parse(await readFile(join(folder, "metadata.json"), "utf8"));
+  if (entry.id !== id) throw Error("Invalid media metadata");
+  if (variant === "original") {
+    return { bytes: await readFile(join(folder, "original")), type: "application/octet-stream" };
+  }
+  if (entry.kind !== "image") throw Error("Image required");
+  const width = variant === "thumb" ? entry.widths[0] : entry.widths.at(-1);
+  return { bytes: await readFile(join(folder, width + ".webp")), type: "image/webp" };
+}

@@ -3,10 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Readable } from "node:stream";
+import sharp from "sharp";
+import { uploadMedia } from "../shared/guest/media-library.mjs";
 
 import { displayCatalog } from "../shared/guest/draft-catalog.mjs";
 import { projectPublication } from "../shared/guest/publication-projection.mjs";
-import { activatePublication, activePublication, published, seed, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+import { activatePublication, activePublication, mediaResponse, published, seed, verifyCandidateMedia } from "../shared/guest/storage.mjs";
 
 const size = (id, amountMinor, size, available = true) => ({ id, amountMinor, size, unit: "г", available });
 const draftItem = (overrides = {}) => ({
@@ -70,6 +73,35 @@ test("conditional activation verifies immutable assets and can reconcile a dead 
     await assert.rejects(activatePublication(root, "bar", base.version, conflicting), /base is stale/);
     await assert.rejects(activatePublication(root, "bar", candidate.version, { ...conflicting, hero: "unknown" }), /Unknown publication resource/);
     assert.deepEqual(await published(root, "bar"), candidate);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("uploaded photos become public only when their selected section is activated", {
+  skip: process.platform === "win32" && "Durable directory fsync requires Linux",
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), "cms-media-publication-"));
+  try {
+    await seed(root, "bar", new URL("../seed/", import.meta.url).pathname);
+    await seed(root, "italia", new URL("../seed/", import.meta.url).pathname);
+    const photo = await sharp({
+      create: { width: 320, height: 200, channels: 3, background: "green" },
+    }).png().toBuffer();
+    const request = Object.assign(Readable.from([photo]), { headers: { "x-file-name": "gallery.png" } });
+    const asset = await uploadMedia(request, join(root, "bar"));
+    const name = asset.id + ".webp";
+    const original = await activePublication(root, "bar");
+    const gallery = { entries: JSON.stringify([{ id: "gallery-photo", photo: asset.id, alt: "Gallery" }]) };
+    const next = { ...projectPublication(original, { gallery }), version: "v2" };
+    await verifyCandidateMedia(root, "bar", next);
+    const foreign = { ...next, id: "italia" };
+    await assert.rejects(verifyCandidateMedia(root, "italia", foreign));
+    assert.equal((await mediaResponse(root, "bar", name)).status, 404);
+    await activatePublication(root, "bar", original.version, next);
+    assert.deepEqual((await published(root, "bar")).gallery, next.gallery);
+    assert.equal((await mediaResponse(root, "bar", name)).status, 200);
+    assert.equal((await mediaResponse(root, "italia", name)).status, 404);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

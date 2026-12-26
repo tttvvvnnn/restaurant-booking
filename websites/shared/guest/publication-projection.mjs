@@ -2,9 +2,9 @@ import { snapshotSchema } from "./schema.mjs";
 import { catalog, displayCatalog } from "./draft-catalog.mjs";
 
 const fields = {
-  hero: ["name", "kind", "intro", "heroAlt"],
-  about: ["story", "text", "aboutAlt"],
-  feature: ["feature", "detail"],
+  hero: ["name", "kind", "intro", "heroAlt", "hero"],
+  about: ["story", "text", "aboutAlt", "aboutPhoto"],
+  feature: ["feature", "detail", "featurePhoto"],
   menu: ["menuTitle", "menuNote"],
   drinks: ["card", "drinksNote"],
 };

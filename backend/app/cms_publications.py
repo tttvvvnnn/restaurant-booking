@@ -23,6 +23,7 @@ from app.access import db_now
 from app.cms import (
     CATALOGS,
     FIELDS,
+    PHOTO_FIELDS,
     SITES,
     Preview,
     PreviewRequest,
@@ -172,10 +173,17 @@ def prune_audit(db: Session, site: str, now: datetime) -> None:
 
 
 def changes_between(before: Values, after: Values, keys: list[str]) -> list[Change]:
-    return [
-        Change(section=key, before=before[key], after=after[key])
-        for key in keys if key in before and key in after and before[key] != after[key]
-    ]
+    changes = []
+    for key in keys:
+        if key not in before or key not in after:
+            continue
+        previous = before[key]
+        current = after[key]
+        if (field := PHOTO_FIELDS.get(key)) and field in previous and field not in current:
+            current = current | {field: previous[field]}
+        if previous != current:
+            changes.append(Change(section=key, before=previous, after=current))
+    return changes
 
 
 def current_baseline(db: Session, site: str, active: Journal, now: datetime) -> None:
@@ -444,7 +452,7 @@ def restore(
                 }).data
                 if data == previous[row.key]:
                     continue
-                row.data = dict(checked(row.key, data, all_fields=True))
+                row.data = dict(checked(row.key, data, all_fields=True, site=site))
                 row.revision += 1
                 row.updated_by = actor.telegram_id
                 row.updated_at = now

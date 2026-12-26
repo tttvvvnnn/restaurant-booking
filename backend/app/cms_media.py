@@ -1,10 +1,11 @@
 """Authenticated relay to the publisher's private media library."""
 
 from collections.abc import AsyncIterator
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx2
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Path, Request, Response
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -69,4 +70,64 @@ async def media(site: str, request: Request, response: Response) -> Response:
                 return Response(bytes(result), status_code=upstream.status_code,
                                 media_type="application/json", headers=dict(response.headers))
     except (ValueError, httpx2.HTTPError) as failure:
+        raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.") from failure
+
+
+@router.get("/sites/{site}/media/{asset_id}/{variant}", response_class=Response)
+def asset(
+    site: str, asset_id: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
+    variant: Literal["thumb", "image", "original"], request: Request,
+) -> Response:
+    authorize(site, request)
+    return read_asset(site, asset_id, variant)
+
+
+def read_asset(
+    site: str, asset_id: str, variant: str, extra_headers: dict[str, str] | None = None,
+) -> Response:
+    base = publisher_url()
+    if not base:
+        raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.")
+    try:
+        with httpx2.stream(
+            "GET", f"{base}/internal/media/{SITES[site]}/{asset_id}/{variant}",
+            timeout=30, follow_redirects=False, trust_env=False,
+        ) as upstream:
+            if upstream.status_code == 404:
+                raise error(404, "cms_missing", "Файл не найден.")
+            upstream.raise_for_status()
+            result = bytearray()
+            for chunk in upstream.iter_bytes():
+                if len(result) + len(chunk) > MAX_FILE:
+                    raise ValueError("Media response exceeds limit")
+                result.extend(chunk)
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                   **(extra_headers or {})}
+        if variant == "original":
+            headers["Content-Disposition"] = f'attachment; filename="{asset_id}"'
+        return Response(bytes(result), headers=headers,
+                        media_type="application/octet-stream" if variant == "original" else "image/webp")
+    except (ValueError, httpx2.HTTPError) as failure:
+        raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.") from failure
+
+
+def image_ids(site: str) -> set[str]:
+    base = publisher_url()
+    if not base:
+        return set()
+    try:
+        with httpx2.stream(
+            "GET", f"{base}/internal/media/{SITES[site]}",
+            timeout=10, follow_redirects=False, trust_env=False,
+        ) as upstream:
+            upstream.raise_for_status()
+            result = bytearray()
+            for chunk in upstream.iter_bytes():
+                if len(result) + len(chunk) > MAX_REPLY:
+                    raise ValueError("Media response exceeds limit")
+                result.extend(chunk)
+        from json import loads
+
+        return {entry["id"] for entry in loads(result) if entry["kind"] == "image"}
+    except (ValueError, KeyError, TypeError, httpx2.HTTPError) as failure:
         raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.") from failure

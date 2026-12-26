@@ -7,6 +7,7 @@ import { useCmsDraft } from './useCmsDraft'
 import { CmsPublication } from './CmsPublication'
 import { CmsContentEditor, type ContentSection } from './CmsContentEditor'
 import { CmsMediaLibrary } from './CmsMediaLibrary'
+import { CmsImagePicker } from './CmsImagePicker'
 import './cms.css'
 
 type Tab = 'pages' | 'sections' | 'contacts' | 'menus' | ContentSection | 'media'
@@ -64,7 +65,8 @@ function Fields({ section, draft }: { section: string; draft: Draft }) {
   })}</div>
 }
 
-function Pages({ draft, page, selectPage, block, setBlock }: {
+function Pages({ draft, page, selectPage, block, setBlock, site, request }: {
+  site: string; request: BookingCall
   draft: Draft; page: CmsPage; selectPage: (page: CmsPage) => void
   block: keyof typeof textBlocks; setBlock: (block: keyof typeof textBlocks) => void
 }) {
@@ -86,6 +88,10 @@ function Pages({ draft, page, selectPage, block, setBlock }: {
           onChange={event => draft.setField('structure', page, event.target.checked)} /> Показывать страницу в навигации
       </label>}
       <Fields section={activeSection} draft={draft} />
+      {page === 'home' && <CmsImagePicker key={block} site={site} request={request} onSelect={ids => {
+        const field = { hero: 'hero', about: 'aboutPhoto', feature: 'featurePhoto' }[block]
+        draft.setField(block, field, ids[0])
+      }} />}
     </section>
   </div>
 }
@@ -145,7 +151,8 @@ const menuTitle = (draft: Draft, page: MenuPage) => {
   return typeof title === 'string' && title.trim() ? title : pages[page]
 }
 
-function Menus({ draft, page, select, onEditingChange }: {
+function Menus({ draft, page, select, onEditingChange, site, request }: {
+  site: string; request: BookingCall
   draft: Draft; page: MenuPage; select: (page: MenuPage) => void; onEditingChange: (editing: boolean) => void
 }) {
   const key = catalogKeys[page]
@@ -159,7 +166,7 @@ function Menus({ draft, page, select, onEditingChange }: {
       {(['menu', 'drinks'] as const).map(id => <button key={id} className="secondary"
         aria-pressed={page === id} onClick={() => select(id)}>{menuTitle(draft, id)}</button>)}
     </div>
-    <CmsMenuEditor key={key} value={categoriesFrom(catalog.categories)} photos={list(catalog.photos)}
+    <CmsMenuEditor key={key} media={{ site, request }} value={categoriesFrom(catalog.categories)} photos={list(catalog.photos)}
       disabled={draft.busy} onEditingChange={onEditingChange} onChange={value => draft.setField(key, 'categories', value as Value)} />
   </>
 }
@@ -305,9 +312,9 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
       {draft.failure && <p className="cms-notice" role="alert">{draft.failure.message}</p>}
       {draft.previewError && <p className="cms-notice" role="alert">{draft.previewError}</p>}
       {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
-        : tab === 'pages' ? <Pages draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
-          : tab === 'menus' ? <Menus draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
-            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} />}
+        : tab === 'pages' ? <Pages site={site.id} request={request} draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
+          : tab === 'menus' ? <Menus site={site.id} request={request} draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
+            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} site={site.id} request={request} />}
     </>}
   </div>
 }

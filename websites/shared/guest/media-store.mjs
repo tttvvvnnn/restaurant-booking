@@ -51,7 +51,7 @@ async function validateFormat(bytes, name) {
   }
 }
 
-async function install(dir, hash, bytes) {
+export async function install(dir, hash, bytes) {
   const target = join(dir, "objects", hash);
   const temp = join(dir, "objects", "." + randomUUID());
   try {

@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { CmsImagePicker } from './CmsImagePicker'
+import type { BookingCall } from './bookingApi'
 import type { useCmsDraft } from './useCmsDraft'
 
 export type ContentSection = 'promos' | 'events' | 'gallery'
@@ -25,7 +27,7 @@ const fields = [
   ['detail', 'Полное описание', 6000], ['conditions', 'Условия', 6000],
 ] as const
 
-export function CmsContentEditor({ draft, section }: { draft: Draft; section: ContentSection }) {
+export function CmsContentEditor({ draft, section, site, request }: { draft: Draft; section: ContentSection; site: string; request: BookingCall }) {
   const [query, setQuery] = useState('')
   const [archive, setArchive] = useState(false)
   const [dragged, setDragged] = useState<string>()
@@ -56,6 +58,9 @@ export function CmsContentEditor({ draft, section }: { draft: Draft; section: Co
         id: crypto.randomUUID(), title: section === 'promos' ? 'Новая акция' : 'Новое мероприятие',
         date: '', summary: '', detail: '', visible: false,
       }])}>{section === 'promos' ? 'Новая акция' : 'Новое мероприятие'}</button>}
+      {gallery && <CmsImagePicker site={site} request={request} multiple onSelect={ids => save([
+        ...entries, ...ids.map(photo => ({ id: crypto.randomUUID(), photo, alt: "" })),
+      ])} />}
       {gallery && <label>Добавить фотографию <select value="" onChange={event => {
         if (event.target.value) save([...entries, { id: crypto.randomUUID(), photo: event.target.value, alt: '' }])
       }}><option value="">Выберите фотографию</option>{photoKeys.map(photo => <option key={photo}>{photo}</option>)}</select></label>}
@@ -93,6 +98,7 @@ export function CmsContentEditor({ draft, section }: { draft: Draft; section: Co
             <option value="">Без фотографии</option>
             {[...new Set([...photoKeys, ...(entry.photo ? [entry.photo] : [])])].map(photo => <option key={photo}>{photo}</option>)}
           </select></label>
+          <CmsImagePicker site={site} request={request} onSelect={ids => edit(entry.id, { photo: ids[0] })} />
           {section === 'events' && <label>Стоимость <input value={entry.price ?? ''} maxLength={400}
             onChange={event => edit(entry.id, { price: event.target.value })} /></label>}
           {(['startsAt', 'endsAt'] as const).map(key => <label key={key}>{key === 'startsAt' ? 'Начало (UTC)' : 'Окончание (UTC)'}

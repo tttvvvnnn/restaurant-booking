@@ -1,4 +1,4 @@
-import { listMedia, uploadMedia } from "../shared/guest/media-library.mjs";
+import { listMedia, mediaFile, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { createServer } from "node:http";
@@ -36,6 +36,21 @@ async function parsedBody(request) {
 }
 
 const server = createServer(async (request, response) => {
+  const asset = /^\/internal\/media\/(bar|italia)\/([a-f0-9]{64})\/(thumb|image|original)$/.exec(request.url ?? "");
+  if (asset && request.method === "GET") {
+    try {
+      const file = await mediaFile(join(root, asset[1]), asset[2], asset[3]);
+      response.writeHead(200, {
+        "Content-Type": file.type,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(file.bytes);
+    } catch {
+      reply(response, 404, { code: "missing_media" });
+    }
+    return;
+  }
   const media = /^\/internal\/media\/(bar|italia)$/.exec(request.url ?? "");
   if (media && ["GET", "POST"].includes(request.method)) {
     const dir = join(root, media[1]);

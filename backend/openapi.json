@@ -2461,6 +2461,65 @@
         ]
       }
     },
+    "/api/v1/cms/sites/{site}/media/{asset_id}/{variant}": {
+      "get": {
+        "operationId": "asset_api_v1_cms_sites__site__media__asset_id___variant__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "enum": [
+                "thumb",
+                "image",
+                "original"
+              ],
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Asset",
+        "tags": [
+          "CMS"
+        ]
+      }
+    },
     "/api/v1/cms/sites/{site}/previews": {
       "post": {
         "operationId": "create_preview_api_v1_cms_sites__site__previews_post",
