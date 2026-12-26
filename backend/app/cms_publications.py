@@ -428,7 +428,7 @@ def restore(
             if (backup is None or backup.site_id != site or backup.action != "restored"
                     or backup.created_at < now - timedelta(days=180)):
                 raise error(404, "cms_missing", "Копия черновика не найдена.")
-            target = backup.data
+            target = {row.key: backup.data.get(row.key, section_data(row)) for row in rows}
         else:
             historic = latest_snapshot(db, site, version)
             assert historic.snapshot is not None

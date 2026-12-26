@@ -148,7 +148,7 @@ def checked(key: str, data: dict[str, Value], *, all_fields: bool = False) -> di
             parse_entries(key, value)
         except ValueError as failure:
             raise error(422, "cms_entries", "Проверьте записи раздела и период показа.") from failure
-        return data
+        return {"entries": dumps(loads(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"))}
     limits = FIELDS[key]
     allowed = set(limits)
     if key == "contacts":
@@ -249,7 +249,7 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
     news = news if isinstance(news, dict) else {}
     for key in CONTENT_KEYS:
         published = snapshot.get("gallery", []) if key == "gallery" else news.get(key, [])
-        values[key]["entries"] = dumps(editorial.get(key, published), ensure_ascii=False, separators=(",", ":"))
+        values[key]["entries"] = dumps(editorial.get(key, published), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return values
 
 
