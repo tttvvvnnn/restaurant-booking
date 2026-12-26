@@ -80,7 +80,7 @@ def extract(path, destination, checksum):
 
 def verify(job, path, checksum, destination=None):
     match = NAME.fullmatch(path.name)
-    if not match or match[1] != job.env or match[2] != checksum(path):
+    if not match or match[1] != job.env or match[3] != checksum(path):
         raise ValueError("CMS archive identity or checksum mismatch")
     job.space(path.stat().st_size * 3)
     with tempfile.TemporaryDirectory(dir=job.directory) as tmp:

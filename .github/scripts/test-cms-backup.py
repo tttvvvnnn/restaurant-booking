@@ -37,6 +37,13 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(cms_backup.extract(archive, destination, checksum), "revision")
             self.assertEqual(cms_backup.tree(content), cms_backup.tree(destination / "content"))
             self.assertEqual(checksum(destination / "database.dump"), checksum(dump))
+            expected_hash = checksum(archive)
+            verified = archive.rename(root / f"staging-cms-daily-20261226T120000000000Z-{expected_hash}.tar")
+            restored = []
+            job = SimpleNamespace(env="staging", directory=root, space=lambda size: None,
+                                  restore=lambda path, legacy_revision: restored.append((checksum(path), legacy_revision)))
+            cms_backup.verify(job, verified, checksum)
+            self.assertEqual(restored, [(checksum(dump), "revision")])
             (content / "chooser/published.json").write_text("different bytes")
             corrupt = root / "corrupt.tar"
             cms_backup.pack(corrupt, dump, content, checksums, "revision", cms_backup.tree(content))
