@@ -4,7 +4,7 @@ import { sources } from "../../../shared/guest/media";
 import { chooserPage } from "../../../shared/guest/page.mjs";
 const result = await chooserPage();
 if (result instanceof Response) return result;
-const { cfg, list } = result;
+const { cfg, snapshot, list } = result;
 const staging = process.env.PUBLIC_STAGING === "true";
 if (staging) {
   Astro.response.headers.set("X-Site-Component", "chooser");
@@ -28,14 +28,17 @@ if (staging) {
       crossorigin="anonymous"
     />
     <link rel="icon" href="data:," />
-    <title>Выберите ресторан</title>
+    <title>{snapshot.seoTitle || snapshot.title}</title>
+    {snapshot.seoDescription && <meta name="description" content={snapshot.seoDescription} />}
     <link rel="stylesheet" href="/assets/fonts.css" />
     <link rel="stylesheet" href="/site.css" />
     <link rel="stylesheet" href="/layout.css" />
   </head>
-  <body class="portal">
+  <body class="portal" style={snapshot.background && "background-image:url(/assets/chooser/" + snapshot.background + ".webp)"}>
     <main class="doors">
-      <h1>Выберите ресторан</h1>
+      <h1>{snapshot.title}</h1>
+      {snapshot.subtitle && <p>{snapshot.subtitle}</p>}
+      {snapshot.description && <p>{snapshot.description}</p>}
       <div>
         {list.map((x) => (
           <a
@@ -51,10 +54,11 @@ if (staging) {
               <img
                 srcset={sources(x.hero, x.imageWidths)?.replaceAll(
                   "/assets/",
-                  "/assets/" + x.id + "/",
+                  "/assets/" + (x.heroScope ?? x.id) + "/",
                 )}
                 sizes="(max-width:700px) 100vw, 50vw"
-                src={photo(x.hero).replace("/assets/", "/assets/" + x.id + "/")}
+                style={x.focus && "object-position:" + x.focus.x + "% " + x.focus.y + "%"}
+                src={photo(x.hero).replace("/assets/", "/assets/" + (x.heroScope ?? x.id) + "/")}
                 alt=""
               />
             </div>
@@ -68,7 +72,7 @@ if (staging) {
                 <h2>{x.name}</h2>
                 <p>{x.intro}</p>
               </div>
-              <span>Перейти на сайт ↗</span>
+              <span>{x.button}</span>
             </div>
           </a>
         ))}

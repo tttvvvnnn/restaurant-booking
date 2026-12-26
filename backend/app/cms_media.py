@@ -19,6 +19,7 @@ from app.cms_publications import audit, publisher_url
 from app.db import engine
 
 router = APIRouter(prefix="/api/v1/cms", tags=["CMS"])
+MEDIA_SCOPES = SITES | {"chooser": "chooser"}
 MAX_FILE = 20 * 1024 * 1024
 MAX_REPLY = 4 * 1024 * 1024
 
@@ -26,7 +27,11 @@ MAX_REPLY = 4 * 1024 * 1024
 def authorize(site: str, request: Request) -> None:
     with Session(engine) as db:
         admin(db, request)
-        site_record(db, site)
+        if site == "chooser":
+            site_record(db, "beer-bar")
+            site_record(db, "restaurant")
+        else:
+            site_record(db, site)
 
 
 async def file_body(request: Request) -> AsyncIterator[bytes]:
@@ -60,7 +65,7 @@ async def media(site: str, request: Request, response: Response) -> Response:
         async with (
             httpx2.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client,
             client.stream(
-                request.method, f"{base}/internal/media/{SITES[site]}",
+                request.method, f"{base}/internal/media/{MEDIA_SCOPES[site]}",
                 headers=headers, content=file_body(request) if upload else None,
             ) as upstream,
         ):
@@ -106,7 +111,7 @@ def read_asset(
         raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.")
     try:
         with httpx2.stream(
-            "GET", f"{base}/internal/media/{SITES[site]}/{asset_id}/{variant}",
+            "GET", f"{base}/internal/media/{MEDIA_SCOPES[site]}/{asset_id}/{variant}",
             timeout=30, follow_redirects=False, trust_env=False,
         ) as upstream:
             if upstream.status_code == 404:
@@ -133,7 +138,7 @@ def image_ids(site: str) -> set[str]:
         return set()
     try:
         with httpx2.stream(
-            "GET", f"{base}/internal/media/{SITES[site]}",
+            "GET", f"{base}/internal/media/{MEDIA_SCOPES[site]}",
             timeout=10, follow_redirects=False, trust_env=False,
         ) as upstream:
             upstream.raise_for_status()

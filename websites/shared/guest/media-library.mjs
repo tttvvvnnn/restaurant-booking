@@ -124,7 +124,9 @@ export async function mediaFile(dir, id, variant) {
     return { bytes: await readFile(join(folder, "original")), type: "application/octet-stream" };
   }
   if (entry.kind !== "image") throw Error("Image required");
-  const width = variant === "thumb" ? entry.widths[0] : entry.widths.at(-1);
+  const width = variant === "thumb" ? entry.widths[0]
+    : variant === "image" ? entry.widths.at(-1) : Number(variant);
+  if (!entry.widths.includes(width)) throw Object.assign(Error("Unknown image size"), { code: "ENOENT" });
   return { bytes: await readFile(join(folder, width + ".webp")), type: "image/webp" };
 }
 

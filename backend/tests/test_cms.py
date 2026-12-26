@@ -9,10 +9,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, event, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import cms, cms_publications
+from app import cms, cms_chooser, cms_publications
 from app.access import db_now, desktop_csrf, digest
 from app.auth_models import DesktopSession
 from app.cms_models import CmsPreview, CmsSection
@@ -364,3 +365,124 @@ process.stdout.write(await response.text());
     confirmed = client.post(path, headers=key)
     assert confirmed.status_code == 200 and confirmed.json()["version"] == plan["version"]
     assert title in html("bar", "beer-bar")
+
+
+@database
+def test_chooser_scope_authorization_conflict_and_restore(editors, monkeypatch):
+    client, waiter = editors
+    root = "/api/v1/cms/chooser"
+    original = {"id": "chooser", "version": "v1", "title": "Сохранённый заголовок"}
+    current = deepcopy(original)
+    history = []
+
+    def publisher(action="", data=None):
+        nonlocal current
+        if not action:
+            return {"snapshot": current, "persisted": bool(history), "history": list(history)}
+        if action in {"/validate", "/plan"}:
+            return data["snapshot"]
+        assert action == "/activate"
+        history.insert(0, deepcopy(current))
+        current = data["snapshot"]
+        return current
+
+    monkeypatch.setattr(cms_chooser, "publisher", publisher)
+    try:
+        assert waiter.get(root + "/draft").status_code == 403
+        assert waiter.get("/api/v1/cms/sites/chooser/media").status_code == 403
+        draft = client.get(root + "/draft").json()
+        assert draft == {"revision": 0, "snapshot": original}
+        changed = original | {"title": "Обновлённый заголовок"}
+        updated = client.patch(root + "/draft", json={"revision": 0, "snapshot": changed}).json()
+        assert updated == {"revision": 1, "snapshot": changed}
+        assert client.patch(root + "/draft", json=draft).status_code == 409
+        assert client.post(root + "/publish", json=updated).json()["version"] == "v2"
+        restored = client.post(root + "/restore", json={"revision": 1, "version": "v1"}).json()
+        assert restored["snapshot"] == original
+        assert client.get(root + "/publication").json()["snapshot"]["version"] == "v2"
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(cms_chooser.ChooserPublication))
+            db.execute(delete(cms_chooser.ChooserAudit))
+            db.execute(delete(cms_chooser.ChooserDraft))
+
+
+@database
+@pytest.mark.parametrize("failure", ["lost_reply", "audit_insert"])
+def test_chooser_recovers_activated_version_and_audits_once(editors, monkeypatch, failure):
+    client, _ = editors
+    root = "/api/v1/cms/chooser"
+    initial = {"id": "chooser", "version": "v1", "title": "Исходная страница"}
+    current = deepcopy(initial)
+    activations = []
+    requests = []
+
+    def publisher(action="", data=None):
+        nonlocal current
+        if not action:
+            return {"snapshot": current, "persisted": bool(activations), "history": [current, initial]}
+        if action in {"/validate", "/plan"}:
+            return data["snapshot"]
+        assert action == "/activate"
+        requests.append(deepcopy(data))
+        candidate = data["snapshot"]
+        if current == candidate:
+            return current
+        assert data["baseVersion"] is None and data["baseline"] == initial
+        with Session(engine) as db:
+            operation = db.get(cms_chooser.ChooserPublication, 1)
+            assert operation.state == "prepared"
+            assert operation.candidate == candidate
+        activations.append(candidate["version"])
+        current = deepcopy(candidate)
+        if failure == "lost_reply":
+            raise cms.error(503, "chooser_unavailable", "Injected lost reply")
+        return current
+
+    def audit_failure(_mapper, _connection, audit):
+        if audit.action == "published":
+            raise IntegrityError("injected audit insert", {}, RuntimeError("interruption"))
+
+    monkeypatch.setattr(cms_chooser, "publisher", publisher)
+    try:
+        draft = client.get(root + "/draft").json()
+        update = client.patch(root + "/draft", json=draft | {
+            "snapshot": initial | {"title": "Новая страница"},
+        }).json()
+        if failure == "audit_insert":
+            event.listen(cms_chooser.ChooserAudit, "before_insert", audit_failure)
+            try:
+                with pytest.raises(IntegrityError, match="injected audit insert"):
+                    client.post(root + "/publish", json=update)
+            finally:
+                event.remove(cms_chooser.ChooserAudit, "before_insert", audit_failure)
+        else:
+            assert client.post(root + "/publish", json=update).status_code == 503
+        assert activations == ["v2"]
+        with Session(engine) as db:
+            assert db.get(cms_chooser.ChooserPublication, 1).state == "prepared"
+            assert db.scalars(select(cms_chooser.ChooserAudit)
+                              .where(cms_chooser.ChooserAudit.action == "published")).all() == []
+
+        if failure == "lost_reply":
+            cms_chooser.reconcile_pending()
+        assert client.post(root + "/publish", json=update).json() == current
+        assert requests == [requests[0], requests[0]]
+        assert activations == ["v2"]
+        with Session(engine) as db:
+            operation = db.get(cms_chooser.ChooserPublication, 1)
+            assert operation.state == "committed"
+            assert operation.candidate == current
+            audits = db.scalars(select(cms_chooser.ChooserAudit)
+                                .where(cms_chooser.ChooserAudit.action == "published")).all()
+            assert [(item.version, item.revision, item.actor) for item in audits] == [("v2", 1, ACTORS[0])]
+
+        assert client.post(root + "/restore", json={"revision": 1, "version": "v1"}).json()["snapshot"] == initial
+        assert client.get(root + "/publication").json()["snapshot"] == current
+        assert client.post(root + "/publish", json=update).json() == current
+        assert len(requests) == 2
+    finally:
+        with Session(engine) as db, db.begin():
+            db.execute(delete(cms_chooser.ChooserPublication))
+            db.execute(delete(cms_chooser.ChooserAudit))
+            db.execute(delete(cms_chooser.ChooserDraft))

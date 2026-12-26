@@ -483,9 +483,11 @@ def reconcile_pending() -> None:
 
 
 async def reconcile_loop() -> None:
+    from app.cms_chooser import reconcile_pending as reconcile_chooser
     while True:
         try:
             await run_in_threadpool(reconcile_pending)
+            await run_in_threadpool(reconcile_chooser)
         except (HTTPException, SQLAlchemyError):
             log.warning("CMS publication reconciliation unavailable")
         await asyncio.sleep(15)

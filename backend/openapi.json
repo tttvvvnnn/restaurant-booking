@@ -684,6 +684,47 @@
         "title": "DayLoad",
         "type": "object"
       },
+      "Draft": {
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "snapshot": {
+            "additionalProperties": true,
+            "title": "Snapshot",
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision",
+          "snapshot"
+        ],
+        "title": "Draft",
+        "type": "object"
+      },
+      "DraftUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "snapshot": {
+            "additionalProperties": true,
+            "title": "Snapshot",
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision",
+          "snapshot"
+        ],
+        "title": "DraftUpdate",
+        "type": "object"
+      },
       "Entry": {
         "properties": {
           "current": {
@@ -1473,6 +1514,28 @@
           "version"
         ],
         "title": "RequestVersion",
+        "type": "object"
+      },
+      "RestoreChooser": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "version": {
+            "pattern": "^v[1-9][0-9]{0,15}$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "version"
+        ],
+        "title": "RestoreChooser",
         "type": "object"
       },
       "Section": {
@@ -2427,6 +2490,173 @@
           }
         },
         "summary": "Login"
+      }
+    },
+    "/api/v1/cms/chooser/draft": {
+      "get": {
+        "operationId": "get_draft_api_v1_cms_chooser_draft_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Draft",
+        "tags": [
+          "CMS chooser"
+        ]
+      },
+      "patch": {
+        "operationId": "save_draft_api_v1_cms_chooser_draft_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Draft",
+        "tags": [
+          "CMS chooser"
+        ]
+      }
+    },
+    "/api/v1/cms/chooser/publication": {
+      "get": {
+        "operationId": "publication_api_v1_cms_chooser_publication_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Publication Api V1 Cms Chooser Publication Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Publication",
+        "tags": [
+          "CMS chooser"
+        ]
+      }
+    },
+    "/api/v1/cms/chooser/publish": {
+      "post": {
+        "operationId": "publish_chooser_api_v1_cms_chooser_publish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Publish Chooser Api V1 Cms Chooser Publish Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Chooser",
+        "tags": [
+          "CMS chooser"
+        ]
+      }
+    },
+    "/api/v1/cms/chooser/restore": {
+      "post": {
+        "operationId": "restore_chooser_api_v1_cms_chooser_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreChooser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Chooser",
+        "tags": [
+          "CMS chooser"
+        ]
       }
     },
     "/api/v1/cms/sites": {

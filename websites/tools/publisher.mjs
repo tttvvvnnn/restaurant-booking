@@ -1,3 +1,5 @@
+import { chooserDraft, initialChooser } from "../shared/guest/chooser-schema.mjs";
+import { activateChooser, chooserHistory, verifyChooserCandidate } from "../shared/guest/chooser-storage.mjs";
 import { deleteUpload, listMedia, mediaFile, updateMedia, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -57,7 +59,7 @@ const server = createServer(async (request, response) => {
     }
     return;
   }
-  const asset = /^\/internal\/media\/(bar|italia)\/([a-f0-9]{64})\/(thumb|image|original)$/.exec(request.url ?? "");
+  const asset = /^\/internal\/media\/(bar|italia|chooser)\/([a-f0-9]{64})\/(thumb|image|original)$/.exec(request.url ?? "");
   if (asset && request.method === "GET") {
     try {
       const file = await mediaFile(join(root, asset[1]), asset[2], asset[3]);
@@ -72,7 +74,7 @@ const server = createServer(async (request, response) => {
     }
     return;
   }
-  const media = /^\/internal\/media\/(bar|italia)$/.exec(request.url ?? "");
+  const media = /^\/internal\/media\/(bar|italia|chooser)$/.exec(request.url ?? "");
   if (media && ["GET", "POST"].includes(request.method)) {
     const dir = join(root, media[1]);
     try {
@@ -81,6 +83,58 @@ const server = createServer(async (request, response) => {
     } catch (error) {
       request.resume();
       reply(response, error.status ?? 422, { code: "invalid_media" });
+    }
+    return;
+  }
+  if (request.url === "/internal/publication/chooser" && request.method === "GET") {
+    try {
+      const history = await chooserHistory(root);
+      const current = history[0];
+      const snapshot = current ?? initialChooser(await Promise.all(
+        ["bar", "italia"].map((id) => activePublication(root, id)),
+      ));
+      reply(response, 200, { snapshot, persisted: Boolean(current), history });
+    } catch {
+      reply(response, 503, { code: "chooser_unavailable" });
+    }
+    return;
+  }
+  if (request.url === "/internal/publication/chooser/validate" && request.method === "POST") {
+    try {
+      const payload = await parsedBody(request);
+      reply(response, 200, chooserDraft.parse(payload.snapshot));
+    } catch {
+      request.resume();
+      reply(response, 422, { code: "invalid_chooser_draft" });
+    }
+    return;
+  }
+  if (request.url === "/internal/publication/chooser/plan" && request.method === "POST") {
+    try {
+      const payload = await parsedBody(request);
+      reply(response, 200, await verifyChooserCandidate(root, payload.snapshot));
+    } catch {
+      request.resume();
+      reply(response, 422, { code: "invalid_chooser_publication" });
+    }
+    return;
+  }
+  if (request.url === "/internal/publication/chooser/activate" && request.method === "POST") {
+    let payload;
+    try {
+      payload = await parsedBody(request);
+      if (!payload || !("snapshot" in payload) ||
+          (payload.baseVersion !== null && typeof payload.baseVersion !== "string"))
+        throw Error("Invalid chooser request");
+    } catch {
+      request.resume();
+      reply(response, 422, { code: "invalid_chooser_request" });
+      return;
+    }
+    try {
+      reply(response, 200, await activateChooser(root, payload.snapshot, payload.baseVersion, payload.baseline));
+    } catch {
+      reply(response, 409, { code: "chooser_activation_rejected" });
     }
     return;
   }

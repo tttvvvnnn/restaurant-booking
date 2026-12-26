@@ -1,3 +1,5 @@
+import { initialChooser } from "./chooser-schema.mjs";
+import { publishedChooser, publishedChooserImage } from "./chooser-storage.mjs";
 import { visibleNews } from "./news-schedule.mjs";
 import { displayCatalog } from "./draft-catalog.mjs";
 import { validateConfig } from "./environment.mjs";
@@ -68,10 +70,9 @@ export async function chooserPage() {
   try {
     const cfg = validateConfig("chooser");
     if (!cfg.chooser) return missing();
-    const list = await Promise.all(
-      ["bar", "italia"].map((id) => published(cfg.root, id)),
-    );
-    return { cfg, list };
+    const snapshot = await publishedChooser(cfg.root) ??
+      initialChooser(await Promise.all(["bar", "italia"].map((id) => published(cfg.root, id))));
+    return { cfg, snapshot, list: snapshot.cards.filter(({ visible }) => visible) };
   } catch (error) {
     return unavailable(error);
   }
@@ -86,7 +87,9 @@ export async function asset(id, name) {
 export async function chooserAsset(id, name) {
   try {
     const cfg = validateConfig("chooser");
-    if (!cfg.chooser || (id !== "bar" && id !== "italia")) return missing();
+    if (!cfg.chooser) return missing();
+    if (id === "chooser") return await publishedChooserImage(cfg.root, name);
+    if (id !== "bar" && id !== "italia") return missing();
     return await mediaResponse(cfg.root, id, name, "chooser");
   } catch (error) {
     return unavailable(error);

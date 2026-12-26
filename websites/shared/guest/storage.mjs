@@ -194,7 +194,7 @@ export async function mediaResponse(root, id, name, scope = "venue", publishedVe
   return new Response(null, { status: 404 });
 }
 
-async function replace(dir, name, { active, history }) {
+export async function writePublicationJournal(dir, name, { active, history }) {
   const payload = { format: 2, active, history };
   const temp = join(dir, "." + randomUUID());
   try {
@@ -269,8 +269,8 @@ export async function publish(root, id, requested, operation = "publish") {
     if (operation === "rollback")
       for (const [name, hash] of Object.entries(files))
         await publishedBytes(dir, name, hash);
-    if (current) await replace(dir, "previous.json", current);
-    await replace(dir, "published.json", {
+    if (current) await writePublicationJournal(dir, "previous.json", current);
+    await writePublicationJournal(dir, "published.json", {
       active: target,
       history: [
         ...history.filter((item) => item.snapshot.version !== target),
@@ -280,7 +280,7 @@ export async function publish(root, id, requested, operation = "publish") {
   });
 }
 
-async function syncPath(path) {
+export async function syncPath(path) {
   const descriptor = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     await descriptor.sync();
@@ -395,9 +395,9 @@ export async function activatePublication(root, id, baseVersion, raw, { afterRen
         }
       }
       await syncPath(join(dir, "objects"));
-      await replace(dir, "previous.json", current);
+      await writePublicationJournal(dir, "previous.json", current);
       await syncPath(dir);
-      await replace(dir, "published.json", {
+      await writePublicationJournal(dir, "published.json", {
         active: candidate.version, history: [...current.history, { snapshot: candidate, files }],
       });
       await afterRename?.();
@@ -461,8 +461,8 @@ export async function migrate(root, id) {
       });
     }
     const migrated = { active: states[0].active, history };
-    await replace(dir, "previous.json", migrated);
-    await replace(dir, "published.json", migrated);
+    await writePublicationJournal(dir, "previous.json", migrated);
+    await writePublicationJournal(dir, "published.json", migrated);
   });
 }
 
