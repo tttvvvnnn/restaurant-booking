@@ -145,23 +145,59 @@ if docker compose --env-file "$root/.env" -f "$release/compose.yml" config --for
   telegram_args=(--profile telegram)
 fi
 compose_release "$release" "${telegram_args[@]}" --profile maintenance pull
+if [[ -f "$previous/compose.yml" ]]; then
+  REST_BOT_HOME="$root" python3 "$release/backup.py" preflight
+fi
+
+stopped_containers=()
+recover_before_migration() {
+  local status=$? container running
+  trap - EXIT INT TERM
+  if (( status != 0 )); then
+    for container in "${stopped_containers[@]}"; do
+      if running="$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)"; then
+        if [[ "$running" == false ]]; then
+          docker start "$container" >/dev/null ||
+            echo "Could not restart a service stopped by this deployment; check container status" >&2
+        fi
+      else
+        echo "Could not verify a service interrupted by this deployment; check container status" >&2
+      fi
+    done
+  fi
+  exit "$status"
+}
+trap recover_before_migration EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+stop_running() {
+  local service="$1" ids container
+  ids="$(docker ps -q --filter "label=com.docker.compose.project=${deployment[0]}" \
+    --filter "label=com.docker.compose.service=$service")"
+  while IFS= read -r container; do
+    [[ -n "$container" ]] || continue
+    # Record before stop: Docker can stop a container even when the command fails.
+    stopped_containers+=("$container")
+    docker stop --time 25 "$container" >/dev/null
+  done <<< "$ids"
+}
+
 if [[ "$staging_deployment" == true ]]; then
   # The writer must not activate snapshots while the database is backed up or migrated.
-  active_publisher="$(docker ps -q --filter label=com.docker.compose.project=restaurant-booking-staging --filter label=com.docker.compose.service=cms-publisher)"
-  if [[ -n "$active_publisher" ]]; then docker stop --time 25 "$active_publisher" >/dev/null; fi
+  stop_running cms-publisher
 fi
-# Quiesce delivery before taking the snapshot or applying migrations. A failed
-# update leaves delivery stopped even when the previous API is restarted.
-compose_release "$release" --profile telegram stop --timeout 25 notifications
+stop_running notifications
 if [[ -f "$previous/compose.yml" ]]; then
   REST_BOT_HOME="$root" python3 "$release/backup.py" before
 fi
 
 if ! check_freshness; then
-  echo "Freshness could not be verified; notification delivery remains stopped" >&2
+  echo "Freshness could not be verified; migration was not started" >&2
   exit 1
 fi
 unset validation_token
+# Once migration is attempted, automatic worker recovery is unsafe.
+trap - EXIT INT TERM
 if ! compose_release "$release" run --rm migrate; then
   echo "Migration failed; notification delivery remains stopped" >&2
   exit 1
