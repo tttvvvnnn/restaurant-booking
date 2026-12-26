@@ -47,7 +47,11 @@ test("chooser snapshots preserve the initial cards and reject redirects and empt
       ],
     };
     assert.equal((await publishedChooserImage(root, asset.id + ".webp")).status, 404);
-    await activateChooser(root, next, null, initial);
+    await assert.rejects(activateChooser(root, next, null, initial, {
+      afterRename() { throw Error("Injected lost activation receipt"); },
+    }), /Injected lost activation receipt/);
+    assert.deepEqual(await publishedChooser(root), next);
+    assert.deepEqual(await activateChooser(root, next, null, initial), next);
     assert.deepEqual((await chooserHistory(root)).map(snapshot => snapshot.version), ["v2", "v1"]);
     assert.deepEqual(await publishedChooser(root), next);
     assert.equal((await publishedChooserImage(root, asset.id + "-480.webp")).status, 200);

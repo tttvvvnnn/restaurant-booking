@@ -1,19 +1,25 @@
 """Desktop administration of the common chooser scope."""
+import logging
+import re
 from datetime import datetime
 from urllib.parse import urlsplit
 
 import httpx2
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import BigInteger, DateTime, String
+from sqlalchemy import BigInteger, DateTime, String, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from app.access import db_now
 from app.cms import admin, error, no_store, site_record
 from app.cms_publications import publisher_url
 from app.db import Base, engine
 
 router = APIRouter(prefix="/api/v1/cms/chooser", tags=["CMS chooser"])
+log = logging.getLogger(__name__)
+VERSION = re.compile(r"v[1-9][0-9]{0,15}")
 
 
 class ChooserDraft(Base):
@@ -31,6 +37,16 @@ class ChooserAudit(Base):
     version: Mapped[str] = mapped_column(String(17))
     revision: Mapped[int] = mapped_column(BigInteger)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ChooserPublication(Base):
+    __tablename__ = "cms_chooser_publication"
+    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    actor: Mapped[int] = mapped_column(BigInteger)
+    base_version: Mapped[str | None] = mapped_column(String(17))
+    candidate: Mapped[dict[str, object]] = mapped_column(JSONB)
+    baseline: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    state: Mapped[str] = mapped_column(String(16))
 
 
 class Draft(BaseModel):
@@ -123,31 +139,81 @@ def publication(request: Request, response: Response) -> dict[str, object]:
     return publisher()
 
 
+def active_publication() -> tuple[dict[str, object], str | None]:
+    state = publisher()
+    current = state.get("snapshot")
+    version = current.get("version") if isinstance(current, dict) else None
+    if (not isinstance(current, dict) or current.get("id") != "chooser"
+            or not isinstance(version, str) or not VERSION.fullmatch(version)
+            or not isinstance(state.get("persisted"), bool)):
+        raise error(503, "chooser_unavailable", "Опубликованная версия недоступна.")
+    return current, version if state["persisted"] else None
+
+
+def finish_publication(revision: int) -> dict[str, object]:
+    """Reissue the same activation until the writer confirms durable publication."""
+    with Session(engine) as db, db.begin():
+        draft_row(db, lock=True)
+        operation = db.get(ChooserPublication, revision)
+        if operation is None:
+            raise error(404, "chooser_missing", "Операция публикации не найдена.")
+        candidate = operation.candidate
+        if operation.state == "committed":
+            return candidate
+
+        current, active_version = active_publication()
+        if active_version != operation.base_version and current != candidate:
+            raise error(409, "chooser_publication_conflict", "Издатель вернул другую активную версию.")
+        receipt = publisher("/activate", {
+            "baseVersion": operation.base_version, "snapshot": candidate, "baseline": operation.baseline,
+        })
+        if receipt != candidate:
+            raise error(503, "chooser_unconfirmed", "Активация пока не подтверждена.")
+        operation.state = "committed"
+        db.add(ChooserAudit(actor=operation.actor, occurred_at=db_now(db), action="published",
+                            version=str(candidate["version"]), revision=revision))
+    return candidate
+
+
+def reconcile_pending() -> None:
+    with Session(engine) as db:
+        revisions = list(db.scalars(select(ChooserPublication.revision)
+                                    .where(ChooserPublication.state == "prepared")))
+    for revision in revisions:
+        try:
+            finish_publication(revision)
+        except (HTTPException, SQLAlchemyError):
+            log.warning("Chooser publication revision %s is awaiting reconciliation", revision)
+
+
 @router.post("/publish")
 def publish_chooser(body: DraftUpdate, request: Request, response: Response) -> dict[str, object]:
     no_store(response)
     with Session(engine) as db, db.begin():
-        actor, now = access(db, request, lock=True)
+        actor, _ = access(db, request, lock=True)
         row = draft_row(db, lock=True)
-        if row.revision != body.revision or row.snapshot != body.snapshot:
-            raise error(409, "chooser_conflict", "Сохраните актуальный черновик перед публикацией.")
-        state = publisher()
-        current = state.get("snapshot")
-        if not isinstance(current, dict) or not isinstance(current.get("version"), str):
-            raise error(503, "chooser_unavailable", "Опубликованная версия недоступна.")
-        version = current["version"]
-        current_content = {key: value for key, value in current.items() if key != "version"}
-        draft_content = {key: value for key, value in row.snapshot.items() if key != "version"}
-        if state.get("persisted") and current_content == draft_content:
-            return current
-        receipt = publisher("/activate", {
-            "baseVersion": version if state.get("persisted") else None,
-            "snapshot": row.snapshot | {"version": f"v{int(version[1:]) + 1}"},
-        })
-        db.add(ChooserAudit(actor=actor, occurred_at=now, action="published",
-                            version=str(receipt["version"]), revision=row.revision))
-        return receipt
-
+        operation = db.get(ChooserPublication, body.revision)
+        if operation:
+            if operation.candidate != body.snapshot | {"version": operation.candidate["version"]}:
+                raise error(409, "chooser_conflict", "Запрос отличается от подготовленной публикации.")
+        else:
+            if row.revision != body.revision or row.snapshot != body.snapshot:
+                raise error(409, "chooser_conflict", "Сохраните актуальный черновик перед публикацией.")
+            pending = db.scalar(select(ChooserPublication.revision)
+                                .where(ChooserPublication.state == "prepared").limit(1))
+            if pending is not None:
+                raise error(409, "chooser_unconfirmed", "Предыдущая публикация ещё не подтверждена.")
+            current, base_version = active_publication()
+            if base_version and current == row.snapshot | {"version": base_version}:
+                return current
+            version = int(str(current["version"])[1:]) + 1
+            candidate = row.snapshot | {"version": f"v{version}"}
+            if publisher("/plan", {"snapshot": candidate}) != candidate:
+                raise error(503, "chooser_unconfirmed", "Издатель изменил подготовленную версию.")
+            db.add(ChooserPublication(revision=row.revision, actor=actor, base_version=base_version,
+                                      candidate=candidate, baseline=current if base_version is None else None,
+                                      state="prepared"))
+    return finish_publication(body.revision)
 
 class RestoreChooser(BaseModel):
     model_config = ConfigDict(extra="forbid")

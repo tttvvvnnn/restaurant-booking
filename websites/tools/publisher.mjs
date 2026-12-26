@@ -1,5 +1,5 @@
 import { chooserDraft, initialChooser } from "../shared/guest/chooser-schema.mjs";
-import { activateChooser, chooserHistory, publishedChooser } from "../shared/guest/chooser-storage.mjs";
+import { activateChooser, chooserHistory, verifyChooserCandidate } from "../shared/guest/chooser-storage.mjs";
 import { deleteUpload, listMedia, mediaFile, updateMedia, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -88,11 +88,12 @@ const server = createServer(async (request, response) => {
   }
   if (request.url === "/internal/publication/chooser" && request.method === "GET") {
     try {
-      const current = await publishedChooser(root);
+      const history = await chooserHistory(root);
+      const current = history[0];
       const snapshot = current ?? initialChooser(await Promise.all(
         ["bar", "italia"].map((id) => activePublication(root, id)),
       ));
-      reply(response, 200, { snapshot, persisted: Boolean(current), history: await chooserHistory(root) });
+      reply(response, 200, { snapshot, persisted: Boolean(current), history });
     } catch {
       reply(response, 503, { code: "chooser_unavailable" });
     }
@@ -105,6 +106,16 @@ const server = createServer(async (request, response) => {
     } catch {
       request.resume();
       reply(response, 422, { code: "invalid_chooser_draft" });
+    }
+    return;
+  }
+  if (request.url === "/internal/publication/chooser/plan" && request.method === "POST") {
+    try {
+      const payload = await parsedBody(request);
+      reply(response, 200, await verifyChooserCandidate(root, payload.snapshot));
+    } catch {
+      request.resume();
+      reply(response, 422, { code: "invalid_chooser_publication" });
     }
     return;
   }
@@ -121,10 +132,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     try {
-      const initial = payload.baseVersion === null ? initialChooser(await Promise.all(
-        ["bar", "italia"].map((id) => activePublication(root, id)),
-      )) : undefined;
-      reply(response, 200, await activateChooser(root, payload.snapshot, payload.baseVersion, initial));
+      reply(response, 200, await activateChooser(root, payload.snapshot, payload.baseVersion, payload.baseline));
     } catch {
       reply(response, 409, { code: "chooser_activation_rejected" });
     }

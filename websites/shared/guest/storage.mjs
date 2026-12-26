@@ -280,7 +280,7 @@ export async function publish(root, id, requested, operation = "publish") {
   });
 }
 
-async function syncPath(path) {
+export async function syncPath(path) {
   const descriptor = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     await descriptor.sync();
