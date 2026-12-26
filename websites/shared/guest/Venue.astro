@@ -329,6 +329,7 @@ const focusPosition = (focus?: { x: number; y: number }) => focus ? "object-posi
       client:load
       groups={drinks ? v.drinks : v.menu}
       widths={v.imageWidths}
+      focus={v.imageFocus}
       assetBase={assetBase}
       drinks={drinks}
       preview={preview}
@@ -380,6 +381,7 @@ const focusPosition = (focus?: { x: number; y: number }) => focus ? "object-posi
     booking: v.booking,
     intakeMode: !preview && ["synthetic", "live"].includes(intakeMode ?? "") ? intakeMode : undefined,
     imageWidths: home ? v.imageWidths : {},
+    imageFocus: home ? v.imageFocus : undefined,
     photos: home && order.includes("gallery") ? v.photos : [],
     captions: home ? v.captions : [],
   })}

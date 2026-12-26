@@ -150,6 +150,9 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
               onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
             <label>Alt-текст <input maxLength={400} value={editing.alt}
               onChange={event => setEditing({ ...editing, alt: event.target.value })} /></label>
+            {editing.kind === 'image' && <img alt={editing.alt} width={160} height={100}
+              src={'/api/v1' + path + '/' + file.id + '/thumb'}
+              style={{ objectFit: 'cover', objectPosition: (editing.focus?.x ?? 50) + '% ' + (editing.focus?.y ?? 50) + '%' }} />}
             {editing.kind === 'image' && (['x', 'y'] as const).map(axis => <label key={axis}>
               {axis === 'x' ? 'Фокус по горизонтали' : 'Фокус по вертикали'}
               <input type="range" min={0} max={100} value={editing.focus?.[axis] ?? 50}

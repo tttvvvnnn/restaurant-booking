@@ -8,12 +8,14 @@ export default function Catalog({
   groups,
   drinks,
   widths,
+  focus,
   assetBase = "/assets/",
   preview = false,
 }: {
   groups: Category;
   drinks: boolean;
   widths: Record<string, number>;
+  focus?: Record<string, { x: number; y: number }>;
   assetBase?: string;
   preview?: boolean;
 }) {
@@ -103,6 +105,7 @@ export default function Catalog({
                       src={assetBase + encodeURIComponent(image) + ".webp"}
                       loading="lazy"
                       srcSet={sources(image, widths, assetBase)}
+                      style={focus?.[image] && { objectPosition: focus[image].x + "% " + focus[image].y + "%" }}
                       sizes="(max-width:700px) 92vw, 220px"
                       alt=""
                     />
