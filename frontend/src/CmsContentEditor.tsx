@@ -89,7 +89,7 @@ export function CmsContentEditor({ draft, section, site, request, zone, publishe
   return <section className="cms-panel">
     <div className="cms-actions">
       <label>Поиск <input value={query} onChange={event => setQuery(event.target.value)} /></label>
-      {!gallery && !archive && <label>Статус <select value={status} onChange={event => setStatus(event.target.value)}>
+      {!gallery && !archive && <label>Статус <select aria-label="Статус" value={status} onChange={event => setStatus(event.target.value)}>
         <option value="">Все статусы</option>
         {statuses.filter(value => value !== "Архив").map(value => <option key={value}>{value}</option>)}
       </select></label>}
