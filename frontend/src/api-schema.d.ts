@@ -244,6 +244,23 @@ export interface paths {
         patch: operations["edit_media_api_v1_cms_sites__site__media__asset_id__patch"];
         trace?: never;
     };
+    "/api/v1/cms/sites/{site}/media/{asset_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Media Usage */
+        get: operations["media_usage_api_v1_cms_sites__site__media__asset_id__usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cms/sites/{site}/media/{asset_id}/{variant}": {
         parameters: {
             query?: never;
@@ -1160,6 +1177,10 @@ export interface components {
             domain: string;
             /** History */
             history: components["schemas"]["Entry"][];
+            /** Publishedentries */
+            publishedEntries: {
+                [key: string]: string[];
+            };
             /** Version */
             version: string;
         };
@@ -1192,10 +1213,18 @@ export interface components {
             /** Opens */
             opens: string;
         };
+        /** MediaFocus */
+        MediaFocus: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
         /** MediaMetadata */
         MediaMetadata: {
             /** Alt */
             alt: string;
+            focus?: components["schemas"]["MediaFocus"] | null;
             /** Name */
             name: string;
         };
@@ -2045,6 +2074,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    media_usage_api_v1_cms_sites__site__media__asset_id__usage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
             /** @description Validation Error */

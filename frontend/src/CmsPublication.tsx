@@ -7,13 +7,13 @@ import { Sheet, SheetTitle } from './components/ui/sheet'
 type Entry = { version: string; publishedAt: string | null; publishedBy: string | null;
   sections: string[]; current: boolean; summary: string }
 type Backup = { id: string; savedAt: string; savedBy: string | null }
-type State = { version: string; changed: string[]; history: Entry[]; backups?: Backup[]; domain?: string | null }
+type State = { publishedEntries?: Record<string, string[]>; version: string; changed: string[]; history: Entry[]; backups?: Backup[]; domain?: string | null }
 type Revisions = Record<string, number>
 type Diff = { version: string; sections: string[]; changes: SectionChange[]; domain?: string | null }
 type Plan = Diff & { id: string; requestId: string }
 type Props = { request: BookingCall; site: CmsSite; active: string; locked: boolean; dirty: boolean
   ready: boolean; revisionKey: string; flush: () => Promise<Revisions | undefined>
-  onChanged: (keys: string[]) => void; restore: (rows: CmsSection[]) => void; preview: (preview: CmsPreview, version: string) => void }
+  onChanged: (keys: string[]) => void; onPublishedEntries: (ids: Record<string, string[]>) => void; restore: (rows: CmsSection[]) => void; preview: (preview: CmsPreview, version: string) => void }
 
 const name = (key: string) => sectionNames[key] ?? 'Раздел'
 const date = (value: string | null) => value ? new Date(value).toLocaleString('ru') : 'Дата неизвестна'
@@ -33,7 +33,7 @@ function Summary({ diff }: { diff: Diff }) {
   </>
 }
 
-export function CmsPublication({ request, site, active, locked, dirty, ready, revisionKey, flush, onChanged, restore, preview }: Props) {
+export function CmsPublication({ request, site, active, locked, dirty, ready, revisionKey, flush, onChanged, onPublishedEntries, restore, preview }: Props) {
   const base = '/cms/sites/' + encodeURIComponent(site.id)
   const [state, setState] = useState<State>()
   const [loadError, setLoadError] = useState(false)
@@ -54,12 +54,12 @@ export function CmsPublication({ request, site, active, locked, dirty, ready, re
     if (!ready || dirty) return
     const controller = new AbortController()
     void request<State>(base + '/publications', 'GET', undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) { setState(result); setLoadError(false); onChanged(result.changed) }
+      if (!controller.signal.aborted) { setState(result); setLoadError(false); onChanged(result.changed); onPublishedEntries(result.publishedEntries ?? {}) }
     }).catch(() => {
       if (!controller.signal.aborted) setLoadError(true)
     })
     return () => controller.abort()
-  }, [base, dirty, onChanged, ready, reload, request, revisionKey])
+  }, [base, dirty, onChanged, onPublishedEntries, ready, reload, request, revisionKey])
 
   function close() {
     if (flight.current) return
@@ -150,6 +150,7 @@ export function CmsPublication({ request, site, active, locked, dirty, ready, re
           const latest = await request<State>(base + '/publications', 'GET', undefined, signal)
           setState(latest)
           onChanged(latest.changed)
+          onPublishedEntries(latest.publishedEntries ?? {})
           if (dirty || !selected.length) {
             setSelected(latest.changed.includes(active) ? [active] : [])
             return

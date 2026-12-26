@@ -40,6 +40,7 @@ from app.cms import (
     site_record,
     view,
 )
+from app.cms_content import parse_entries
 from app.cms_models import CmsPreview, CmsSection, CmsSectionRevision
 from app.cms_publication_models import CmsPublication, CmsPublicationAudit
 from app.db import engine
@@ -96,6 +97,7 @@ class History(BaseModel):
     changed: list[str]
     history: list[Entry]
     backups: list[Backup]
+    publishedEntries: dict[str, list[str]]
 
 
 class Rejected(Exception):
@@ -298,7 +300,13 @@ def publications(site: str, request: Request, response: Response) -> History:
             CmsPublicationAudit.site_id == site, CmsPublicationAudit.action == "restored",
             CmsPublicationAudit.created_at >= now - timedelta(days=180),
         ).order_by(CmsPublicationAudit.created_at.desc()).limit(30))
+        published_entries = {}
+        for key in ("promos", "events"):
+            values = saved[key]["entries"]
+            assert isinstance(values, str)
+            published_entries[key] = [item.id for item in parse_entries(key, values)]
         return History(
+            publishedEntries=published_entries,
             domain=DOMAINS[site], version=version_of(active), changed=[c.section for c in changes_between(saved, drafts, sorted(KEYS))],
             history=[entry(row, version_of(active)) for row in history],
             backups=[Backup(id=f"draft-{row.id}", savedAt=row.created_at, savedBy=row.author)

@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { projectPublication } from "../shared/guest/publication-projection.mjs";
-import { activatePublication, activePublication, assertUploadUnpublished, PublicationRejected, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+import { activatePublication, activePublication, assertUploadUnpublished, prepareCandidateImages, PublicationRejected, verifyCandidateMedia } from "../shared/guest/storage.mjs";
 
 const root = resolve(process.env.CONTENT_DIR ?? "/content");
 const maxBody = 16 * 1024 * 1024;
@@ -112,7 +112,7 @@ const server = createServer(async (request, response) => {
     const [, site, operation] = match;
     if (operation === "plan") {
       try {
-        const candidate = projectPublication(payload.published, payload.draft);
+        const candidate = await prepareCandidateImages(root, site, projectPublication(payload.published, payload.draft));
         if (candidate.id !== site) throw Error("Site mismatch");
         await verifyCandidateMedia(root, site, candidate);
         reply(response, 200, candidate);

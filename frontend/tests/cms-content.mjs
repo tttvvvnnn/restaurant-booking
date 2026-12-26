@@ -2,14 +2,18 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
 const prefix = '/api/v1/cms/sites'
+const uploadId = 'a'.repeat(64)
 const stamp = '2026-12-22T11:32:00Z'
-const sites = [{ id: 'beer-bar', name: 'ПивБар' }, { id: 'restaurant', name: 'Пицца Паста Гриль' }]
+const sites = [{ id: 'beer-bar', name: 'ПивБар', timezone: 'Europe/Moscow' }, { id: 'restaurant', name: 'Пицца Паста Гриль', timezone: 'Europe/Moscow' }]
 const fixtures = name => Object.fromEntries(Object.entries({
   hero: { name, kind: 'Вечера в хорошей компании', intro: 'Встречаемся за общим столом.', heroAlt: 'Зал ресторана' },
   about: { story: 'О нас', text: 'Вечера в хорошей компании.', aboutAlt: '' },
   feature: { feature: 'Авторская кухня', detail: 'Блюда в печи.' },
   menu: { menuTitle: 'Меню кухни', menuNote: 'Основное меню.' },
   drinks: { card: name === 'ПивБар' ? 'Пивная карта' : 'Винная карта', drinksNote: 'Сезонные напитки.' },
+  gallery: { entries: "[]" },
+  promos: { entries: JSON.stringify([{ id: "soon", title: "Скоро", startsAt: "2099-01-01T10:00:00Z", visible: true }]) },
+  events: { entries: "[]" },
   menuCatalog: { photos: [], categories: [{ id: 'mains', name: 'Основное', description: '', visible: true,
     items: [{ id: 'example', title: 'Пробная позиция', description: '', composition: '', visible: true, available: true,
       variants: [{ id: 'portion', size: '100', unit: 'г', amountMinor: 39000, available: true }] }] }] },
@@ -31,6 +35,8 @@ export async function checkCmsContent(page, nav) {
   let initialized = false
   let concurrent = false
   let writes = 0
+  let media
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDbQAAAAASUVORK5CYII=", "base64")
   async function screenshot(name) {
     if (process.env.CMS05_SCREENSHOTS) await page.screenshot({
       path: join(process.env.CMS05_SCREENSHOTS, 'cms05-' + name + '.png'), fullPage: true,
@@ -42,6 +48,18 @@ export async function checkCmsContent(page, nav) {
     if (pathname === prefix) return route.fulfill({ json: sites })
     const [, id, endpoint] = pathname.slice(prefix.length).split('/')
     const target = id === 'beer-bar' ? bar : restaurant
+    if (endpoint === 'media') {
+      if (request.method() === 'POST') {
+        assert.equal(id, 'beer-bar')
+        assert.equal(request.headers()['x-file-name'], 'gallery.png')
+        assert.deepEqual(request.postDataBuffer(), image)
+        media = { id: uploadId, name: 'gallery.png', kind: 'image', bytes: image.length, alt: '', width: 1, height: 1 }
+        return route.fulfill({ status: 201, json: media })
+      }
+      if (pathname.endsWith('/usage')) return route.fulfill({ json: ['Черновик: gallery'] })
+      if (pathname.endsWith('/thumb')) return route.fulfill({ contentType: 'image/png', body: image })
+      return route.fulfill({ json: id === 'beer-bar' && media ? [media] : [] })
+    }
     if (endpoint === 'sections' && request.method() === 'GET') {
       return route.fulfill({ json: Object.values(target).filter(section => initialized || !section.key.endsWith('Catalog')) })
     }
@@ -236,4 +254,23 @@ export async function checkCmsContent(page, nav) {
   await page.getByText('Версия восстановлена в черновик.').waitFor()
   assert.equal(await kind.inputValue(), 'Вечера в хорошей компании')
   assert.equal(published.hero.data.kind, 'Мой подзаголовок')
+  await page.getByRole('button', { name: 'Медиатека', exact: true }).click()
+  await page.locator('input[type=file]').setInputFiles({ name: 'gallery.png', mimeType: 'image/png', buffer: image })
+  await page.getByText('gallery.png', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Сведения', exact: true }).click()
+  await page.getByText('Черновик: gallery', { exact: true }).waitFor()
+  await page.getByLabel('Использование').selectOption('used')
+  await page.getByText('gallery.png', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Галерея', exact: true }).click()
+  await page.getByRole('button', { name: 'Выбрать из медиатеки' }).click()
+  await page.getByRole('button', { name: 'gallery.png' }).click()
+  await page.getByRole('button', { name: 'Применить', exact: true }).click()
+  await page.getByRole('button', { name: 'Сохранить сейчас' }).click()
+  await page.getByRole('status').filter({ hasText: 'Сохранено в' }).waitFor()
+  assert.equal(JSON.parse(bar.gallery.data.entries)[0].photo, uploadId)
+  await page.getByRole('button', { name: 'Акции', exact: true }).click()
+  await page.getByLabel('Статус', { exact: true }).selectOption('Запланировано')
+  await page.locator('summary').filter({ hasText: 'Скоро · Запланировано' }).waitFor()
+  await page.getByLabel('Статус', { exact: true }).selectOption('Завершено')
+  assert.equal(await page.locator('summary').filter({ hasText: 'Скоро' }).count(), 0)
 }

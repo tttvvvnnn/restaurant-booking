@@ -107,7 +107,10 @@ export async function updateMedia(dir, id, fields) {
   const folder = join(dir, "cms-media", id);
   const target = join(folder, "metadata.json");
   const entry = JSON.parse(await readFile(target, "utf8"));
-  const updated = { ...entry, name: fields.name.trim(), alt: fields.alt.trim() };
+  const focus = fields.focus;
+  if (focus && ![focus.x, focus.y].every(value => Number.isInteger(value) && value >= 0 && value <= 100))
+    throw Object.assign(Error("Invalid focus"), { status: 422 });
+  const updated = { ...entry, name: fields.name.trim(), alt: fields.alt.trim(), ...(focus && { focus }) };
   const pending = join(folder, randomUUID());
   try {
     await writeFile(pending, JSON.stringify(updated), { flag: "wx" });

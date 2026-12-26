@@ -6,6 +6,7 @@ type Media = {
   name: string
   kind: 'image' | 'pdf'
   alt: string
+  focus?: { x: number; y: number }
   bytes: number
   width?: number
   height?: number
@@ -18,6 +19,8 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
   const [grid, setGrid] = useState(true)
   const [editing, setEditing] = useState<Media>()
   const [sort, setSort] = useState('name')
+  const [usage, setUsage] = useState<Record<string, string[]>>({})
+  const [usageFilter, setUsageFilter] = useState('')
   const [uploading, setUploading] = useState<{ done: number; total: number }>()
   const [error, setError] = useState('')
   const path = '/cms/sites/' + encodeURIComponent(site) + '/media'
@@ -29,6 +32,25 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
     })
     return () => controller.abort()
   }, [path, request])
+
+  const editingId = editing?.id
+  useEffect(() => {
+    const controller = new AbortController()
+    async function loadUsage() {
+      const targets = usageFilter ? files : files.filter(file => file.id === editingId)
+      for (const { id } of targets) {
+        try {
+          const references = await request<string[]>(path + '/' + id + '/usage', 'GET', undefined, controller.signal)
+          setUsage(current => ({ ...current, [id]: references }))
+        } catch {
+          if (!controller.signal.aborted) setError('Не удалось проверить места использования.')
+          break
+        }
+      }
+    }
+    void loadUsage()
+    return () => controller.abort()
+  }, [editingId, files, path, request, usageFilter])
 
   async function upload(selected: FileList | File[]) {
     const queue = Array.from(selected)
@@ -52,7 +74,7 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
   async function saveMetadata() {
     if (!editing) return
     try {
-      const updated = await request<Media>(path + '/' + editing.id, 'PATCH', { name: editing.name, alt: editing.alt })
+      const updated = await request<Media>(path + '/' + editing.id, 'PATCH', { name: editing.name, alt: editing.alt, focus: editing.focus })
       setFiles(current => current.map(file => file.id === updated.id ? updated : file))
       setEditing(undefined)
     } catch (failure) {
@@ -79,7 +101,8 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
   }
 
   const visible = files.filter(file => (!kind || file.kind === kind) &&
-    file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) &&
+    (!usageFilter || usage[file.id] !== undefined && Boolean(usage[file.id].length) === (usageFilter === 'used')))
     .sort((a, b) => sort === 'size' ? b.bytes - a.bytes : a.name.localeCompare(b.name, 'ru'))
 
   return <section className="cms-panel">
@@ -87,6 +110,9 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
       <label>Поиск <input value={query} onChange={event => setQuery(event.target.value)} /></label>
       <label>Тип <select value={kind} onChange={event => setKind(event.target.value)}>
         <option value="">Все типы</option><option value="image">Изображения</option><option value="pdf">PDF</option>
+      </select></label>
+      <label>Использование <select value={usageFilter} onChange={event => setUsageFilter(event.target.value)}>
+        <option value="">Все файлы</option><option value="used">Используются</option><option value="free">Свободные</option>
       </select></label>
       <label>Сортировка <select value={sort} onChange={event => setSort(event.target.value)}>
         <option value="name">По названию</option><option value="size">По размеру</option>
@@ -124,6 +150,16 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
               onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
             <label>Alt-текст <input maxLength={400} value={editing.alt}
               onChange={event => setEditing({ ...editing, alt: event.target.value })} /></label>
+            {editing.kind === 'image' && (['x', 'y'] as const).map(axis => <label key={axis}>
+              {axis === 'x' ? 'Фокус по горизонтали' : 'Фокус по вертикали'}
+              <input type="range" min={0} max={100} value={editing.focus?.[axis] ?? 50}
+                onChange={event => setEditing({ ...editing, focus: {
+                  x: editing.focus?.x ?? 50, y: editing.focus?.y ?? 50, [axis]: Number(event.target.value),
+                } })} />
+            </label>)}
+            <strong>Места использования</strong>
+            {usage[file.id]?.length ? <ul>{usage[file.id].map(reference => <li key={reference}>{reference}</li>)}</ul>
+              : <p>{usage[file.id] ? 'Ссылок нет' : 'Проверяем ссылки…'}</p>}
             <button type="submit" className="primary">Сохранить</button>
             <button type="button" className="secondary" onClick={() => setEditing(undefined)}>Закрыть</button>
           </form>}

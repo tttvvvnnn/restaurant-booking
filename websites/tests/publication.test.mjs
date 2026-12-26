@@ -9,7 +9,7 @@ import { deleteUpload, uploadMedia } from "../shared/guest/media-library.mjs";
 
 import { displayCatalog } from "../shared/guest/draft-catalog.mjs";
 import { projectPublication } from "../shared/guest/publication-projection.mjs";
-import { activatePublication, activePublication, assertUploadUnpublished, mediaResponse, published, seed, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+import { activatePublication, activePublication, assertUploadUnpublished, mediaResponse, prepareCandidateImages, published, seed, verifyCandidateMedia } from "../shared/guest/storage.mjs";
 
 const size = (id, amountMinor, size, available = true) => ({ id, amountMinor, size, unit: "г", available });
 const draftItem = (overrides = {}) => ({
@@ -86,14 +86,16 @@ test("uploaded photos become public only when their selected section is activate
     await seed(root, "bar", new URL("../seed/", import.meta.url).pathname);
     await seed(root, "italia", new URL("../seed/", import.meta.url).pathname);
     const photo = await sharp({
-      create: { width: 320, height: 200, channels: 3, background: "green" },
+      create: { width: 1200, height: 600, channels: 3, background: "green" },
     }).png().toBuffer();
     const request = Object.assign(Readable.from([photo]), { headers: { "x-file-name": "gallery.png" } });
     const asset = await uploadMedia(request, join(root, "bar"));
     const name = asset.id + ".webp";
     const original = await activePublication(root, "bar");
     const gallery = { entries: JSON.stringify([{ id: "gallery-photo", photo: asset.id, alt: "Gallery" }]) };
-    const next = { ...projectPublication(original, { gallery }), version: "v2" };
+    const candidate = projectPublication(original, { gallery });
+    const next = { ...await prepareCandidateImages(root, "bar", candidate), version: "v2" };
+    assert.equal(next.imageWidths[asset.id], 1200);
     await verifyCandidateMedia(root, "bar", next);
     const foreign = { ...next, id: "italia" };
     await assert.rejects(verifyCandidateMedia(root, "italia", foreign));
@@ -101,10 +103,12 @@ test("uploaded photos become public only when their selected section is activate
     await activatePublication(root, "bar", original.version, next);
     assert.deepEqual((await published(root, "bar")).gallery, next.gallery);
     assert.equal((await mediaResponse(root, "bar", name)).status, 200);
+    assert.equal((await mediaResponse(root, "bar", asset.id + "-480.webp")).status, 200);
     assert.equal((await mediaResponse(root, "italia", name)).status, 404);
     await assert.rejects(deleteUpload(join(root, "bar"), asset.id,
       () => assertUploadUnpublished(root, "bar", asset.id)), { status: 409 });
     assert.equal((await mediaResponse(root, "bar", name)).status, 200);
+    assert.equal((await mediaResponse(root, "bar", asset.id + "-480.webp")).status, 200);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

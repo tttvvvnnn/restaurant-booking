@@ -22,6 +22,17 @@ type Entry = {
   endsAt?: string | null
 }
 
+const statuses = ['Черновик', 'Запланировано', 'Активно', 'Завершено', 'Скрыто', 'Архив'] as const
+
+function entryStatus(entry: Entry, draftOnly: boolean, now: number) {
+  if (entry.archived) return 'Архив'
+  if (draftOnly) return 'Черновик'
+  if (entry.visible === false) return 'Скрыто'
+  if (entry.startsAt && Date.parse(entry.startsAt) > now) return 'Запланировано'
+  if (entry.endsAt && Date.parse(entry.endsAt) <= now) return 'Завершено'
+  return 'Активно'
+}
+
 const fields = [
   ['title', 'Название', 160], ['date', 'Подпись даты', 400], ['summary', 'Краткое описание', 6000],
   ['detail', 'Полное описание', 6000], ['conditions', 'Условия', 6000],
@@ -45,9 +56,12 @@ function scheduledTime(value: string, zone: string) {
   return instant === undefined ? undefined : new Date(instant).toISOString()
 }
 
-export function CmsContentEditor({ draft, section, site, request, zone }: { draft: Draft; section: ContentSection; site: string; request: BookingCall; zone: string }) {
+export function CmsContentEditor({ draft, section, site, request, zone, publishedIds }: {
+  draft: Draft; section: ContentSection; site: string; request: BookingCall; zone: string; publishedIds?: string[]
+}) {
   const [query, setQuery] = useState('')
   const [archive, setArchive] = useState(false)
+  const [status, setStatus] = useState('')
   const [dragged, setDragged] = useState<string>()
   const gallery = section === 'gallery'
   const value = draft.drafts[section]?.values.entries
@@ -65,13 +79,21 @@ export function CmsContentEditor({ draft, section, site, request, zone }: { draf
   }
   const photos = draft.drafts.menuCatalog?.values.photos
   const photoKeys = Array.isArray(photos) ? photos.filter((photo): photo is string => typeof photo === 'string') : []
+  const saved = JSON.parse(String(draft.drafts[section]?.base.data.entries ?? "[]")) as Entry[]
+  const now = Date.now()
+  const statusOf = (entry: Entry) => entryStatus(entry, !(publishedIds?.includes(entry.id) ?? saved.some(item => item.id === entry.id)), now)
   const filtered = entries.filter(entry => Boolean(entry.archived) === archive &&
+    (!status || statusOf(entry) === status) &&
     (entry.title ?? entry.caption ?? entry.alt ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase()))
 
   return <section className="cms-panel">
     <div className="cms-actions">
       <label>Поиск <input value={query} onChange={event => setQuery(event.target.value)} /></label>
-      {!gallery && <button className="secondary" aria-pressed={archive} onClick={() => setArchive(!archive)}>Архив</button>}
+      {!gallery && !archive && <label>Статус <select value={status} onChange={event => setStatus(event.target.value)}>
+        <option value="">Все статусы</option>
+        {statuses.filter(value => value !== "Архив").map(value => <option key={value}>{value}</option>)}
+      </select></label>}
+      {!gallery && <button className="secondary" aria-pressed={archive} onClick={() => { setArchive(!archive); setStatus('') }}>Архив</button>}
       {!archive && !gallery && <button className="primary" onClick={() => save([...entries, {
         id: crypto.randomUUID(), title: section === 'promos' ? 'Новая акция' : 'Новое мероприятие',
         date: '', summary: '', detail: '', visible: false,
@@ -98,6 +120,7 @@ export function CmsContentEditor({ draft, section, site, request, zone }: { draf
           setDragged(entry.id)
         }} onDragEnd={() => setDragged(undefined)}>
           {entry.title || entry.caption || entry.alt || entry.photo}
+          {!gallery && <small> · {statusOf(entry)}</small>}
         </summary>
         <div className="cms-actions">
           <button className="secondary" disabled={index === 0} onClick={() => move(entry.id, index - 1)}>↑ Вверх</button>

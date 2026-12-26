@@ -10,6 +10,7 @@ export type Category = Record<string, { name: string; description?: string; item
 export type VenueId = "bar" | "italia";
 export type Venue = {
   id: VenueId;
+  imageFocus?: Record<string, { x: number; y: number }>;
   imageWidths: Record<string, number>;
   modules: Record<string, boolean>;
   name: string;

@@ -270,6 +270,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
   const [block, setBlock] = useState<keyof typeof textBlocks>('hero')
   const [version, setVersion] = useState<string>()
   const [unpublished, setUnpublished] = useState<string[]>([])
+  const [publishedEntries, setPublishedEntries] = useState<Record<string, string[]>>({})
   const changedSection = tab === 'menus' ? catalogKeys[page === 'drinks' ? 'drinks' : 'menu']
     : tab === 'promos' || tab === 'events' || tab === 'gallery' ? tab
     : tab === 'sections' ? 'structure' : tab === 'contacts' ? 'contacts' : page === 'home' ? block : page
@@ -294,7 +295,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
         <button className="primary" disabled={locked || !draft.dirty && !draft.failure}
           onClick={() => void draft.flush()}>Сохранить сейчас</button>
         <CmsPublication request={request} site={site} active={changedSection} locked={locked} dirty={draft.dirty}
-          ready={draft.ready} revisionKey={revisionKey} flush={draft.flush} onChanged={setUnpublished} restore={draft.acceptRestore}
+          ready={draft.ready} revisionKey={revisionKey} flush={draft.flush} onChanged={setUnpublished} onPublishedEntries={setPublishedEntries} restore={draft.acceptRestore}
           preview={(value, historicalVersion) => { setVersion(historicalVersion); draft.showPreview(value) }} />
       </div>
     </div>
@@ -314,7 +315,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
       {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
         : tab === 'pages' ? <Pages site={site.id} request={request} draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
           : tab === 'menus' ? <Menus site={site.id} request={request} draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
-            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} site={site.id} request={request} zone={site.timezone} />}
+            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} site={site.id} request={request} zone={site.timezone} publishedIds={publishedEntries[tab]} />}
     </>}
   </div>
 }

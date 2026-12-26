@@ -81,6 +81,10 @@ export const snapshotSchema = z.object({
   feature: text,
   featurePhoto: photo.optional(),
   detail: text,
+  imageFocus: z.record(token, z.object({
+    x: z.number().int().min(0).max(100),
+    y: z.number().int().min(0).max(100),
+  })).optional(),
   imageWidths: z
     .record(token, z.number().int().min(961).max(16000))
     .default({}),

@@ -315,14 +315,14 @@ async function candidateResource(dir, name, registry, persist = false) {
     await publishedBytes(dir, name, known);
     return known;
   }
-  const match = /^([a-f0-9]{64})\.(webp|pdf)$/.exec(name);
+  const match = /^([a-f0-9]{64})(?:-(160|480|960))?\.(webp|pdf)$/.exec(name);
   if (!match) throw new PublicationRejected("Unknown publication resource");
-  const [, id, extension] = match;
+  const [, id, width, extension] = match;
   const folder = join(dir, "cms-media", id);
   const entry = await readJson(join(folder, "metadata.json"));
   if (entry.id !== id || entry.kind !== (extension === "webp" ? "image" : "pdf"))
     throw new PublicationRejected("Wrong publication media type");
-  const file = extension === "webp" ? entry.widths.at(-1) + ".webp" : "original";
+  const file = extension === "webp" ? (width ?? entry.widths.at(-1)) + ".webp" : "original";
   const bytes = await readFile(join(folder, file));
   const hash = digest(bytes);
   if (persist) {
@@ -330,6 +330,25 @@ async function candidateResource(dir, name, registry, persist = false) {
     await publishedBytes(dir, name, hash);
   }
   return hash;
+}
+
+export async function prepareCandidateImages(root, id, snapshot) {
+  const dir = venuePath(root, id);
+  const imageWidths = { ...snapshot.imageWidths };
+  const imageFocus = { ...snapshot.imageFocus };
+  for (const name of mediaNames(snapshot)) {
+    const key = /^([a-f0-9]{64})\.webp$/.exec(name)?.[1];
+    if (!key || Object.hasOwn(imageFocus, key)) continue;
+    try {
+      const entry = await readJson(join(dir, "cms-media", key, "metadata.json"));
+      const width = entry.widths.at(-1);
+      if (width > 960) imageWidths[key] = width;
+      imageFocus[key] = entry.focus ?? { x: 50, y: 50 };
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return { ...snapshot, imageWidths, ...(Object.keys(imageFocus).length && { imageFocus }) };
 }
 
 export async function verifyCandidateMedia(root, id, raw) {

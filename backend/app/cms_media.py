@@ -1,6 +1,7 @@
 """Authenticated relay to the publisher's private media library."""
 
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -137,6 +138,37 @@ def image_ids(site: str) -> set[str]:
         raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.") from failure
 
 
+def usage(db: Session, site: str, asset_id: str, now: datetime) -> list[str]:
+    references: list[str] = []
+    for label, query in (
+        ("Черновик", select(CmsSection.key).where(
+            CmsSection.site_id == site, cast(CmsSection.data, Text).contains(asset_id))),
+        ("Ревизия черновика", select(CmsSectionRevision.key).where(
+            CmsSectionRevision.site_id == site,
+            cast(CmsSectionRevision.data, Text).contains(asset_id))),
+        ("Версия сайта", select(CmsPublication.version).where(
+            CmsPublication.site_id == site, cast(CmsPublication.snapshot, Text).contains(asset_id))),
+        ("Резервная копия черновика", select(CmsPublicationAudit.id).where(
+            CmsPublicationAudit.site_id == site, CmsPublicationAudit.action == "restored",
+            cast(CmsPublicationAudit.data, Text).contains(asset_id))),
+        ("Предпросмотр", select(CmsPreview.id).where(
+            CmsPreview.site_id == site, CmsPreview.expires_at > now,
+            cast(CmsPreview.snapshot, Text).contains(asset_id))),
+    ):
+        references.extend(f"{label}: {reference}" for reference in db.execute(query).scalars())
+    return list(dict.fromkeys(references))
+
+@router.get("/sites/{site}/media/{asset_id}/usage")
+def media_usage(
+    site: str, asset_id: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
+    request: Request, response: Response,
+) -> list[str]:
+    no_store(response)
+    with Session(engine) as db:
+        _, _, now = admin(db, request)
+        site_record(db, site)
+        return usage(db, site, asset_id, now)
+
 @router.delete("/sites/{site}/media/{asset_id}", status_code=204)
 def delete_media(
     site: str, asset_id: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")], request: Request,
@@ -144,23 +176,9 @@ def delete_media(
     with Session(engine) as db, db.begin():
         actor, _, now = admin(db, request, lock=True)
         site_record(db, site, lock=True)
-        for label, query in (
-            ("Черновик", select(CmsSection.key).where(
-                CmsSection.site_id == site, cast(CmsSection.data, Text).contains(asset_id))),
-            ("Ревизия черновика", select(CmsSectionRevision.key).where(
-                CmsSectionRevision.site_id == site,
-                cast(CmsSectionRevision.data, Text).contains(asset_id))),
-            ("Версия сайта", select(CmsPublication.version).where(
-                CmsPublication.site_id == site, cast(CmsPublication.snapshot, Text).contains(asset_id))),
-            ("Резервная копия черновика", select(CmsPublicationAudit.id).where(
-                CmsPublicationAudit.site_id == site, CmsPublicationAudit.action == "restored",
-                cast(CmsPublicationAudit.data, Text).contains(asset_id))),
-            ("Предпросмотр", select(CmsPreview.id).where(
-                CmsPreview.site_id == site, CmsPreview.expires_at > now,
-                cast(CmsPreview.snapshot, Text).contains(asset_id))),
-        ):
-            if (reference := db.execute(query.limit(1)).scalar()) is not None:
-                raise error(409, "cms_media_in_use", f"{label}: {reference}")
+        references = usage(db, site, asset_id, now)
+        if references:
+            raise error(409, "cms_media_in_use", references[0], references=references)
         base = publisher_url()
         try:
             if not base:
@@ -180,10 +198,17 @@ def delete_media(
     return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
 
+class MediaFocus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    x: int = Field(ge=0, le=100)
+    y: int = Field(ge=0, le=100)
+
+
 class MediaMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=255)
     alt: str = Field(max_length=400)
+    focus: MediaFocus | None = None
 
 
 @router.patch("/sites/{site}/media/{asset_id}")
