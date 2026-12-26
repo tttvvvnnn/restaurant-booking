@@ -78,6 +78,17 @@ async def media(site: str, request: Request, response: Response) -> Response:
         raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.") from failure
 
 
+@router.get("/sites/{site}/media/{asset_id}/usage")
+def media_usage(
+    site: str, asset_id: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
+    request: Request, response: Response,
+) -> list[str]:
+    no_store(response)
+    with Session(engine) as db:
+        _, _, now = admin(db, request)
+        site_record(db, site)
+        return usage(db, site, asset_id, now)
+
 @router.get("/sites/{site}/media/{asset_id}/{variant}", response_class=Response)
 def asset(
     site: str, asset_id: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
@@ -157,17 +168,6 @@ def usage(db: Session, site: str, asset_id: str, now: datetime) -> list[str]:
     ):
         references.extend(f"{label}: {reference}" for reference in db.execute(query).scalars())
     return list(dict.fromkeys(references))
-
-@router.get("/sites/{site}/media/{asset_id}/usage")
-def media_usage(
-    site: str, asset_id: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
-    request: Request, response: Response,
-) -> list[str]:
-    no_store(response)
-    with Session(engine) as db:
-        _, _, now = admin(db, request)
-        site_record(db, site)
-        return usage(db, site, asset_id, now)
 
 @router.delete("/sites/{site}/media/{asset_id}", status_code=204)
 def delete_media(
