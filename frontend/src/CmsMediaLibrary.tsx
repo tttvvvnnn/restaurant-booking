@@ -163,7 +163,7 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
             <strong>Места использования</strong>
             {usage[file.id]?.length ? <ul>{usage[file.id].map(reference => <li key={reference}>{reference}</li>)}</ul>
               : <p>{usage[file.id] ? 'Ссылок нет' : 'Проверяем ссылки…'}</p>}
-            <button type="submit" className="primary">Сохранить</button>
+            {site !== "chooser" && <button type="submit" className="primary">Сохранить</button>}
             <button type="button" className="secondary" onClick={() => setEditing(undefined)}>Закрыть</button>
           </form>}
         </article>)}

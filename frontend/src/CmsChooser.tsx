@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookingApiError, type BookingCall } from './bookingApi'
 import { CmsImagePicker } from './CmsImagePicker'
+import { CmsMediaLibrary } from './CmsMediaLibrary'
 import './cms.css'
 
 type Card = { id: 'bar' | 'italia'; name: string; intro: string; button: string; visible: boolean;
@@ -10,7 +11,6 @@ type Snapshot = { version: string; title: string; subtitle: string; description:
 type Draft = { revision: number; snapshot: Snapshot }
 const base = '/cms/chooser'
 const media = '/cms/sites/chooser/media'
-const imageUrl = (id: string) => '/api/v1' + media + '/' + id + '/image'
 type ChooserImage = { id: string; kind: string; widths: number[] }
 type Publication = { snapshot: Snapshot; history: Snapshot[] }
 const fields = [
@@ -22,7 +22,8 @@ export function CmsChooser({ request }: { request: BookingCall }) {
   const [saved, setSaved] = useState<Draft>()
   const [page, setPage] = useState<Snapshot>()
   const [published, setPublished] = useState<Snapshot>()
-  const [panel, setPanel] = useState<'preview' | 'publish' | 'history'>()
+  const [panel, setPanel] = useState<'preview' | 'publish' | 'history' | 'media'>()
+  const [mobile, setMobile] = useState(false)
   const [history, setHistory] = useState<Snapshot[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -104,7 +105,8 @@ export function CmsChooser({ request }: { request: BookingCall }) {
     <div className="page-heading"><h1>Страница выбора заведений</h1></div>
     <div className="cms-actions">
       <span role="status">{busy ? 'Сохраняем…' : dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</span>
-      <button className="secondary" onClick={() => setPanel('preview')}>Предпросмотр</button>
+      <button className="secondary" disabled={dirty || busy || Boolean(conflict)} onClick={() => setPanel('preview')}>Предпросмотр</button>
+      <button className="secondary" onClick={() => setPanel('media')}>Медиатека</button>
       <button className="secondary" disabled={busy || dirty || Boolean(conflict)} onClick={() => {
         void request<Publication>(base + '/publication')
           .then(result => { setPublished(result.snapshot); setPanel('publish') })
@@ -124,14 +126,17 @@ export function CmsChooser({ request }: { request: BookingCall }) {
         setPage(conflict.snapshot); setSaved(conflict); setConflict(undefined)
       }}>Загрузить сохранённую версию</button>
     </div>}
-    {panel === 'preview' ? <section className="desk-card">
-      {page.background && <img src={imageUrl(page.background)} alt="" width={320} />}
-      <h2>{page.title}</h2><p>{page.subtitle}</p><p>{page.description}</p>
-      <div className="cms-page-grid">{page.cards.filter(card => card.visible).map(card =>
-        <article className="desk-card" key={card.id}>
-          {card.heroScope && <img src={imageUrl(card.hero)} alt="" width={240} height={120}
-            style={{ objectFit: "cover", objectPosition: (card.focus?.x ?? 50) + "% " + (card.focus?.y ?? 50) + "%" }} />}
-          <h3>{card.name}</h3><p>{card.intro}</p><span>{card.button}</span></article>)}</div>
+    {panel === 'media' ? <section className="desk-card">
+      <CmsMediaLibrary site="chooser" request={request} />
+      <button className="secondary" onClick={() => setPanel(undefined)}>Вернуться к редактору</button>
+    </section> : panel === 'preview' ? <section className="desk-card">
+      <div className="cms-actions">
+        <button className="secondary" aria-pressed={mobile} onClick={() => setMobile(true)}>Телефон</button>
+        <button className="secondary" aria-pressed={!mobile} onClick={() => setMobile(false)}>Компьютер</button>
+      </div>
+      <iframe title="Предпросмотр страницы выбора" sandbox="allow-same-origin" referrerPolicy="no-referrer"
+        src={'/api/v1' + base + '/preview/' + saved.revision}
+        style={{ width: mobile ? 'min(390px, 100%)' : '100%', height: '75vh', border: 0 }} />
       <button className="secondary" onClick={() => setPanel(undefined)}>Вернуться к редактору</button>
     </section> : panel === 'history' ? <section className="desk-card">
       <h2>История публикаций</h2>

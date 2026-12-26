@@ -23,6 +23,7 @@ from app.access import db_now
 from app.cms import (
     CATALOGS,
     FIELDS,
+    PDF_FIELDS,
     PHOTO_FIELDS,
     SITES,
     Preview,
@@ -181,7 +182,7 @@ def changes_between(before: Values, after: Values, keys: list[str]) -> list[Chan
             continue
         previous = before[key]
         current = after[key]
-        if (field := PHOTO_FIELDS.get(key)) and field in previous and field not in current:
+        if (field := (PHOTO_FIELDS | PDF_FIELDS).get(key)) and field in previous and field not in current:
             current = current | {field: previous[field]}
         if previous != current:
             changes.append(Change(section=key, before=previous, after=current))

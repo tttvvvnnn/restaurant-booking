@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from app import cms, cms_chooser, cms_publications
 from app.access import db_now, desktop_csrf, digest
 from app.auth_models import DesktopSession
+from app.cms_catalog import categories_adapter
+from app.cms_excel import workbook_bytes
 from app.cms_models import CmsPreview, CmsSection
 from app.cms_publication_models import CmsPublication, CmsPublicationAudit
 from app.db import Staff, engine
@@ -486,3 +488,31 @@ def test_chooser_recovers_activated_version_and_audits_once(editors, monkeypatch
             db.execute(delete(cms_chooser.ChooserPublication))
             db.execute(delete(cms_chooser.ChooserAudit))
             db.execute(delete(cms_chooser.ChooserDraft))
+
+
+@database
+def test_excel_apply_is_scoped_atomic_and_rejects_stale_preview(editors):
+    client, waiter = editors
+    rows = load(client)
+    stock = categories_adapter.validate_python(rows["menuCatalog"]["data"]["categories"])
+    changed = deepcopy(stock)
+    item = next(item for group in changed for item in group["items"])
+    item["title"] += " Excel"
+    data = workbook_bytes(changed)
+    path = BAR + "/catalog/menuCatalog/excel"
+    preview_path = path + "/preview?mode=merge"
+    apply_path = path + "/apply?mode=merge"
+    assert waiter.post(preview_path, content=data).status_code == 403
+    plan = client.post(preview_path, content=data)
+    assert plan.status_code == 200 and plan.json()["changed"] == 1, plan.text
+    token = {"X-CMS-Excel-Preview": plan.json()["token"]}
+    assert client.post(apply_path.replace(BAR, RESTAURANT), headers=token, content=data).status_code == 409
+    assert client.post(apply_path, headers=token, content=data + b"x").status_code == 409
+    saved = client.post(apply_path, headers=token, content=data)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["categories"] == changed
+    assert client.post(apply_path, headers=token, content=data).status_code == 409
+    again = client.post(preview_path, content=data).json()
+    assert again["new"] == 0 and again["changed"] == 0
+    applied = client.post(apply_path, headers={"X-CMS-Excel-Preview": again["token"]}, content=data)
+    assert applied.json()["revision"] == saved.json()["revision"]

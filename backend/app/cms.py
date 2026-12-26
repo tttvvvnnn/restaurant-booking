@@ -43,6 +43,7 @@ FIELDS = {
     "structure": {},
     **{key: {} for key in CONTENT_KEYS},
 }
+PDF_FIELDS = {"menu": "pdf", "drinks": "drinksPdf"}
 PHOTO_FIELDS = {"hero": "hero", "about": "aboutPhoto", "feature": "featurePhoto"}
 CACHE_HEADERS = {"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"}
 PREVIEW_HEADERS = {
@@ -165,12 +166,16 @@ def checked(
         allowed.add("hours")
     if key == "structure":
         allowed.update((*FLAGS, "order"))
-    optional = {PHOTO_FIELDS[key]} if key in PHOTO_FIELDS else set()
+    optional = {field for field in (PHOTO_FIELDS.get(key), PDF_FIELDS.get(key)) if field}
     if data.keys() - (allowed | optional) or all_fields and allowed - data.keys():
         raise error(422, "cms_fields", "Черновик содержит неизвестные или отсутствующие поля.")
     for field, value in data.items():
         valid = isinstance(value, str) and len(value) <= limits.get(field, 0)
-        if field in optional:
+        if field == PDF_FIELDS.get(key):
+            valid = isinstance(value, str) and (not value or bool(
+                re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}\.pdf", value)
+            ))
+        elif field in optional:
             valid = isinstance(value, str) and bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", value))
         elif field in limits and isinstance(value, str):
             valid = valid and not any(ord(c) < 32 and c not in "\r\n\t" for c in value)
@@ -244,6 +249,8 @@ def initial(snapshot: dict[str, object]) -> dict[str, dict[str, Value]]:
               for field in limits}
         for key, limits in FIELDS.items()
     }
+    for key, field in PDF_FIELDS.items():
+        values[key][field] = str(snapshot.get(field) or "")
     for key, field in PHOTO_FIELDS.items():
         if isinstance(photo := snapshot.get(field), str):
             values[key][field] = photo
@@ -389,6 +396,13 @@ def save(site: str, key: str, patch: WriteSection, request: Request, response: R
             categories_adapter.validate_python(merged["categories"]),
         ):
             raise error(422, "cms_catalog", "Перед удалением категории переместите её позиции.")
+        if (pdf_field := PDF_FIELDS.get(key)) and pdf_field in edits:
+            from app.cms_media import media_ids
+
+            pdf = edits[pdf_field]
+            if (isinstance(pdf, str) and pdf and pdf != data.get(pdf_field)
+                    and pdf.removesuffix(".pdf") not in media_ids(site, "pdf")):
+                raise error(422, "cms_pdf", "Выберите PDF этого заведения.")
         if key in PHOTO_FIELDS and (field := PHOTO_FIELDS[key]) in edits:
             from app.cms_media import image_ids
 
@@ -498,11 +512,12 @@ def preview_asset(site: str, preview_id: UUID, name: str, request: Request) -> R
         raise error(404, "cms_missing", "Файл не найден.")
     published = data.get("published")
     version = published.get("version") if isinstance(published, dict) else None
-    if ext == "webp" and re.fullmatch(r"[a-f0-9]{64}", name[:-5]):
-        if name[:-5] not in dumps(data):
+    if ext in {"webp", "pdf"} and re.fullmatch(r"[a-f0-9]{64}", name.rsplit(".", 1)[0]):
+        asset_id = name.rsplit(".", 1)[0]
+        if asset_id not in dumps(data):
             raise error(404, "cms_missing", "Файл не найден.")
         from app.cms_media import read_asset
 
-        return read_asset(site, name[:-5], "image", PREVIEW_HEADERS)
+        return read_asset(site, asset_id, "image" if ext == "webp" else "original", PREVIEW_HEADERS)
     asset = renderer(f"/internal/media/{SITES[site]}/{version}/{name}", max_bytes=16_000_000)
     return Response(asset, media_type=MEDIA[ext], headers=PREVIEW_HEADERS)

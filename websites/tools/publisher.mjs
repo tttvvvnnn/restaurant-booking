@@ -1,5 +1,5 @@
 import { chooserDraft, initialChooser } from "../shared/guest/chooser-schema.mjs";
-import { activateChooser, chooserHistory, verifyChooserCandidate } from "../shared/guest/chooser-storage.mjs";
+import { activateChooser, assertChooserUploadUnpublished, chooserHistory, verifyChooserCandidate } from "../shared/guest/chooser-storage.mjs";
 import { deleteUpload, listMedia, mediaFile, updateMedia, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -38,8 +38,8 @@ async function parsedBody(request) {
 }
 
 const server = createServer(async (request, response) => {
-  const deletion = /^\/internal\/media\/(bar|italia)\/([a-f0-9]{64})$/.exec(request.url ?? "");
-  if (deletion && request.method === "PATCH") {
+  const deletion = /^\/internal\/media\/(bar|italia|chooser)\/([a-f0-9]{64})$/.exec(request.url ?? "");
+  if (deletion && deletion[1] !== "chooser" && request.method === "PATCH") {
     const [, site, id] = deletion;
     try {
       reply(response, 200, await updateMedia(join(root, site), id, await parsedBody(request)));
@@ -52,7 +52,8 @@ const server = createServer(async (request, response) => {
   if (deletion && request.method === "DELETE") {
     const [, site, id] = deletion;
     try {
-      await deleteUpload(join(root, site), id, () => assertUploadUnpublished(root, site, id));
+      await deleteUpload(join(root, site), id, () => site === "chooser"
+        ? assertChooserUploadUnpublished(root, id) : assertUploadUnpublished(root, site, id));
       reply(response, 200, { id });
     } catch (error) {
       reply(response, error.status ?? 503, { code: "media_delete_failed", reference: error.reference });
@@ -102,7 +103,13 @@ const server = createServer(async (request, response) => {
   if (request.url === "/internal/publication/chooser/validate" && request.method === "POST") {
     try {
       const payload = await parsedBody(request);
-      reply(response, 200, chooserDraft.parse(payload.snapshot));
+      const candidate = chooserDraft.parse(payload.snapshot);
+      const dir = join(root, "chooser");
+      if (candidate.background) await mediaFile(dir, candidate.background, "image");
+      for (const card of candidate.cards) {
+        if (card.heroScope === "chooser") await mediaFile(dir, card.hero, "image");
+      }
+      reply(response, 200, candidate);
     } catch {
       request.resume();
       reply(response, 422, { code: "invalid_chooser_draft" });

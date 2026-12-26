@@ -5,8 +5,8 @@ const fields = {
   hero: ["name", "kind", "intro", "heroAlt", "hero"],
   about: ["story", "text", "aboutAlt", "aboutPhoto"],
   feature: ["feature", "detail", "featurePhoto"],
-  menu: ["menuTitle", "menuNote"],
-  drinks: ["card", "drinksNote"],
+  menu: ["menuTitle", "menuNote", "pdf"],
+  drinks: ["card", "drinksNote", "drinksPdf"],
 };
 const contactKeys = ["address", "phone", "email", "vk", "mapUrl", "hours"];
 const moduleKeys = ["about", "kitchen", "feature", "promos", "events", "gallery", "reserve", "menu", "drinks"];
@@ -51,6 +51,8 @@ export function projectPublication(published, draft) {
   if (Object.keys(draft).some((key) => !allowedSections.includes(key))) throw Error("Unknown section");
   for (const [section, allowed] of Object.entries(fields))
     if (draft[section]) snapshot = copy(snapshot, draft[section], allowed);
+  for (const field of ["pdf", "drinksPdf"])
+    if (snapshot[field] === "") delete snapshot[field];
   if (draft.contacts) {
     snapshot.contacts = copy(snapshot.contacts, draft.contacts, contactKeys);
     for (const key of ["email", "vk", "mapUrl"])

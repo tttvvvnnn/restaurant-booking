@@ -11,9 +11,12 @@ const widths = [160, 480, 960, 1920];
 export async function decodeUpload(name, bytes) {
   const format = name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
   if (format === "pdf") {
-    if (bytes.length > pdfLimit ||
+    const offset = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(bytes.subarray(-1024).toString("latin1"))?.[1];
+    const start = Number(offset);
+    const xref = bytes.subarray(start, start + 64).toString("latin1");
+    if (bytes.length > pdfLimit || !Number.isSafeInteger(start) || start < 9 || start >= bytes.length ||
         !/^%PDF-[12]\.\d(?:\r|\n)/.test(bytes.subarray(0, 12).toString("latin1")) ||
-        !/startxref\s+\d+\s+%%EOF\s*$/.test(bytes.subarray(-1024).toString("latin1"))) {
+        !/^(?:xref\s|\d+\s+\d+\s+obj\s)/.test(xref)) {
       throw Error("Invalid PDF");
     }
     return { id: digest(bytes), kind: "pdf", bytes: bytes.length };

@@ -135,3 +135,14 @@ export async function publishedChooserImage(root, name) {
     throw error;
   }
 }
+
+export async function assertChooserUploadUnpublished(root, id) {
+  const dir = join(root, "chooser");
+  const current = await strictJournal(dir);
+  const previous = await readJournal(dir, journals[1]);
+  const match = [...(current?.history ?? []), ...(previous?.history ?? [])].find(snapshot =>
+    snapshot.background === id || snapshot.cards.some(card => card.heroScope === "chooser" && card.hero === id));
+  if (match) throw Object.assign(Error("Chooser publication uses this image"), {
+    status: 409, reference: match.version,
+  });
+}
