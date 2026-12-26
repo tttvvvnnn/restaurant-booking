@@ -1,3 +1,5 @@
+import { initialChooser } from "../shared/guest/chooser-schema.mjs";
+import { activateChooser, publishedChooser } from "../shared/guest/chooser-storage.mjs";
 import { deleteUpload, listMedia, mediaFile, updateMedia, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -81,6 +83,37 @@ const server = createServer(async (request, response) => {
     } catch (error) {
       request.resume();
       reply(response, error.status ?? 422, { code: "invalid_media" });
+    }
+    return;
+  }
+  if (request.url === "/internal/publication/chooser" && request.method === "GET") {
+    try {
+      const current = await publishedChooser(root);
+      const snapshot = current ?? initialChooser(await Promise.all(
+        ["bar", "italia"].map((id) => activePublication(root, id)),
+      ));
+      reply(response, 200, { snapshot, persisted: Boolean(current) });
+    } catch {
+      reply(response, 503, { code: "chooser_unavailable" });
+    }
+    return;
+  }
+  if (request.url === "/internal/publication/chooser/activate" && request.method === "POST") {
+    let payload;
+    try {
+      payload = await parsedBody(request);
+      if (!payload || !("snapshot" in payload) ||
+          (payload.baseVersion !== null && typeof payload.baseVersion !== "string"))
+        throw Error("Invalid chooser request");
+    } catch {
+      request.resume();
+      reply(response, 422, { code: "invalid_chooser_request" });
+      return;
+    }
+    try {
+      reply(response, 200, await activateChooser(root, payload.snapshot, payload.baseVersion));
+    } catch {
+      reply(response, 409, { code: "chooser_activation_rejected" });
     }
     return;
   }
