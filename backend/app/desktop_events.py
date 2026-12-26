@@ -67,11 +67,11 @@ def historical(kind, model, entity_id, venue, action, actor, when, row_id, descr
     ).select_from(model)
 
 
-def booking_events():
+def booking_events(*, link_hidden=True):
     return historical(
         "booking",
         AuditEvent,
-        Reservation.id,
+        Reservation.id if link_hidden else case((~Reservation.deleted, Reservation.id)),
         Reservation.venue_id,
         case(
             (AuditEvent.action == "deleted", "deleted"),
@@ -192,7 +192,7 @@ def audit(
 
 def notification_feed(session, venue, staff, now):
     since = now - timedelta(days=30)
-    bookings = booking_events().where(
+    bookings = booking_events(link_hidden=False).where(
         Reservation.venue_id == venue.id, AuditEvent.occurred_at >= since
     )
     intake = historical(
@@ -261,7 +261,9 @@ def notifications_data(session, venue, staff, now, unread_only):
         DesktopRead.staff_id == staff.telegram_id, DesktopRead.venue_id == venue.id
     )
     unread = ~source.c.key.in_(receipts)
-    filtered = select(source, (~unread).label("read"))
+    filtered = select(
+        source, (~unread).label("read"), func.count().filter(unread).over().label("unread_total")
+    )
     if unread_only:
         filtered = filtered.where(unread)
     rows = [
@@ -270,6 +272,9 @@ def notifications_data(session, venue, staff, now, unread_only):
             filtered.order_by(source.c.at.desc(), source.c.key.desc()).limit(50)
         ).mappings()
     ]
+    unread_total = rows[0]["unread_total"] if rows else 0
+    for row in rows:
+        del row["unread_total"]
     read = set(
         session.scalars(receipts.where(DesktopRead.key.in_([item["key"] for item in overdue])))
     )
@@ -284,8 +289,7 @@ def notifications_data(session, venue, staff, now, unread_only):
         row["at"] = row["at"].astimezone(ZoneInfo(venue.timezone))
     return {
         "entries": rows[:50],
-        "unread": session.scalar(select(func.count()).select_from(source).where(unread))
-        + waiting_count,
+        "unread": unread_total + waiting_count,
     }
 
 

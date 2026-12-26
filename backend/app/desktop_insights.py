@@ -27,6 +27,7 @@ def scope(session, request, venue_ids, *, admin=False, single=False):
     ids = list(dict.fromkeys(venue_ids.split(",")))
     if not 1 <= len(ids) <= (1 if single else 2) or (len(ids) > 1 and staff.role != "admin"):
         raise HTTPException(403, "Заведение недоступно")
+    # Staff roles are global. Like the existing venue APIs, use the registered venues.
     return staff, [venue_in(session, id_) for id_ in ids], now
 
 
@@ -242,7 +243,7 @@ def guest_data(session, venue, start, end):
     guests = (
         select(
             func.count().label("bookings"),
-            func.min(cohort.c.previous).label("previous"),
+            func.bool_or(cohort.c.previous < low).label("returning"),
             func.sum(extract("epoch", cohort.c.starts_at - cohort.c.previous) / 86400).label(
                 "days"
             ),
@@ -255,7 +256,7 @@ def guest_data(session, venue, start, end):
     unique, repeat, bookings, days, intervals = session.execute(
         select(
             func.count(),
-            func.count(guests.c.previous),
+            func.count().filter(guests.c.returning),
             func.coalesce(func.sum(guests.c.bookings), 0),
             func.sum(guests.c.days),
             func.coalesce(func.sum(guests.c.intervals), 0),
