@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { decodeUpload, pdfLimit } from "./media-upload.mjs";
@@ -77,4 +77,43 @@ export async function mediaFile(dir, id, variant) {
   if (entry.kind !== "image") throw Error("Image required");
   const width = variant === "thumb" ? entry.widths[0] : entry.widths.at(-1);
   return { bytes: await readFile(join(folder, width + ".webp")), type: "image/webp" };
+}
+
+export async function deleteUpload(dir, id, checkPublished) {
+  if (!idPattern.test(id)) throw Error("Invalid media ID");
+  if (processing) throw Object.assign(Error("Upload processor busy"), { status: 429 });
+  processing = true;
+  try {
+    await checkPublished();
+    const root = join(dir, "cms-media");
+    const folder = join(root, id);
+    const retired = join(root, "." + randomUUID());
+    try {
+      await rename(folder, retired);
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw error;
+    }
+    await rm(retired, { recursive: true, force: true });
+  } finally {
+    processing = false;
+  }
+}
+
+export async function updateMedia(dir, id, fields) {
+  if (!idPattern.test(id) || typeof fields?.name !== "string" ||
+      !fields.name.trim() || fields.name.length > 255 || typeof fields.alt !== "string" ||
+      fields.alt.length > 400) throw Object.assign(Error("Invalid metadata"), { status: 422 });
+  const folder = join(dir, "cms-media", id);
+  const target = join(folder, "metadata.json");
+  const entry = JSON.parse(await readFile(target, "utf8"));
+  const updated = { ...entry, name: fields.name.trim(), alt: fields.alt.trim() };
+  const pending = join(folder, randomUUID());
+  try {
+    await writeFile(pending, JSON.stringify(updated), { flag: "wx" });
+    await rename(pending, target);
+  } finally {
+    await rm(pending, { force: true });
+  }
+  return updated;
 }

@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Readable } from "node:stream";
 import sharp from "sharp";
-import { uploadMedia } from "../shared/guest/media-library.mjs";
+import { deleteUpload, uploadMedia } from "../shared/guest/media-library.mjs";
 
 import { displayCatalog } from "../shared/guest/draft-catalog.mjs";
 import { projectPublication } from "../shared/guest/publication-projection.mjs";
-import { activatePublication, activePublication, mediaResponse, published, seed, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+import { activatePublication, activePublication, assertUploadUnpublished, mediaResponse, published, seed, verifyCandidateMedia } from "../shared/guest/storage.mjs";
 
 const size = (id, amountMinor, size, available = true) => ({ id, amountMinor, size, unit: "г", available });
 const draftItem = (overrides = {}) => ({
@@ -102,6 +102,9 @@ test("uploaded photos become public only when their selected section is activate
     assert.deepEqual((await published(root, "bar")).gallery, next.gallery);
     assert.equal((await mediaResponse(root, "bar", name)).status, 200);
     assert.equal((await mediaResponse(root, "italia", name)).status, 404);
+    await assert.rejects(deleteUpload(join(root, "bar"), asset.id,
+      () => assertUploadUnpublished(root, "bar", asset.id)), { status: 409 });
+    assert.equal((await mediaResponse(root, "bar", name)).status, 200);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

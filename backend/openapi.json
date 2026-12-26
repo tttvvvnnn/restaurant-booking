@@ -911,6 +911,28 @@
         "title": "Hours",
         "type": "object"
       },
+      "MediaMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "alt": {
+            "maxLength": 400,
+            "title": "Alt",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "alt"
+        ],
+        "title": "MediaMetadata",
+        "type": "object"
+      },
       "MenuCategory": {
         "additionalProperties": false,
         "properties": {
@@ -1633,11 +1655,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "timezone"
         ],
         "title": "Site",
         "type": "object"
@@ -2456,6 +2483,109 @@
           }
         },
         "summary": "Media",
+        "tags": [
+          "CMS"
+        ]
+      }
+    },
+    "/api/v1/cms/sites/{site}/media/{asset_id}": {
+      "delete": {
+        "operationId": "delete_media_api_v1_cms_sites__site__media__asset_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Media",
+        "tags": [
+          "CMS"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_media_api_v1_cms_sites__site__media__asset_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Media",
         "tags": [
           "CMS"
         ]

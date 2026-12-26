@@ -314,7 +314,7 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
       {draft.conflict ? <Conflict key={draft.conflict.current.key + ':' + draft.conflict.current.revision} draft={draft} onEditingChange={setEditing} />
         : tab === 'pages' ? <Pages site={site.id} request={request} draft={draft} page={page} selectPage={selectPage} block={block} setBlock={setBlock} />
           : tab === 'menus' ? <Menus site={site.id} request={request} draft={draft} page={page === 'drinks' ? 'drinks' : 'menu'} select={selectPage} onEditingChange={setEditing} />
-            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} site={site.id} request={request} />}
+            : tab === 'sections' ? <Structure draft={draft} /> : tab === 'contacts' ? <Contacts draft={draft} /> : tab === 'media' ? <CmsMediaLibrary key={site.id} site={site.id} request={request} /> : <CmsContentEditor key={tab} draft={draft} section={tab} site={site.id} request={request} zone={site.timezone} />}
     </>}
   </div>
 }

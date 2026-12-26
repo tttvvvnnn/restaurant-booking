@@ -68,6 +68,7 @@ Page = Literal["home", "menu", "drinks"]
 class Site(BaseModel):
     id: str
     name: str
+    timezone: str
 
 
 class Section(BaseModel):
@@ -309,7 +310,7 @@ def sites(request: Request, response: Response) -> list[Site]:
         admin(db, request)
         rows = db.scalars(select(VenueRecord).where(VenueRecord.id.in_(SITES))
                           .order_by(VenueRecord.id))
-        return [Site(id=row.id, name=row.name) for row in rows]
+        return [Site(id=row.id, name=row.name, timezone=row.timezone) for row in rows]
 
 
 @router.get("/sites/{site}/sections")
@@ -498,6 +499,8 @@ def preview_asset(site: str, preview_id: UUID, name: str, request: Request) -> R
     published = data.get("published")
     version = published.get("version") if isinstance(published, dict) else None
     if ext == "webp" and re.fullmatch(r"[a-f0-9]{64}", name[:-5]):
+        if name[:-5] not in dumps(data):
+            raise error(404, "cms_missing", "Файл не найден.")
         from app.cms_media import read_asset
 
         return read_asset(site, name[:-5], "image", PREVIEW_HEADERS)

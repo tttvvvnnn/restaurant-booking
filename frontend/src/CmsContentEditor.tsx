@@ -27,7 +27,25 @@ const fields = [
   ['detail', 'Полное описание', 6000], ['conditions', 'Условия', 6000],
 ] as const
 
-export function CmsContentEditor({ draft, section, site, request }: { draft: Draft; section: ContentSection; site: string; request: BookingCall }) {
+function wallTime(instant: Date, zone: string) {
+  const values = Object.fromEntries(new Intl.DateTimeFormat('sv-SE', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(instant).map(part => [part.type, part.value]))
+  return values.year + '-' + values.month + '-' + values.day + 'T' + values.hour + ':' + values.minute
+}
+
+function scheduledTime(value: string, zone: string) {
+  const wall = Date.parse(value + 'Z')
+  const candidates = [-86400000, 0, 86400000].map(offset => {
+    const probe = wall + offset
+    return wall + probe - Date.parse(wallTime(new Date(probe), zone) + 'Z')
+  })
+  const instant = candidates.filter(stamp => wallTime(new Date(stamp), zone) === value).sort((a, b) => a - b)[0]
+  return instant === undefined ? undefined : new Date(instant).toISOString()
+}
+
+export function CmsContentEditor({ draft, section, site, request, zone }: { draft: Draft; section: ContentSection; site: string; request: BookingCall; zone: string }) {
   const [query, setQuery] = useState('')
   const [archive, setArchive] = useState(false)
   const [dragged, setDragged] = useState<string>()
@@ -88,6 +106,12 @@ export function CmsContentEditor({ draft, section, site, request }: { draft: Dra
             onChange={event => edit(entry.id, { visible: event.target.checked })} /> Показывать</label>
         </div>
         {gallery ? <>
+          {entry.photo && /^[a-f0-9]{64}$/.test(entry.photo) && <a target="_blank" rel="noreferrer"
+            href={'/api/v1/cms/sites/' + encodeURIComponent(site) + '/media/' + entry.photo + '/image'}>
+            <img src={'/api/v1/cms/sites/' + encodeURIComponent(site) + '/media/' + entry.photo + '/thumb'}
+              width={160} alt={entry.alt ?? ''} loading="lazy" />
+            Увеличить
+          </a>}
           <label>Подпись <input value={entry.caption ?? ''} maxLength={400} onChange={event => edit(entry.id, { caption: event.target.value })} /></label>
           <label>Alt-текст <input value={entry.alt ?? ''} maxLength={400} onChange={event => edit(entry.id, { alt: event.target.value })} /></label>
         </> : <>
@@ -101,10 +125,13 @@ export function CmsContentEditor({ draft, section, site, request }: { draft: Dra
           <CmsImagePicker site={site} request={request} onSelect={ids => edit(entry.id, { photo: ids[0] })} />
           {section === 'events' && <label>Стоимость <input value={entry.price ?? ''} maxLength={400}
             onChange={event => edit(entry.id, { price: event.target.value })} /></label>}
-          {(['startsAt', 'endsAt'] as const).map(key => <label key={key}>{key === 'startsAt' ? 'Начало (UTC)' : 'Окончание (UTC)'}
-            <input type="datetime-local" value={entry[key]?.slice(0, 16) ?? ''} onChange={event => {
+          {(['startsAt', 'endsAt'] as const).map(key => <label key={key}>{(key === 'startsAt' ? 'Начало' : 'Окончание') + ' (' + zone + ')'}
+            <input type="datetime-local" value={entry[key] ? wallTime(new Date(entry[key]), zone) : ''} onChange={event => {
               const time = event.target.value
-              edit(entry.id, { [key]: time ? new Date(time + 'Z').toISOString() : null })
+              const stamp = time ? scheduledTime(time, zone) : null
+              event.target.setCustomValidity(stamp === undefined ? 'Это время отсутствует в часовом поясе заведения.' : '')
+              if (stamp === undefined) event.target.reportValidity()
+              else edit(entry.id, { [key]: stamp })
             }} />
           </label>)}
           <button className="secondary" onClick={() => save([...entries, { ...entry, id: crypto.randomUUID(), visible: false }])}>Дублировать</button>

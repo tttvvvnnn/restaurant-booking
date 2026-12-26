@@ -1,10 +1,10 @@
-import { listMedia, mediaFile, uploadMedia } from "../shared/guest/media-library.mjs";
+import { deleteUpload, listMedia, mediaFile, updateMedia, uploadMedia } from "../shared/guest/media-library.mjs";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { projectPublication } from "../shared/guest/publication-projection.mjs";
-import { activatePublication, activePublication, PublicationRejected, verifyCandidateMedia } from "../shared/guest/storage.mjs";
+import { activatePublication, activePublication, assertUploadUnpublished, PublicationRejected, verifyCandidateMedia } from "../shared/guest/storage.mjs";
 
 const root = resolve(process.env.CONTENT_DIR ?? "/content");
 const maxBody = 16 * 1024 * 1024;
@@ -36,6 +36,27 @@ async function parsedBody(request) {
 }
 
 const server = createServer(async (request, response) => {
+  const deletion = /^\/internal\/media\/(bar|italia)\/([a-f0-9]{64})$/.exec(request.url ?? "");
+  if (deletion && request.method === "PATCH") {
+    const [, site, id] = deletion;
+    try {
+      reply(response, 200, await updateMedia(join(root, site), id, await parsedBody(request)));
+    } catch (error) {
+      request.resume();
+      reply(response, error.code === "ENOENT" ? 404 : error.status ?? 422, { code: "media_edit_failed" });
+    }
+    return;
+  }
+  if (deletion && request.method === "DELETE") {
+    const [, site, id] = deletion;
+    try {
+      await deleteUpload(join(root, site), id, () => assertUploadUnpublished(root, site, id));
+      reply(response, 200, { id });
+    } catch (error) {
+      reply(response, error.status ?? 503, { code: "media_delete_failed", reference: error.reference });
+    }
+    return;
+  }
   const asset = /^\/internal\/media\/(bar|italia)\/([a-f0-9]{64})\/(thumb|image|original)$/.exec(request.url ?? "");
   if (asset && request.method === "GET") {
     try {

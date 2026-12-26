@@ -472,3 +472,15 @@ export async function seed(root, id, seedDir) {
   if (!states.some((state) => state.data))
     await publish(root, id, snapshot.version);
 }
+
+export async function assertUploadUnpublished(root, id, assetId) {
+  const dir = venuePath(root, id);
+  const states = await Promise.all(journals.map((name) => readJournal(dir, name, id)));
+  if (!states[0].data || states.some(({ invalid }) => invalid)) {
+    throw Object.assign(Error("Publication history unavailable"), { status: 503 });
+  }
+  const containing = combine(states).history.find((entry) => JSON.stringify(entry).includes(assetId));
+  if (containing) throw Object.assign(Error("Asset is published"), {
+    status: 409, reference: containing.snapshot.version,
+  });
+}
