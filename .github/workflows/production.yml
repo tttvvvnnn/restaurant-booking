@@ -45,8 +45,9 @@ jobs:
           target="$SSH_USER@$SSH_HOST"
           release_id="$RELEASE_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           ssh "${ssh_options[@]}" "$target" 'test -f "$HOME/rest-bot/.env"'
+          bundle_sha="$(sha256sum "$RUNNER_TEMP/promotion/production.tar" | cut -d ' ' -f1)"
           scp "${ssh_options[@]}" "$RUNNER_TEMP/promotion/production.tar" "$target:rest-bot/upload-$release_id.tar"
           python3 .github/scripts/release-promotion.py latest "$RELEASE_TAG" "$RELEASE_SHA"
           # shellcheck disable=SC2029
           printf '%s\n' "$GH_TOKEN" | ssh "${ssh_options[@]}" "$target" \
-            "bash -c 'script=\$(tar -xOf rest-bot/upload-$release_id.tar receive.sh) && bash -c \"\$script\" receive $release_id $GITHUB_ACTOR rest-bot'"
+            "bash -c 'printf \"%s  %s\\n\" $bundle_sha rest-bot/upload-$release_id.tar | sha256sum -c --status && script=\$(tar -xOf rest-bot/upload-$release_id.tar receive.sh) && bash -c \"\$script\" receive $release_id $GITHUB_ACTOR rest-bot'"

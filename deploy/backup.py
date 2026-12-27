@@ -145,7 +145,7 @@ class Backup:
         self.phase = "free-space"
         self.space(size * 3)
 
-    def restore(self, path, target=None, legacy_revision=None):
+    def restore(self, path, target=None, legacy_revision=None, *, validate_cms=False):
         match = NAME.fullmatch(path.name)
         if match:
             check(match[1] == self.env and match[5] == digest(path))
@@ -165,6 +165,13 @@ class Backup:
                 self.db("pg_restore", "-U", "booking", "-d", database, "--single-transaction",
                         "--exit-on-error", "--no-owner", stdin=stream)
             check(self.sql(database, CHECK_SQL) == revision)
+            if validate_cms:
+                prepared = self.sql(database, """
+                    SELECT (SELECT count(*) FROM cms_publication WHERE state = 'prepared')
+                         + (SELECT count(*) FROM cms_chooser_publication WHERE state = 'prepared')
+                """)
+                if prepared != "0":
+                    raise BackupDiagnostic("cms-backup: archived database contains an unfinished publication")
             keep = target is not None
         finally:
             if not keep:
@@ -278,18 +285,22 @@ class Backup:
 
     def monitor(self):
         ok = True
-        keys = ["local"]
+        import cms_backup
+
+        keys = ["cms_local" if cms_backup.enabled(self.root) else "local"]
         if self.cfg.get("s3", {}).get("enabled") is True:
             keys.append("external")
         for key in keys:
             record = self.status.get(key, {})
             timestamp = record.get("last_success")
             fresh = timestamp and 0 <= (now() - datetime.fromisoformat(timestamp)).total_seconds() <= 26 * 3600
-            if key == "local" and fresh:
-                path = self.directory / record["archive"]
-                match = NAME.fullmatch(path.name)
+            if key in {"local", "cms_local"} and fresh:
+                archive = record.get("archive", "")
+                path = self.directory / archive
+                pattern = cms_backup.NAME if key == "cms_local" else NAME
+                match = pattern.fullmatch(archive)
                 try:
-                    fresh = match and path.is_file() and not path.is_symlink() and digest(path) == match[5]
+                    fresh = match and path.is_file() and not path.is_symlink() and digest(path) == match.groups()[-1]
                 except OSError:
                     fresh = False
             if key == "external":
@@ -356,7 +367,7 @@ class Backup:
         actual = self.head(aws, key)
         check(all(field in actual and actual[field] == value for field, value in obj["head"].items()))
 
-    def upload(self, path):
+    def upload(self, path, *, rotate=True):
         self.phase = "external-configuration"
         prefix, identity, aws = self.storage()
         fingerprint = self.cfg["s3"]["fingerprint"]
@@ -390,7 +401,7 @@ class Backup:
         # An interrupted upload must never displace a known good weekly/monthly copy.
         ledger = self.status.setdefault("verified_uploads", {})
         verified = (set(ledger.get(identity, [])) & names) | {path.name}
-        for old in obsolete(verified, self.env, "daily", self.cfg):
+        for old in obsolete(verified, self.env, "daily", self.cfg) if rotate else ():
             if old != path.name:
                 aws("delete-object", "--key", prefix + old + ".gpg")
                 verified.remove(old)
@@ -398,11 +409,19 @@ class Backup:
         return {"storage": identity, "key": key, "head": metadata}
 
     def backup(self, before):
-        key = "before" if before else "local"
+        import cms_backup
+
+        full = cms_backup.enabled(self.root)
+        key = ("cms_before" if before else "cms_local") if full else ("before" if before else "local")
         try:
             self.inspect()
             self.phase = "postgres"
-            path = self.create("before" if before else "daily")
+            kind = "before" if before else "daily"
+            if full:
+                self.phase = "cms-backup"
+                path = cms_backup.create(self, kind, digest, commit, run, now().strftime(STAMP))
+            else:
+                path = self.create(kind)
         except Exception:
             try:
                 self.record(key, False)
@@ -418,7 +437,7 @@ class Backup:
             self.save()
             return
         try:
-            obj = self.upload(path)
+            obj = self.upload(path, rotate=False) if full else self.upload(path)
         except Exception:
             self.record("external", False)
             raise
@@ -429,7 +448,7 @@ class Backup:
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["daily", "before", "preflight", "restore", "verify", "monitor", "status"])
+    parser.add_argument("action", choices=["daily", "before", "preflight", "restore", "verify", "monitor", "status", "verify-cms", "extract-cms"])
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("target", nargs="?")
     parser.add_argument("--legacy-revision")
@@ -463,6 +482,18 @@ def execute(job, args):
     if args.action == "preflight":
         job.inspect()
         job.verify_backup_space()
+        import cms_backup
+
+        if cms_backup.enabled(job.root):
+            job.space(3 * (cms_backup.estimate(job.root / "public-sites/content")
+                           + int(job.sql("booking", "SELECT pg_database_size(current_database())"))))
+    elif args.action in ("verify-cms", "extract-cms"):
+        import cms_backup
+
+        job.inspect()
+        check(args.archive and (args.action == "verify-cms" or args.target))
+        cms_backup.verify(job, args.archive, digest, Path(args.target) if args.action == "extract-cms" else None)
+        print("CMS archive and isolated database restore validated")
     elif args.action == "status":
         print(json.dumps(job.status, indent=2))
     elif args.action == "monitor":
