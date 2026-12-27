@@ -3,14 +3,18 @@ name: CI and staging
 on:
   pull_request:
   push:
-    branches: ['**']
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  application-checks:
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -56,19 +60,6 @@ jobs:
           bash ../.github/scripts/test-backup-postgres.sh "${{ job.services.postgres.id }}"
           uv run --locked pytest
           uv run --locked python export_openapi.py > openapi.json
-      - name: Check authentication dependencies in the backend image
-        run: |
-          docker build --tag booking-api:ci-auth backend
-          docker run --rm --network none booking-api:ci-auth python -c \
-            'from app.main import app; from httpx2 import Client; from joserfc import jwt; from authlib.integrations.httpx_client import OAuth2Client; assert OAuth2Client.__mro__.count(Client) == 1; assert "/api/v1/auth/desktop/callback" in app.openapi()["paths"]'
-      - name: Check isolated Astro preview image
-        run: |
-          docker build --tag cms-preview:ci -f websites/Dockerfile.preview websites
-          bash .github/scripts/test-cms-preview.sh cms-preview:ci
-      - name: Check isolated CMS publisher image
-        run: |
-          docker build --tag cms-publisher:ci -f websites/Dockerfile.publisher websites
-          bash .github/scripts/test-cms-publisher.sh cms-publisher:ci cms-preview:ci
       - name: Generate TypeScript API types
         working-directory: frontend
         run: |
@@ -130,6 +121,38 @@ jobs:
           path: |
             backend/openapi.json
             frontend/src/api-schema.d.ts
+
+  image-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check authentication dependencies in the backend image
+        run: |
+          docker build --tag booking-api:ci-auth backend
+          docker run --rm --network none booking-api:ci-auth python -c \
+            'from app.main import app; from httpx2 import Client; from joserfc import jwt; from authlib.integrations.httpx_client import OAuth2Client; assert OAuth2Client.__mro__.count(Client) == 1; assert "/api/v1/auth/desktop/callback" in app.openapi()["paths"]'
+      - name: Check isolated Astro preview image
+        run: |
+          docker build --tag cms-preview:ci -f websites/Dockerfile.preview websites
+          bash .github/scripts/test-cms-preview.sh cms-preview:ci
+      - name: Check isolated CMS publisher image
+        run: |
+          docker build --tag cms-publisher:ci -f websites/Dockerfile.publisher websites
+          bash .github/scripts/test-cms-publisher.sh cms-publisher:ci cms-preview:ci
+
+  verify:
+    if: always()
+    needs: [application-checks, image-checks]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require successful application and image checks
+        env:
+          APPLICATION_RESULT: ${{ needs.application-checks.result }}
+          IMAGE_RESULT: ${{ needs.image-checks.result }}
+        run: |
+          set -euo pipefail
+          test "$APPLICATION_RESULT" = success
+          test "$IMAGE_RESULT" = success
 
   release:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
