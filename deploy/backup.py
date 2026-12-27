@@ -145,7 +145,7 @@ class Backup:
         self.phase = "free-space"
         self.space(size * 3)
 
-    def restore(self, path, target=None, legacy_revision=None):
+    def restore(self, path, target=None, legacy_revision=None, *, validate_cms=False):
         match = NAME.fullmatch(path.name)
         if match:
             check(match[1] == self.env and match[5] == digest(path))
@@ -165,6 +165,13 @@ class Backup:
                 self.db("pg_restore", "-U", "booking", "-d", database, "--single-transaction",
                         "--exit-on-error", "--no-owner", stdin=stream)
             check(self.sql(database, CHECK_SQL) == revision)
+            if validate_cms:
+                prepared = self.sql(database, """
+                    SELECT (SELECT count(*) FROM cms_publication WHERE state = 'prepared')
+                         + (SELECT count(*) FROM cms_chooser_publication WHERE state = 'prepared')
+                """)
+                if prepared != "0":
+                    raise BackupDiagnostic("cms-backup: archived database contains an unfinished publication")
             keep = target is not None
         finally:
             if not keep:

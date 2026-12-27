@@ -1,5 +1,6 @@
 import hashlib
 import io
+import signal
 import sys
 import tarfile
 import tempfile
@@ -41,9 +42,9 @@ class BackupTest(unittest.TestCase):
             verified = archive.rename(root / f"staging-cms-daily-20261226T120000000000Z-{expected_hash}.tar")
             restored = []
             job = SimpleNamespace(env="staging", directory=root, space=lambda size: None,
-                                  restore=lambda path, legacy_revision: restored.append((checksum(path), legacy_revision)))
+                                  restore=lambda path, legacy_revision, validate_cms: restored.append((checksum(path), legacy_revision, validate_cms)))
             cms_backup.verify(job, verified, checksum)
-            self.assertEqual(restored, [(checksum(dump), "revision")])
+            self.assertEqual(restored, [(checksum(dump), "revision", True)])
             (content / "chooser/published.json").write_text("different bytes")
             corrupt = root / "corrupt.tar"
             cms_backup.pack(corrupt, dump, content, checksums, "revision", cms_backup.tree(content))
@@ -80,10 +81,10 @@ class BackupTest(unittest.TestCase):
                 active = True
             return b""
 
-        with self.assertRaisesRegex(RuntimeError, "synthetic database failure"):
+        with self.assertRaisesRegex(InterruptedError, "CMS backup interrupted"):
             with cms_backup.quiet_publisher(SimpleNamespace(project="test"), "daily", run):
                 self.assertFalse(active)
-                raise RuntimeError("synthetic database failure")
+                signal.raise_signal(signal.SIGTERM)
         self.assertTrue(active)
         self.assertEqual([cmd[-1] for cmd in commands if cmd[1] in {"start", "stop"}],
                          [container, container])

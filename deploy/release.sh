@@ -42,7 +42,10 @@ compose_release() {
     fi
     local publisher_args=()
     if publisher_services "$dir"; then
-      source "$dir/publisher.env"
+      local publisher_reference
+      publisher_reference="$(cat "$dir/publisher.env")"
+      [[ "$publisher_reference" == PUBLISHER_IMAGE=* ]]
+      PUBLISHER_IMAGE="${publisher_reference#PUBLISHER_IMAGE=}"
       [[ "$PUBLISHER_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+/cms-publisher@sha256:[a-f0-9]{64}$ ]]
       export PUBLISHER_IMAGE
       export CMS_PRODUCTION_PUBLISHER_APPROVED

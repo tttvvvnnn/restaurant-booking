@@ -1,6 +1,7 @@
 """Verified PostgreSQL + CMS archives. Uses the caller's deployment lock."""
 import json
 import re
+import signal
 import stat
 import tarfile
 import tempfile
@@ -86,7 +87,7 @@ def verify(job, path, checksum, destination=None):
     with tempfile.TemporaryDirectory(dir=job.directory) as tmp:
         isolated = Path(tmp)
         revision = extract(path, isolated, checksum)
-        job.restore(isolated / "database.dump", legacy_revision=revision)
+        job.restore(isolated / "database.dump", legacy_revision=revision, validate_cms=True)
         if destination is not None:
             # Export verified data to a new directory. No active storage is replaced.
             destination.mkdir(mode=0o700, exist_ok=False)
@@ -111,14 +112,25 @@ def quiet_publisher(job, kind, run):
     container = active[0].decode("ascii")
     if not re.fullmatch(r"[a-f0-9]{12,64}", container):
         raise ValueError("Invalid publisher container identity")
+    def interrupt(signum, frame):
+        raise InterruptedError("CMS backup interrupted")
+
+    handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         run(["docker", "stop", "--time", "25", container], timeout=40)
         if active_publishers(job, run):
             raise ValueError("CMS publisher did not stop")
         yield
     finally:
-        if not active_publishers(job, run):
+        try:
+            # Docker start is idempotent for this exact container. Recovery
+            # must not depend on a second project-wide inventory succeeding.
+            for sig in handlers:
+                signal.signal(sig, signal.SIG_IGN)
             run(["docker", "start", container], timeout=30)
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
 
 
 def create(job, kind, checksum, commit, run, stamp):

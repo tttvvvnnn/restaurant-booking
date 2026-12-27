@@ -4,7 +4,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import sys
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -49,6 +48,16 @@ class BackupTests(unittest.TestCase):
         self.assertFalse(report["skipped"])
         self.assertTrue(current.exists() and fallback.exists() and bad.exists())
         self.assertFalse(redundant.exists())
+
+    def test_cms_restore_rejects_pending_publications_and_drops_temp_db(self):
+        dump = self.root / "database.dump"
+        dump.write_bytes(b"synthetic")
+        with patch.object(self.job, "db") as db, patch.object(
+            self.job, "sql", side_effect=["revision", "1"],
+        ):
+            with self.assertRaisesRegex(b.BackupDiagnostic, "unfinished publication"):
+                self.job.restore(dump, legacy_revision="revision", validate_cms=True)
+        self.assertEqual(db.call_args.args[0], "dropdb")
 
     def test_corrupt_latest_in_day(self):
         self.damaged_period(timedelta(days=1), timedelta(minutes=5))

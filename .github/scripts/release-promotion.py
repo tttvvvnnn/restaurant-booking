@@ -201,6 +201,10 @@ def prepare(args):
     with tarfile.open(args.directory / "release.tar", "r:") as staged:
         compose, image_env = read_bundle(staged, repo, run_id, sha, tag, attempts)
         publisher = publisher_bundle(staged, repo)
+        if publisher:
+            overlay = "compose.staging-publisher.yml"
+            require(publisher[overlay] == (Path("deploy") / overlay).read_bytes(),
+                    "Publisher overlay differs from the trusted deployment definition")
     ensure_latest(tag, sha)
     # Keep the verified Compose file and digest bytes. Always use the current safe rollback scripts.
     with tarfile.open(args.directory / "production.tar", "w") as bundle:
