@@ -87,7 +87,7 @@ export function CmsContentEditor({ draft, section, site, request, zone, publishe
     (entry.title ?? entry.caption ?? entry.alt ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase()))
 
   return <section className="cms-panel">
-    <div className="cms-actions">
+    <div className="cms-actions cms-filters">
       <label>Поиск <input value={query} onChange={event => setQuery(event.target.value)} /></label>
       {!gallery && !archive && <label>Статус <select aria-label="Статус" value={status} onChange={event => setStatus(event.target.value)}>
         <option value="">Все статусы</option>

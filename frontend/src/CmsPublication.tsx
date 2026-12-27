@@ -104,10 +104,13 @@ export function CmsPublication({ request, site, active, locked, dirty, ready, re
 
   if (!ready) return null
   return <>
+    <section className="cms-editor-group" aria-label="Публикация">
+    <strong>Публикация</strong>
     {state && <span className="cms-status" role="status">{changed.length
       ? 'Неопубликованных разделов: ' + changed.length
-      : 'Опубликовано'}{current?.publishedAt && ' · ' + date(current.publishedAt)}
-      {current?.publishedBy && ' · ' + current.publishedBy}</span>}
+      : 'Опубликовано'}</span>}
+    <small>Публикация обновит сайт.</small>
+    <div className="cms-actions">
     {loadError && <button className="secondary" onClick={refresh}>Проверить публикации</button>}
     {state && <>
       <button className="secondary" disabled={locked || loadError} onClick={() => {
@@ -116,7 +119,12 @@ export function CmsPublication({ request, site, active, locked, dirty, ready, re
       <button className="cms-publish-button" disabled={locked || loadError || (!changed.length && !dirty)}
         onClick={() => { setNotice(''); selectCurrent(); setPanel('publish') }}>Опубликовать</button>
     </>}
+    </div>
+    {current?.publishedAt && <details className="cms-editor-details"><summary>Последняя публикация</summary>
+      <small>{date(current.publishedAt)}{current.publishedBy && ' · ' + current.publishedBy}</small>
+    </details>}
     {notice && <span role="status">{notice}</span>}
+    </section>
     {panel && <Sheet onClose={close} className="cms-work cms-publication-sheet">
       <SheetTitle>{panel === 'publish' ? 'Публикация сайта' : 'История публикаций'}</SheetTitle>
       <p>{site.name}{domain && ' · ' + domain}{!domain && panel === 'publish' && ' · Текущая версия ' + state?.version}</p>
@@ -132,8 +140,8 @@ export function CmsPublication({ request, site, active, locked, dirty, ready, re
         }, 'Не удалось подтвердить публикацию. Повторите попытку в этой панели.')}>Подтвердить публикацию</button>
       </> : <>
         <div className="cms-actions">
-          <button className="secondary" disabled={busy || !changed.includes(active)} onClick={selectCurrent}>Текущий раздел</button>
-          <button className="secondary" disabled={busy || !changed.length} onClick={() => setSelected(changed)}>Опубликовать всё</button>
+          <button className="secondary" disabled={busy || !changed.includes(active)} onClick={selectCurrent}>Выбрать текущий раздел</button>
+          <button className="secondary" disabled={busy || !changed.length} onClick={() => setSelected(changed)}>Выбрать все изменённые</button>
         </div>
         <fieldset className="cms-publication-checks" disabled={busy}>
           <legend>Выберите разделы</legend>

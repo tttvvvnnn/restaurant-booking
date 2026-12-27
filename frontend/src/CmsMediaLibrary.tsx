@@ -105,8 +105,8 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
     (!usageFilter || usage[file.id] !== undefined && Boolean(usage[file.id].length) === (usageFilter === 'used')))
     .sort((a, b) => sort === 'size' ? b.bytes - a.bytes : a.name.localeCompare(b.name, 'ru'))
 
-  return <section className="cms-panel">
-    <div className="cms-actions">
+  return <section className="cms-panel cms-media-library">
+    <div className="cms-actions cms-filters">
       <label>Поиск <input value={query} onChange={event => setQuery(event.target.value)} /></label>
       <label>Тип <select value={kind} onChange={event => setKind(event.target.value)}>
         <option value="">Все типы</option><option value="image">Изображения</option><option value="pdf">PDF</option>
@@ -119,7 +119,7 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
       </select></label>
       <button className="secondary" onClick={() => setGrid(!grid)}>{grid ? 'Список' : 'Сетка'}</button>
     </div>
-    <div className="cms-notice" onDragOver={event => event.preventDefault()} onDrop={event => {
+    <div className="cms-upload" onDragOver={event => event.preventDefault()} onDrop={event => {
       event.preventDefault()
       void upload(event.dataTransfer.files)
     }}>
@@ -133,18 +133,20 @@ export function CmsMediaLibrary({ site, request }: { site: string; request: Book
       {uploading && <progress aria-label="Прогресс загрузки" value={uploading.done} max={uploading.total} />}
     </div>
     {error && <p role="alert">{error}</p>}
-    <div style={grid ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 } : undefined}>
+    <div style={grid ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap: 12 } : undefined}>
       {visible.map(file =>
-        <article className="cms-panel" key={file.id}>
+        <article className="cms-panel cms-media-item" key={file.id}>
           {file.kind === 'image' && <img loading="lazy" alt="" width={160}
             src={'/api/v1' + path + '/' + file.id + '/thumb'} />}
-          <strong>{file.name}</strong>
+          <div className="cms-file-heading"><strong>{file.name}</strong>
           <a href={'/api/v1' + path + '/' + file.id + '/original'}
-            target="_blank" rel="noreferrer">Оригинал</a>
+            target="_blank" rel="noreferrer">Оригинал ↗</a></div>
           <p>{Math.ceil(file.bytes / 1024)} КБ {file.width && file.height ? ' · ' + file.width + ' × ' + file.height : ''}</p>
+          <div className="cms-actions">
           <button className="secondary" onClick={() => void navigator.clipboard.writeText(file.id)}>Копировать ID</button>
           <button className="secondary" onClick={() => setEditing(file)}>Сведения</button>
           <button className="secondary" onClick={() => void remove(file)}>Удалить</button>
+          </div>
           {editing?.id === file.id && <form onSubmit={event => { event.preventDefault(); void saveMetadata() }}>
             <label>Название <input required maxLength={255} value={editing.name}
               onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
