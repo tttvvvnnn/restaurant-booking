@@ -124,8 +124,33 @@ jobs:
 
   image-checks:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: booking
+          POSTGRES_DB: booking
+          POSTGRES_PASSWORD: ci-database
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U booking -d booking"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      POSTGRES_PASSWORD: ci-database
+      RUN_POSTGRES_TESTS: "1"
     steps:
       - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.6"
+      - name: Prepare database for publisher recovery test
+        working-directory: backend
+        run: |
+          uv sync --locked --python 3.12
+          uv run --locked alembic upgrade head
       - name: Check authentication dependencies in the backend image
         run: |
           docker build --tag booking-api:ci-auth backend
