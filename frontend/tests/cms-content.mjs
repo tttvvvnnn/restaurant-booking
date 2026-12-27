@@ -191,6 +191,24 @@ export async function checkCmsContent(page, nav) {
   const name = page.getByRole('textbox', { name: 'Название заведения' })
   const kind = page.getByRole('textbox', { name: 'Подзаголовок' })
   await name.waitFor()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    for (const tab of ['Страницы', 'Меню', 'Разделы', 'Контакты', 'Акции', 'Мероприятия', 'Галерея', 'Медиатека']) {
+      await page.getByRole('button', { name: tab, exact: true }).click()
+      const layout = await page.locator('.cms-editor-toolbar').evaluate(toolbar => {
+        const [draft, publication] = Array.from(toolbar.children, element => element.getBoundingClientRect())
+        const workspace = toolbar.closest('.cms-work')
+        return { sideBySide: draft.right + 8 <= publication.left, stacked: draft.bottom + 8 <= publication.top,
+          overflow: workspace.scrollWidth > workspace.clientWidth + 1 }
+      })
+      assert.ok(width === 1440 ? layout.sideBySide : layout.stacked, `Groups overlap at ${tab}, ${width}px`)
+      assert.equal(layout.overflow, false, `Content overflows at ${tab}, ${width}px`)
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.getByRole('button', { name: 'Страницы', exact: true }).click()
+
+  await page.getByRole('button', { name: /^Главная/ }).click()
   await screenshot('pages')
   await kind.fill('Правка, которую отменим')
   await page.getByRole('button', { name: 'Отменить несохранённое' }).click()

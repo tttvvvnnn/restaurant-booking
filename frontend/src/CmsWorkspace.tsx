@@ -285,25 +285,33 @@ export function CmsWorkspace({ site, request }: { site: CmsSite; request: Bookin
     .filter(base => base.updatedAt).sort((a, b) => Date.parse(b.updatedAt!) - Date.parse(a.updatedAt!))[0]
   const label = draft.conflict ? 'Требуется выбор' : draft.busy ? 'Сохраняем…'
     : !draft.online ? 'Связь потеряна' : draft.failure ? 'Не сохранено' : draft.dirty ? 'Изменения ожидают сохранения'
-      : last?.updatedAt ? 'Сохранено в ' + time(last.updatedAt) + ' · ' + last.updatedBy : 'Черновик открыт'
+      : last?.updatedAt ? 'Сохранено в ' + time(last.updatedAt) : 'Черновик открыт'
   const locked = !draft.ready || draft.busy || editing || Boolean(draft.conflict || draft.failure?.blocked) || !draft.online
   if (draft.preview) return <div className="cms-work"><Preview key={draft.preview.id} draft={draft} site={site} page={page} select={selectPage} version={version} /></div>
 
   return <div className="cms-work">
-    <div className="page-heading"><div><h1>Контент сайта</h1><p>{site.name}</p></div>
-      <div className="cms-actions">
+    <div className="page-heading"><div><h1>Контент сайта</h1><p>{site.name}</p></div></div>
+    <div className="cms-editor-toolbar">
+      <section className="cms-editor-group" aria-label="Черновик">
+        <strong>Черновик</strong>
         {draft.ready && <span className={'cms-status' + (draft.failure || draft.conflict || !draft.online ? ' cms-warning' : '')}
           role="status">{label}</span>}
+        <small>Правки в черновике видны в редакторе и предпросмотре.</small>
+        <div className="cms-actions">
         <button className="secondary" disabled={locked} onClick={() => { setVersion(undefined); void draft.flush(true) }}>Предпросмотр</button>
         {draft.canDiscard && <button className="secondary" onClick={draft.discardLocalChanges}>
           Отменить несохранённое
         </button>}
         <button className="primary" disabled={locked || !draft.dirty && !draft.failure}
           onClick={() => void draft.flush()}>Сохранить сейчас</button>
-        <CmsPublication request={request} site={site} active={changedSection} locked={locked} dirty={draft.dirty}
+        </div>
+        {last?.updatedAt && <details className="cms-editor-details"><summary>Сведения о сохранении</summary>
+          <small>{time(last.updatedAt)}{last.updatedBy && ' · ' + last.updatedBy}</small>
+        </details>}
+      </section>
+      <CmsPublication request={request} site={site} active={changedSection} locked={locked} dirty={draft.dirty}
           ready={draft.ready} revisionKey={revisionKey} flush={draft.flush} onChanged={setUnpublished} onPublishedEntries={setPublishedEntries} restore={draft.acceptRestore}
           preview={(value, historicalVersion) => { setVersion(historicalVersion); draft.showPreview(value) }} />
-      </div>
     </div>
     {draft.loadError && <div className="cms-notice" role="alert">
       {draft.loadError} <button className="secondary" onClick={draft.retryLoad}>Повторить</button>

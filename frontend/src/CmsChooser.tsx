@@ -103,11 +103,22 @@ export function CmsChooser({ request }: { request: BookingCall }) {
   const canPublish = page.cards.some(card => card.visible)
   return <div className="cms-work">
     <div className="page-heading"><h1>Страница выбора заведений</h1></div>
-    <div className="cms-actions">
+    <div className="cms-editor-toolbar">
+      <section className="cms-editor-group" aria-label="Черновик">
+      <strong>Черновик</strong>
       <span role="status">{busy ? 'Сохраняем…' : dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</span>
+      <div className="cms-actions">
       <button className="secondary" disabled={dirty || busy || Boolean(conflict)} onClick={() => setPanel('preview')}>Предпросмотр</button>
       <button className="secondary" onClick={() => setPanel('media')}>Медиатека</button>
-      <button className="secondary" disabled={busy || dirty || Boolean(conflict)} onClick={() => {
+      <button className="primary" disabled={!dirty || busy || Boolean(conflict)}
+        onClick={() => void save(page, saved.revision)}>Сохранить сейчас</button>
+      </div>
+      </section>
+      <section className="cms-editor-group" aria-label="Публикация">
+      <strong>Публикация</strong>
+      <small>Публикация обновит страницу выбора заведений.</small>
+      <div className="cms-actions">
+      <button className="primary" disabled={busy || dirty || Boolean(conflict)} onClick={() => {
         void request<Publication>(base + '/publication')
           .then(result => { setPublished(result.snapshot); setPanel('publish') })
           .catch(() => setError('Не удалось загрузить опубликованную версию.'))
@@ -117,8 +128,8 @@ export function CmsChooser({ request }: { request: BookingCall }) {
           .then(result => { setHistory(result.history); setPanel('history') })
           .catch(() => setError('Не удалось загрузить историю.'))
       }}>История публикаций</button>
-      <button className="primary" disabled={!dirty || busy || Boolean(conflict)}
-        onClick={() => void save(page, saved.revision)}>Сохранить сейчас</button>
+      </div>
+      </section>
     </div>
     {error && <p role="alert">{error}</p>}
     {conflict && <div role="alert" className="cms-notice">Черновик изменился в другой вкладке.

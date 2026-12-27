@@ -20,9 +20,9 @@ export function CmsPdf({ site, request, value, onChange }: {
     return () => controller.abort()
   }, [path, request])
   const existing = value && files.find(file => file.id + '.pdf' === value)
-  return <section className="desk-card">
+  return <section className="desk-card cms-pdf">
     <h2>PDF-меню</h2>
-    <label className="cms-field">Документ
+    <label className="cms-field">Текущий документ
       <select value={value ?? "published"} onChange={event => onChange(event.target.value)} disabled={busy}>
         {value === undefined && <option value="published" disabled>Документ из опубликованной версии</option>}
         <option value="">Не показывать PDF</option>
@@ -32,7 +32,7 @@ export function CmsPdf({ site, request, value, onChange }: {
     </label>
     {existing && <a className="secondary" target="_blank" rel="noreferrer"
       href={'/api/v1' + path + '/' + existing.id + '/document'}>Открыть PDF ↗</a>}
-    <label className="cms-field">Загрузить PDF
+    <label className="cms-field cms-upload">Загрузить PDF
       <input type="file" accept=".pdf,application/pdf" disabled={busy} onChange={event => {
         const file = event.target.files?.[0]
         if (!file) return
