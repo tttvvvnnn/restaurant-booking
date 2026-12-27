@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.cms import SITES, admin, error, no_store, site_record
+from app.cms_chooser import ChooserAudit, ChooserDraft, ChooserPublication, draft_row
 from app.cms_models import CmsPreview, CmsSection, CmsSectionRevision
 from app.cms_publication_models import CmsPublication, CmsPublicationAudit
 from app.cms_publications import audit, publisher_url
@@ -27,11 +28,15 @@ MAX_REPLY = 4 * 1024 * 1024
 def authorize(site: str, request: Request) -> None:
     with Session(engine) as db:
         admin(db, request)
-        if site == "chooser":
-            site_record(db, "beer-bar")
-            site_record(db, "restaurant")
-        else:
-            site_record(db, site)
+        authorize_site(db, site)
+
+
+def authorize_site(db: Session, site: str) -> None:
+    if site == "chooser":
+        site_record(db, "beer-bar")
+        site_record(db, "restaurant")
+    else:
+        site_record(db, site)
 
 
 async def file_body(request: Request) -> AsyncIterator[bytes]:
@@ -91,8 +96,21 @@ def media_usage(
     no_store(response)
     with Session(engine) as db:
         _, _, now = admin(db, request)
-        site_record(db, site)
+        authorize_site(db, site)
         return usage(db, site, asset_id, now)
+
+@router.get("/sites/{site}/media/{asset_id}/document", response_class=Response)
+def document(
+    site: str, asset_id: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")], request: Request,
+) -> Response:
+    authorize(site, request)
+    if asset_id not in media_ids(site, "pdf"):
+        raise error(404, "cms_missing", "Документ не найден.")
+    result = read_asset(site, asset_id, "original")
+    result.headers["Content-Type"] = "application/pdf"
+    result.headers["Content-Disposition"] = "inline"
+    result.headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    return result
 
 @router.get("/sites/{site}/media/{asset_id}/{variant}", response_class=Response)
 def asset(
@@ -133,6 +151,10 @@ def read_asset(
 
 
 def image_ids(site: str) -> set[str]:
+    return media_ids(site, "image")
+
+
+def media_ids(site: str, kind: str) -> set[str]:
     base = publisher_url()
     if not base:
         return set()
@@ -149,13 +171,23 @@ def image_ids(site: str) -> set[str]:
                 result.extend(chunk)
         from json import loads
 
-        return {entry["id"] for entry in loads(result) if entry["kind"] == "image"}
+        return {entry["id"] for entry in loads(result) if entry["kind"] == kind}
     except (ValueError, KeyError, TypeError, httpx2.HTTPError) as failure:
         raise error(503, "cms_media_unavailable", "Медиатека временно недоступна.") from failure
 
 
 def usage(db: Session, site: str, asset_id: str, now: datetime) -> list[str]:
     references: list[str] = []
+    if site == "chooser":
+        draft = db.get(ChooserDraft, 1)
+        if draft and asset_id in str(draft.snapshot):
+            references.append("Черновик страницы выбора")
+        pending = db.scalars(select(ChooserPublication.revision).where(
+            ChooserPublication.state == "prepared",
+            cast(ChooserPublication.candidate, Text).contains(asset_id),
+        ))
+        references.extend(f"Незавершённая публикация страницы выбора: {revision}" for revision in pending)
+        return references
     for label, query in (
         ("Черновик", select(CmsSection.key).where(
             CmsSection.site_id == site, cast(CmsSection.data, Text).contains(asset_id))),
@@ -180,7 +212,11 @@ def delete_media(
 ) -> Response:
     with Session(engine) as db, db.begin():
         actor, _, now = admin(db, request, lock=True)
-        site_record(db, site, lock=True)
+        if site == "chooser":
+            authorize_site(db, site)
+            chooser = draft_row(db, lock=True)
+        else:
+            site_record(db, site, lock=True)
         references = usage(db, site, asset_id, now)
         if references:
             raise error(409, "cms_media_in_use", references[0], references=references)
@@ -189,7 +225,7 @@ def delete_media(
             if not base:
                 raise ValueError("Missing publisher URL")
             upstream = httpx2.delete(
-                f"{base}/internal/media/{SITES[site]}/{asset_id}",
+                f"{base}/internal/media/{MEDIA_SCOPES[site]}/{asset_id}",
                 timeout=15, follow_redirects=False, trust_env=False,
             )
             if upstream.status_code == 409:
@@ -198,8 +234,12 @@ def delete_media(
             upstream.raise_for_status()
         except (ValueError, httpx2.HTTPError) as failure:
             raise error(503, "cms_media_unavailable", "Не удалось удалить файл.") from failure
-        audit(db, site, "media_deleted", now, actor.telegram_id,
-              actor.display_name or actor.username or "Администратор", data={"asset": asset_id})
+        if site == "chooser":
+            db.add(ChooserAudit(actor=actor.telegram_id, occurred_at=now, action="media_deleted",
+                                version=str(chooser.snapshot["version"]), revision=chooser.revision))
+        else:
+            audit(db, site, "media_deleted", now, actor.telegram_id,
+                  actor.display_name or actor.username or "Администратор", data={"asset": asset_id})
     return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
 
@@ -229,7 +269,7 @@ def edit_media(
             if not base:
                 raise ValueError("Missing publisher URL")
             upstream = httpx2.patch(
-                f"{base}/internal/media/{SITES[site]}/{asset_id}", json=body.model_dump(),
+                f"{base}/internal/media/{MEDIA_SCOPES[site]}/{asset_id}", json=body.model_dump(),
                 timeout=15, follow_redirects=False, trust_env=False,
             )
             if upstream.status_code == 404:

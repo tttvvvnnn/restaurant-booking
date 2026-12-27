@@ -62,6 +62,8 @@ export async function checkCmsContent(page, nav) {
       }
       return route.fulfill({ json: chooserDraft })
     }
+    if (pathname.startsWith(chooserBase + '/preview/'))
+      return route.fulfill({ contentType: 'text/html', body: '<h1>' + chooserDraft.snapshot.title + '</h1>' })
     if (pathname === chooserBase + '/publication')
       return route.fulfill({ json: { snapshot: chooserPublished, history: [chooserPublished, initialChooser] } })
     if (pathname === chooserBase + '/publish') {
@@ -308,7 +310,7 @@ export async function checkCmsContent(page, nav) {
   await page.getByRole('button', { name: 'Сохранить сейчас' }).click()
   await page.getByRole('status').filter({ hasText: 'Черновик сохранён' }).waitFor()
   await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click()
-  await page.getByRole('heading', { name: 'Куда пойдём?', exact: true }).waitFor()
+  await page.frameLocator('iframe[title="Предпросмотр страницы выбора"]').getByRole('heading', { name: 'Куда пойдём?', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Вернуться к редактору', exact: true }).click()
   const checkboxes = page.getByRole('checkbox', { name: 'Показывать карточку' })
   await checkboxes.nth(1).uncheck()

@@ -1,10 +1,9 @@
 ---
-import { photo } from "../../../shared/guest/data";
-import { sources } from "../../../shared/guest/media";
+import ChooserPage from "../../../shared/guest/ChooserPage.astro";
 import { chooserPage } from "../../../shared/guest/page.mjs";
 const result = await chooserPage();
 if (result instanceof Response) return result;
-const { cfg, snapshot, list } = result;
+const { cfg, snapshot } = result;
 const staging = process.env.PUBLIC_STAGING === "true";
 if (staging) {
   Astro.response.headers.set("X-Site-Component", "chooser");
@@ -14,69 +13,4 @@ if (staging) {
 }
 ---
 
-<!doctype html>
-<html lang="ru">
-  <head>
-    <meta charset="utf-8" />
-    {staging && <meta name="robots" content="noindex, nofollow" />}
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <link
-      rel="preload"
-      as="font"
-      href="/assets/f0.font"
-      type="font/ttf"
-      crossorigin="anonymous"
-    />
-    <link rel="icon" href="data:," />
-    <title>{snapshot.seoTitle || snapshot.title}</title>
-    {snapshot.seoDescription && <meta name="description" content={snapshot.seoDescription} />}
-    <link rel="stylesheet" href="/assets/fonts.css" />
-    <link rel="stylesheet" href="/site.css" />
-    <link rel="stylesheet" href="/layout.css" />
-  </head>
-  <body class="portal" style={snapshot.background && "background-image:url(/assets/chooser/" + snapshot.background + ".webp)"}>
-    <main class="doors">
-      <h1>{snapshot.title}</h1>
-      {snapshot.subtitle && <p>{snapshot.subtitle}</p>}
-      {snapshot.description && <p>{snapshot.description}</p>}
-      <div>
-        {list.map((x) => (
-          <a
-            href={
-              (x.id === "bar" ? cfg.BAR_URL : cfg.ITALIA_URL) ||
-              (x.id === "bar"
-                ? "http://127.0.0.1:4401/"
-                : "http://127.0.0.1:4402/")
-            }
-            class={x.id}
-          >
-            <div class="window">
-              <img
-                srcset={sources(x.hero, x.imageWidths)?.replaceAll(
-                  "/assets/",
-                  "/assets/" + (x.heroScope ?? x.id) + "/",
-                )}
-                sizes="(max-width:700px) 100vw, 50vw"
-                style={x.focus && "object-position:" + x.focus.x + "% " + x.focus.y + "%"}
-                src={photo(x.hero).replace("/assets/", "/assets/" + (x.heroScope ?? x.id) + "/")}
-                alt=""
-              />
-            </div>
-            <div class="invitation">
-              <img
-                class="logo"
-                src={"/assets/" + x.id + "/" + x.logo}
-                alt={x.name}
-              />
-              <div>
-                <h2>{x.name}</h2>
-                <p>{x.intro}</p>
-              </div>
-              <span>{x.button}</span>
-            </div>
-          </a>
-        ))}
-      </div>
-    </main>
-  </body>
-</html>
+<ChooserPage {cfg} {snapshot} {staging} />

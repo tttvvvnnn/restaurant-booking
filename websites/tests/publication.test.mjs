@@ -170,3 +170,34 @@ test("deletion and activation cannot both pass while the same upload is in use",
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("PDF selection is isolated, published only on activation and can be disabled", {
+  skip: process.platform === "win32" && "Durable directory fsync requires Linux",
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), "cms-pdf-"));
+  try {
+    const seedDir = new URL("../seed/", import.meta.url).pathname;
+    await seed(root, "bar", seedDir);
+    await seed(root, "italia", seedDir);
+    const original = await activePublication(root, "bar");
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nxref\n0 0\ntrailer\n<< /Root 1 0 R >>\nstartxref\n42\n%%EOF\n");
+    const offset = pdf.indexOf("xref");
+    const bytes = Buffer.from(pdf.toString().replace("startxref\n42", "startxref\n" + offset));
+    const request = Object.assign(Readable.from([bytes]), { headers: { "x-file-name": "menu.pdf" } });
+    const asset = await uploadMedia(request, join(root, "bar"));
+    const name = asset.id + ".pdf";
+    const next = { ...projectPublication(original, { menu: { pdf: name } }), version: "v2" };
+    assert.deepEqual(next.menu, original.menu);
+    await verifyCandidateMedia(root, "bar", next);
+    assert.equal((await mediaResponse(root, "bar", name)).status, 404);
+    await activatePublication(root, "bar", original.version, next);
+    assert.equal((await mediaResponse(root, "bar", name)).status, 200);
+    assert.equal((await mediaResponse(root, "italia", name)).status, 404);
+    const disabled = { ...projectPublication(next, { menu: { pdf: "" } }), version: "v3" };
+    await activatePublication(root, "bar", "v2", disabled);
+    assert.equal((await published(root, "bar")).pdf, undefined);
+    assert.deepEqual(disabled.menu, original.menu);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

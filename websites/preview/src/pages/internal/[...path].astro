@@ -1,5 +1,7 @@
 ---
 import { resolve } from "node:path";
+import ChooserPage from "../../../../shared/guest/ChooserPage.astro";
+import { chooserDraft } from "../../../../shared/guest/chooser-schema.mjs";
 import Page from "../../../../shared/guest/VenuePage.astro";
 import { withDraftCatalogs } from "../../../../shared/guest/draft-catalog.mjs";
 import { applyEditorialContent } from "../../../../shared/guest/publication-projection.mjs";
@@ -9,11 +11,13 @@ import { snapshotSchema, version } from "../../../../shared/guest/schema.mjs";
 
 const missing = () => new Response(null, { status: 404 });
 const [operation, site, choice, name, extra] = (Astro.params.path ?? "").split("/");
-if (extra || (site !== "bar" && site !== "italia")) return missing();
+if (extra || !["bar", "italia", "chooser"].includes(site)) return missing();
 
 const root = resolve(process.env.CONTENT_DIR ?? ".local-content");
 Astro.response.headers.set("Cache-Control", "private, no-store");
 Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+if (Astro.request.method === "GET" && operation === "chooser-media" && ["bar", "italia"].includes(site) && choice && !name)
+  return mediaResponse(root, site, choice, "chooser");
 if (Astro.request.method === "GET" && operation === "snapshot" && !choice) {
   try {
     return Response.json(await published(root, site), { headers: Astro.response.headers });
@@ -32,6 +36,12 @@ const badInput = () => new Response(null, { status: 422 });
 const payload = await Astro.request.json().catch(() => undefined);
 if (!payload || typeof payload !== "object") return badInput();
 const { published: original, draft, prefix } = payload;
+const isChooser = site === "chooser";
+const chooser = isChooser ? chooserDraft.safeParse(draft) : undefined;
+if (isChooser && (!chooser?.success || typeof prefix !== "string" ||
+    !/^\/api\/v1\/cms\/chooser\/preview\/[0-9]+$/.test(prefix))) return badInput();
+let venue;
+if (!isChooser) {
 const result = snapshotSchema.safeParse(original);
 if (!result.success || !draft?.structure || !draft.contacts ||
     !Array.isArray(draft.structure.order)) return badInput();
@@ -43,7 +53,7 @@ const allowedPrefix = new RegExp(
 if (snapshot.id !== site || typeof prefix !== "string" || !allowedPrefix.test(prefix))
   return missing();
 const { order, ...modules } = draft.structure;
-const venue = projectVenue(applyEditorialContent(withDraftCatalogs({
+venue = projectVenue(applyEditorialContent(withDraftCatalogs({
   ...snapshot,
   ...draft.hero,
   ...draft.about,
@@ -54,6 +64,8 @@ const venue = projectVenue(applyEditorialContent(withDraftCatalogs({
   order,
   modules: { ...snapshot.modules, ...modules, contacts: true },
 }, draft), draft));
+}
 ---
 
-<Page venue={venue} page={choice} previewPrefix={prefix} />
+{chooser?.success ? <ChooserPage snapshot={chooser.data} previewPrefix={prefix} /> :
+  <Page venue={venue!} page={choice} previewPrefix={prefix} />}

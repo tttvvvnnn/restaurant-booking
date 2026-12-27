@@ -57,6 +57,7 @@ export async function venuePage(id, path) {
     if (
       page !== "home" &&
       (snapshot.modules[page] === false ||
+        !(page === "menu" ? snapshot.pdf : snapshot.drinksPdf) &&
         !displayCatalog(snapshot[page]).some((category) => category.items.length))
     )
       return missing();

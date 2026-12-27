@@ -8,6 +8,7 @@ import { CmsPublication } from './CmsPublication'
 import { CmsContentEditor, type ContentSection } from './CmsContentEditor'
 import { CmsMediaLibrary } from './CmsMediaLibrary'
 import { CmsImagePicker } from './CmsImagePicker'
+import { CmsExcel, CmsPdf } from './CmsCatalogFiles'
 import './cms.css'
 
 type Tab = 'pages' | 'sections' | 'contacts' | 'menus' | ContentSection | 'media'
@@ -166,6 +167,11 @@ function Menus({ draft, page, select, onEditingChange, site, request }: {
       {(['menu', 'drinks'] as const).map(id => <button key={id} className="secondary"
         aria-pressed={page === id} onClick={() => select(id)}>{menuTitle(draft, id)}</button>)}
     </div>
+    <CmsPdf key={page} site={site} request={request}
+      value={draft.drafts[page]?.values[page === 'menu' ? 'pdf' : 'drinksPdf'] as string | undefined}
+      onChange={value => draft.setField(page, page === 'menu' ? 'pdf' : 'drinksPdf', value)} />
+    <CmsExcel key={"excel-" + key} site={site} catalog={key} request={request}
+      locked={draft.dirty || draft.busy || Boolean(draft.conflict)} onApply={draft.acceptImported} />
     <CmsMenuEditor key={key} media={{ site, request }} value={categoriesFrom(catalog.categories)} photos={list(catalog.photos)}
       disabled={draft.busy} onEditingChange={onEditingChange} onChange={value => draft.setField(key, 'categories', value as Value)} />
   </>

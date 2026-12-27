@@ -150,6 +150,10 @@ try {
           menu: [],
           modules: { ...original.modules, drinks: false },
         };
+        // A PDF is now a valid menu even without interactive catalog items.
+        // Clear it too when testing a venue with no published menu.
+        delete disabled.pdf;
+        delete disabled.drinksPdf;
         await writeFile(
           join(root, id, "versions", "v2.json"),
           JSON.stringify(disabled),

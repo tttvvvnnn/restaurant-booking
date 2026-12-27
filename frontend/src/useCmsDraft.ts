@@ -200,6 +200,18 @@ export function useCmsDraft(site: string, request: BookingCall, editing = false)
     canDiscard: dirty && !busy && !waiting.current, discardLocalChanges,
     resetPreview: () => setPreview(undefined), previewPage: client.previewPage,
     retryLoad: () => { if (scope.current) void load(scope.current.signal) },
+    acceptImported: (saved: CmsSection) => {
+      const current = latest.current[saved.key]
+      if (!current || saved.revision < current.base.revision) return
+      const local = changes(current.base.data, current.values)
+      const overlapping = Object.keys(local).filter(field =>
+        !same(current.base.data[field], saved.data[field]) && !same(local[field], saved.data[field]))
+      if (overlapping.length) {
+        setConflict({ current: saved, fields: overlapping })
+        return
+      }
+      putDrafts({ ...latest.current, [saved.key]: { base: saved, values: { ...saved.data, ...local } } })
+    },
     acceptRestore: (sections: CmsSection[]) => {
       putDrafts(Object.fromEntries(sections.map(base => [base.key, { base, values: base.data }])))
       setFailure(undefined)

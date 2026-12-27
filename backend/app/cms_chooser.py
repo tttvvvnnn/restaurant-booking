@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.access import db_now
-from app.cms import admin, error, no_store, site_record
+from app.cms import ASSETS, MEDIA, PREVIEW_HEADERS, admin, error, no_store, renderer, site_record
 from app.cms_publications import publisher_url
 from app.db import Base, engine
 
@@ -241,3 +241,57 @@ def restore_chooser(body: RestoreChooser, request: Request, response: Response) 
         db.add(ChooserAudit(actor=actor, occurred_at=now, action="restored",
                             version=body.version, revision=row.revision))
         return Draft(revision=row.revision, snapshot=row.snapshot)
+
+
+def preview_snapshot(revision: int, request: Request) -> dict[str, object]:
+    with Session(engine) as db:
+        access(db, request)
+        row = db.get(ChooserDraft, 1)
+        if row is None or row.revision != revision:
+            raise error(409, "chooser_preview_stale", "Черновик изменился. Откройте предпросмотр снова.")
+        return row.snapshot
+
+
+@router.get("/preview/{revision}", response_class=Response)
+def preview_html(revision: int, request: Request) -> Response:
+    draft = preview_snapshot(revision, request)
+    prefix = f"/api/v1/cms/chooser/preview/{revision}"
+    html = renderer("/internal/render/chooser/home", payload={"draft": draft, "prefix": prefix})
+    return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
+
+
+@router.get("/preview/{revision}/assets/{name}", response_class=Response)
+def preview_css(revision: int, name: str, request: Request) -> Response:
+    preview_snapshot(revision, request)
+    if name not in ASSETS:
+        raise error(404, "chooser_missing", "Файл не найден.")
+    prefix = "/assets/" if name == "fonts.css" or name.endswith(".font") else "/"
+    return Response(renderer(prefix + name), media_type=ASSETS[name], headers=PREVIEW_HEADERS)
+
+
+@router.get("/preview/{revision}/assets/{scope}/{name}", response_class=Response)
+def preview_image(
+    revision: int, scope: str, name: str, request: Request,
+) -> Response:
+    snapshot = preview_snapshot(revision, request)
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,105}\.(webp|png)", name):
+        raise error(404, "chooser_missing", "Файл не найден.")
+    if scope == "chooser":
+        from json import dumps
+
+        from app.cms_media import read_asset
+
+        asset = name.removesuffix(".webp").split("-")[0]
+        if re.fullmatch(r"[a-f0-9]{64}", asset) and asset in dumps(snapshot):
+            return read_asset(scope, asset, "image", PREVIEW_HEADERS)
+    elif scope in ("bar", "italia"):
+        cards = snapshot.get("cards")
+        for card in cards if isinstance(cards, list) else []:
+            if card["id"] == scope and (
+                name == card["logo"] or not card.get("heroScope") and any(
+                    name == card["hero"] + suffix + ".webp" for suffix in ("", "-160", "-480", "-960")
+                )
+            ):
+                body = renderer(f"/internal/chooser-media/{scope}/{name}", max_bytes=16_000_000)
+                return Response(body, media_type=MEDIA[name.rsplit(".", 1)[-1]], headers=PREVIEW_HEADERS)
+    raise error(404, "chooser_missing", "Файл не найден.")

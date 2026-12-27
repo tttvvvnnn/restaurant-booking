@@ -40,8 +40,8 @@ const order = v.order.filter(
           : k === "reserve"
             ? v.modules.booking !== false
             : k === "kitchen"
-              ? (v.modules.menu !== false && hasItems(v.menu)) ||
-                (v.modules.drinks !== false && hasItems(v.drinks))
+              ? (v.modules.menu !== false && (v.pdf || hasItems(v.menu))) ||
+                (v.modules.drinks !== false && (v.drinksPdf || hasItems(v.drinks)))
               : k === "gallery"
                 ? v.photos.length > 0
                 : !["events", "promos"].includes(k) || v.news[k]?.length),
@@ -51,7 +51,7 @@ const links = [
   ["drinks", v.card],
 ].filter(
   ([key]) =>
-    v.modules[key] !== false && hasItems(key === "menu" ? v.menu : v.drinks),
+    v.modules[key] !== false && (key === "menu" ? v.pdf || hasItems(v.menu) : v.drinksPdf || hasItems(v.drinks)),
 );
 const c = v.contacts;
 const last = v.photos.length - 1;
