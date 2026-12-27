@@ -8,6 +8,10 @@ on:
     paths: ['websites/**', 'deploy/public-sites/**', '.github/workflows/public-sites.yml']
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
