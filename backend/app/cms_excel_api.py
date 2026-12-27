@@ -126,9 +126,13 @@ def apply_workbook(
     with Session(engine) as db, db.begin():
         actor, _, now = admin(db, request, lock=True)
         site_record(db, site, lock=True)
+        if (not isinstance(claims, list) or len(claims) != 6
+                or claims[:3] != [site, key, mode]
+                or claims[4:] != [actor.telegram_id, sha256(data).hexdigest()]):
+            raise error(409, "cms_excel_stale", "Адресат или файл изменился. Повторите проверку.")
         row = row_for(db, site, key, lock=True)
-        if claims != [site, key, mode, row.revision, actor.telegram_id, sha256(data).hexdigest()]:
-            raise error(409, "cms_excel_stale", "Черновик или файл изменился. Повторите проверку.")
+        if claims[3] != row.revision:
+            raise error(409, "cms_excel_stale", "Черновик изменился. Повторите проверку.")
         groups, errors = parsed(data)
         if errors:
             raise error(422, "cms_excel_rows", "Исправьте ошибки в файле.")
