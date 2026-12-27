@@ -148,7 +148,7 @@ const server = createServer(async (request, response) => {
   const match = /^\/internal\/publication\/(bar|italia)(?:\/(plan|activate))?$/.exec(request.url ?? "");
   if (request.method === "GET" && request.url === "/health/ready") {
     try {
-      await Promise.all(["bar", "italia"].map((site) => access(join(root, site), constants.R_OK | constants.W_OK)));
+      await Promise.all(["bar", "italia", "chooser"].map((site) => access(join(root, site), constants.R_OK | constants.W_OK)));
       reply(response, 200, { status: "ok" });
     } catch {
       reply(response, 503, { code: "publisher_unavailable" });

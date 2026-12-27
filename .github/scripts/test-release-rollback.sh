@@ -74,7 +74,7 @@ chmod +x "$scratch/docker" "$scratch/curl"
 bundle="$scratch/bundle"
 mkdir "$bundle"
 touch "$bundle/compose.yml"
-cp "$source_dir/deploy/backup.py" "$bundle/"
+cp "$source_dir/deploy/"{backup.py,cms_backup.py} "$bundle/"
 {
   printf 'API_IMAGE=ghcr.io/example/reservations/api@sha256:%064d\n' 1
   printf 'WEB_IMAGE=ghcr.io/example/reservations/web@sha256:%064d\n' 2
@@ -98,7 +98,7 @@ for mode in free_space backup migration readiness digest newer newer_after_backu
   version=v0.2.1
   [[ "$mode" != stale ]] || version=v0.1.9
   printf '%s %s\n' "$version" "$sha" > "$bundle/release-version"
-  tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml images.env release-version release-promotion.py backup.py
+  tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml images.env release-version release-promotion.py backup.py cms_backup.py
   result=0
   printf '%s\n' synthetic-token | bash "$source_dir/deploy/release.sh" "$id" > "$scratch/output" 2>&1 || result=$?
   cat "$scratch/output"
@@ -153,7 +153,7 @@ done
 
 root="$HOME/rest-bot-staging"
 export REST_BOT_HOME="$root" TEST_PROJECT=restaurant-booking-staging
-mkdir -p "$root/public-sites/content/"{bar,italia} "$root/previous"
+mkdir -p "$root/public-sites/content/"{bar,italia,chooser} "$root/previous"
 previous="$root/previous"
 ln -s "$previous" "$root/current"
 printf 'CMS_PREVIEW_ENABLED=1\nCMS_PUBLISHER_ENABLED=1\n' > "$root/.env"
@@ -166,7 +166,7 @@ printf 'PREVIEW_IMAGE=ghcr.io/example/reservations/cms-preview@sha256:%064d
 ' 4 > "$bundle/preview.env"
 printf 'PUBLISHER_IMAGE=ghcr.io/example/reservations/cms-publisher@sha256:%064d\n' 6 > "$bundle/publisher.env"
 tar -cf "$root/upload-$id.tar" -C "$bundle" compose.yml compose.staging-intake.yml \
-  compose.staging-preview.yml compose.staging-publisher.yml images.env preview.env publisher.env backup.py
+  compose.staging-preview.yml compose.staging-publisher.yml images.env preview.env publisher.env backup.py cms_backup.py
 
 for mode in backup_space backup_disabled stop_failed; do
   export TEST_MODE="$mode"

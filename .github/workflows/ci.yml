@@ -3,14 +3,18 @@ name: CI and staging
 on:
   pull_request:
   push:
-    branches: ['**']
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  application-checks:
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -38,6 +42,7 @@ jobs:
           python3 .github/scripts/test-staging-rollout.py
           bash .github/scripts/test-release-rollback.sh
           python3 .github/scripts/test-backup.py
+          python3 .github/scripts/test-cms-backup.py
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.6"
@@ -56,19 +61,6 @@ jobs:
           bash ../.github/scripts/test-backup-postgres.sh "${{ job.services.postgres.id }}"
           uv run --locked pytest
           uv run --locked python export_openapi.py > openapi.json
-      - name: Check authentication dependencies in the backend image
-        run: |
-          docker build --tag booking-api:ci-auth backend
-          docker run --rm --network none booking-api:ci-auth python -c \
-            'from app.main import app; from httpx2 import Client; from joserfc import jwt; from authlib.integrations.httpx_client import OAuth2Client; assert OAuth2Client.__mro__.count(Client) == 1; assert "/api/v1/auth/desktop/callback" in app.openapi()["paths"]'
-      - name: Check isolated Astro preview image
-        run: |
-          docker build --tag cms-preview:ci -f websites/Dockerfile.preview websites
-          bash .github/scripts/test-cms-preview.sh cms-preview:ci
-      - name: Check isolated CMS publisher image
-        run: |
-          docker build --tag cms-publisher:ci -f websites/Dockerfile.publisher websites
-          bash .github/scripts/test-cms-publisher.sh cms-publisher:ci cms-preview:ci
       - name: Generate TypeScript API types
         working-directory: frontend
         run: |
@@ -130,6 +122,63 @@ jobs:
           path: |
             backend/openapi.json
             frontend/src/api-schema.d.ts
+
+  image-checks:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: booking
+          POSTGRES_DB: booking
+          POSTGRES_PASSWORD: ci-database
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U booking -d booking"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      POSTGRES_PASSWORD: ci-database
+      RUN_POSTGRES_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.6"
+      - name: Prepare database for publisher recovery test
+        working-directory: backend
+        run: |
+          uv sync --locked --python 3.12
+          uv run --locked alembic upgrade head
+      - name: Check authentication dependencies in the backend image
+        run: |
+          docker build --tag booking-api:ci-auth backend
+          docker run --rm --network none booking-api:ci-auth python -c \
+            'from app.main import app; from httpx2 import Client; from joserfc import jwt; from authlib.integrations.httpx_client import OAuth2Client; assert OAuth2Client.__mro__.count(Client) == 1; assert "/api/v1/auth/desktop/callback" in app.openapi()["paths"]'
+      - name: Check isolated Astro preview image
+        run: |
+          docker build --tag cms-preview:ci -f websites/Dockerfile.preview websites
+          bash .github/scripts/test-cms-preview.sh cms-preview:ci
+      - name: Check isolated CMS publisher image
+        run: |
+          docker build --tag cms-publisher:ci -f websites/Dockerfile.publisher websites
+          bash .github/scripts/test-cms-publisher.sh cms-publisher:ci cms-preview:ci
+
+  verify:
+    if: always()
+    needs: [application-checks, image-checks]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require successful application and image checks
+        env:
+          APPLICATION_RESULT: ${{ needs.application-checks.result }}
+          IMAGE_RESULT: ${{ needs.image-checks.result }}
+        run: |
+          set -euo pipefail
+          test "$APPLICATION_RESULT" = success
+          test "$IMAGE_RESULT" = success
 
   release:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -276,14 +325,14 @@ jobs:
           target="$SSH_USER@$SSH_HOST"
           release_id="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           bundle="$(mktemp -d)"
-          cp compose.yml deploy/compose.staging-intake.yml deploy/compose.staging-preview.yml deploy/compose.staging-publisher.yml deploy/release.sh deploy/backup.sh deploy/backup.py deploy/restore.sh deploy/receive.sh "$bundle/"
+          cp compose.yml deploy/compose.staging-intake.yml deploy/compose.staging-preview.yml deploy/compose.staging-publisher.yml deploy/release.sh deploy/backup.sh deploy/backup.py deploy/cms_backup.py deploy/restore.sh deploy/receive.sh "$bundle/"
           printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$API_IMAGE" "$WEB_IMAGE" > "$bundle/images.env"
           printf 'PREVIEW_IMAGE=%s\n' "$PREVIEW_IMAGE" > "$bundle/preview.env"
           printf 'PUBLISHER_IMAGE=%s\n' "$PUBLISHER_IMAGE" > "$bundle/publisher.env"
           jq -n --argjson run_id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg sha "$GITHUB_SHA" --arg tag "$OFFICIAL_TAG" --arg api "$API_IMAGE" --arg web "$WEB_IMAGE" \
-            '{run_id:$run_id,attempt:$attempt,sha:$sha,tag:$tag,api:$api,web:$web}' > "$bundle/promotion.json"
-          tar -cf "$bundle.tar" -C "$bundle" compose.yml compose.staging-intake.yml compose.staging-preview.yml compose.staging-publisher.yml release.sh backup.sh backup.py restore.sh receive.sh images.env preview.env publisher.env promotion.json
+            --arg sha "$GITHUB_SHA" --arg tag "$OFFICIAL_TAG" --arg api "$API_IMAGE" --arg web "$WEB_IMAGE" --arg publisher "$PUBLISHER_IMAGE" \
+            '{run_id:$run_id,attempt:$attempt,sha:$sha,tag:$tag,api:$api,web:$web,publisher:$publisher}' > "$bundle/promotion.json"
+          tar -cf "$bundle.tar" -C "$bundle" compose.yml compose.staging-intake.yml compose.staging-preview.yml compose.staging-publisher.yml release.sh backup.sh backup.py cms_backup.py restore.sh receive.sh images.env preview.env publisher.env promotion.json
           cp "$bundle.tar" "$RUNNER_TEMP/release.tar"
           ssh "${ssh_options[@]}" "$target" 'test -f "$HOME/rest-bot-staging/.env"'
           scp "${ssh_options[@]}" "$bundle.tar" "$target:rest-bot-staging/upload-$release_id.tar"

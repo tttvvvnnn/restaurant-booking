@@ -82,6 +82,30 @@ class PromotionTest(unittest.TestCase):
                 promotion.ensure_latest(TAG, SHA)
             promotion.ensure_latest("v0.2.11", SHA)
 
+    def test_publisher_requires_matching_verified_digest_and_overlay(self):
+        ref = f"ghcr.io/{REPO}/cms-publisher@sha256:" + "3" * 64
+        with bundle(META) as previous:
+            self.assertEqual(promotion.publisher_bundle(previous, REPO), {})
+        for env in (f"PUBLISHER_IMAGE={ref}\n", f"PUBLISHER_IMAGE={API}\n"):
+            output = io.BytesIO()
+            with tarfile.open(fileobj=output, mode="w") as archive:
+                for name, value in {
+                    "promotion.json": json.dumps({**META, "publisher": ref}),
+                    "publisher.env": env,
+                    "compose.staging-publisher.yml": "synthetic overlay",
+                }.items():
+                    data = value.encode()
+                    member = tarfile.TarInfo(name)
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            output.seek(0)
+            with tarfile.open(fileobj=output) as archive:
+                if env.startswith(f"PUBLISHER_IMAGE={ref}"):
+                    self.assertEqual(promotion.publisher_bundle(archive, REPO)["publisher.env"], env.encode())
+                else:
+                    with self.assertRaisesRegex(ValueError, "does not match"):
+                        promotion.publisher_bundle(archive, REPO)
+
     def test_only_owner_dispatch_from_main(self):
         workflows = Path(__file__).resolve().parents[1] / "workflows"
         ci = (workflows / "ci.yml").read_text()

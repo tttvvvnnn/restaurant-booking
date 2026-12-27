@@ -1,8 +1,9 @@
-# Used only by the staging release script with CMS_PUBLISHER_ENABLED=1.
+# Private publisher overlay. The release script validates the environment before selecting it.
 services:
   api:
     environment:
       CMS_PUBLISHER_URL: http://cms-publisher:4191
+      CMS_PRODUCTION_PUBLISHER_APPROVED: "${CMS_PRODUCTION_PUBLISHER_APPROVED:-0}"
     networks:
       default:
       cms-publisher:
@@ -20,6 +21,11 @@ services:
       - type: bind
         source: ${CMS_PUBLISHER_CONTENT:?Set the staging content directory}/italia
         target: /content/italia
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CMS_PUBLISHER_CONTENT:?Set the environment content directory}/chooser
+        target: /content/chooser
         bind:
           create_host_path: false
     init: true

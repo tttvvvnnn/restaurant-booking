@@ -106,9 +106,15 @@ class Rejected(Exception):
 
 
 def publisher_url() -> str:
-    if os.getenv("BOOKING_DEPLOY_ENV") != "restaurant-booking-staging":
-        return ""
-    return os.getenv("CMS_PUBLISHER_URL", "").rstrip("/")
+    deployment = os.getenv("BOOKING_DEPLOY_ENV")
+    url = os.getenv("CMS_PUBLISHER_URL", "").rstrip("/")
+    if deployment == "restaurant-booking-staging":
+        return url
+    if (deployment == "restaurant-booking"
+            and os.getenv("CMS_PRODUCTION_PUBLISHER_APPROVED") == "1"
+            and url == "http://cms-publisher:4191"):
+        return url
+    return ""
 
 
 def writer(site: str, action: str = "", data: Journal | None = None) -> Journal:
